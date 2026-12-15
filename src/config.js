@@ -37,7 +37,7 @@ export const CONFIG = deepFreeze({
     },
     barbarian: {
       swing: { windup: 0.2, active: 0.1, cooldown: 0.75, reach: 86, arcDegrees: 90, moveFactor: 1 },
-      knockback: { distance: 60, time: 0.2 },
+      knockback: { distance: 55, time: 0.2 },
       roll: { distance: 120, time: 0.45, cooldown: 2.5 },
       combo: { hits: 3, damageFactor: 3, knockbackFactor: 1.5 }, // every third hit in a row
     },

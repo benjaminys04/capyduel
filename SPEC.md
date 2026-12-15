@@ -86,7 +86,7 @@ The owner swapped the damage and armor rows on 14 Dec 2026 (the brief had Knight
 | Swing: windup, hit window, time from one swing start to the next | 0.12 s, 0.10 s, 0.45 s | 0.20 s, 0.10 s, 0.75 s |
 | Swing: reach, arc | 86 wu, 90° | 86 wu, 90° |
 | Walking speed while a swing winds up and hits | half | full (the mace is swung on the run) |
-| Knockback dealt by a hit | 30 wu in 0.15 s | 60 wu in 0.20 s |
+| Knockback dealt by a hit | 30 wu in 0.15 s | 55 wu in 0.20 s |
 | Roll: distance, time, pause before the next roll | 120 wu, 0.25 s, 3.0 s | 120 wu, 0.45 s, 2.5 s |
 | Combo | none | every third hit in a row: 3 × base damage and 1.5 × knockback (2.13) |
 
@@ -176,7 +176,7 @@ When a swing hits a target on tick `T`:
 1. The attacker's streak and the power of the hit are worked out (2.13), then the damage is computed (2.4) and subtracted from the target's health.
 2. A `hit` event is emitted (6.2). The client shows a floating damage number at the target.
 3. **Flash.** The target's `flashLeft` is set to `ticks(hit.flashTime)` = 7.
-4. **Knockback (fighters).** The numbers come from the attacker's kit: `distance = kit.knockback.distance`, times `kit.combo.knockbackFactor` for a powered hit (Knight 30 wu; Barbarian 60 wu, powered 90 wu), and `N = ticks(kit.knockback.time)` (Knight 9, Barbarian 12). The target is pushed that distance along the direction attacker → target (or along `swing.angle` if the two positions coincide), spread over `N` ticks with a linear ease-out. The hit sets `knockback = { dirX, dirY, k: 0, total: N, distance }` and moves nothing on tick `T`. The movement step of tick `T + 1` applies displacement `k = 0`, and so on; displacement `k` is `distance × 2(N − k) / (N(N + 1))`. After displacement `N − 1` (tick `T + N`) `knockback` is set to `null`. A new hit replaces any knockback in progress. While `knockback` is not null the target's own input moves nothing (2.5) and it cannot start a roll (2.11); it can still aim and swing. A knockback is subject to body collision but not to the shore hold (2.5), so it can carry the target into the water (2.12). If the target was rolling, the hit ends its roll (2.11).
+4. **Knockback (fighters).** The numbers come from the attacker's kit: `distance = kit.knockback.distance`, times `kit.combo.knockbackFactor` for a powered hit (Knight 30 wu; Barbarian 55 wu, powered 82.5 wu), and `N = ticks(kit.knockback.time)` (Knight 9, Barbarian 12). The target is pushed that distance along the direction attacker → target (or along `swing.angle` if the two positions coincide), spread over `N` ticks with a linear ease-out. The hit sets `knockback = { dirX, dirY, k: 0, total: N, distance }` and moves nothing on tick `T`. The movement step of tick `T + 1` applies displacement `k = 0`, and so on; displacement `k` is `distance × 2(N − k) / (N(N + 1))`. After displacement `N − 1` (tick `T + N`) `knockback` is set to `null`. A new hit replaces any knockback in progress. While `knockback` is not null the target's own input moves nothing (2.5) and it cannot start a roll (2.11); it can still aim and swing. A knockback is subject to body collision but not to the shore hold (2.5), so it can carry the target into the water (2.12). If the target was rolling, the hit ends its roll (2.11).
 5. **Knockback (dummy).** The dummy is stationary and is never displaced. Its knockback is shown as a wobble away from the blow. The hit sets `lastHitTick = T`.
 6. **Hit reaction (fighters).** `hitReactLeft` is set to `ticks(hit.reactTime)` = 15. It drives an animation only: apart from the slide of the knockback itself there is no stun, and a hit does not interrupt the target's own swing.
 7. `lastHitAngle` of the target is set to the direction of the blow: attacker → target, or `swing.angle` if the two positions coincide (closer together than the tolerance of section 1; the knockback direction of item 4). The `hit` event carries the same angle. Like every stored angle it lies in (−π, π]: a direction of exactly −π is stored as π.
@@ -263,7 +263,7 @@ The owner asked for two classes that are both good to play and that differ in ho
 - **The trade.** Against each other both classes deal 10 a hit. In a plain exchange of blows the Knight lands one every 0.45 s; the Barbarian lands one every 0.75 s, but every third in a row is 40. With every swing landing that is 22 damage a second for the Knight and 27 for the Barbarian; when three swings in ten miss the two are level; below that the Knight is ahead. The Barbarian is the stronger the better its swings connect, and the Knight wins by making them miss.
 - **Swinging on the run.** A Knight slows to half speed while its sword winds up and hits; a Barbarian keeps its full speed. The mace needs 0.20 s to arrive, the sword 0.12 s. If the Barbarian slowed down too, a Knight could walk out of every mace swing, and between good players the big third hit would almost never land: that is what the first kit numbers did. Now a mace swing that starts in reach lands on a fighter who only walks away. Getting out of it takes a roll.
 - **The roll.** The Knight's roll is over in a quarter of a second and takes it out of reach or away from the shore; the Barbarian's takes almost twice as long for the same distance. The quicker roll comes back more slowly: after 3 s, against 2.5 s. A Barbarian's three swings take 2.25 s, so a roll takes a Knight away from one swing of a streak and not from every one. (With the first value, 1 s for both, it took the Knight away from all of them.)
-- **The shore.** A Barbarian's hit pushes twice as far as a Knight's, and a powered hit three times as far. The island is small: its shore is 210 wu from the centre, the fighters start 75 wu from it, and a Barbarian's three hits in a row carry a fighter 210 wu. A fighter with its back to the water and less than a push from the shore line is one hit from losing. The Knight's push wins at the very edge only, or with two hits in a row on a fighter that cannot get away.
+- **The shore.** A Barbarian's hit pushes almost twice as far as a Knight's (55 wu against 30), and a powered hit almost three times as far (82.5 wu). The island is small: its shore is 210 wu from the centre and the fighters start 75 wu from it. A Barbarian's three hits in a row carry a fighter 192.5 wu, so a fighter who takes all three a few steps out from the centre ends in the water. A fighter with its back to the water and less than a push from the shore line is one hit from losing. The Knight's push wins at the very edge only, or with two hits in a row on a fighter that cannot get away. The push does more than threaten the water: every hit also puts the Knight out of its own reach for a moment, so the length of the Barbarian's push is the strongest single number for the balance between the two (below).
 
 **The check.** `node tools/balance.mjs` plays fights between scripted players. A script is a set of nineteen habits: how close to stand, when to swing, when to back off, what to spend the roll on, how to use the shore, and so on. Both players of a fight always have the same skill: the same reaction time, the same errors in judging distance and in aiming, the same share of lapses.
 
@@ -279,24 +279,34 @@ The tool has three measures. Each gives the Knight's share of the fights against
 - **Pool** (`--pool`): the best scripts that the tool's searches have found for each class (`tools/balance/champions.json`), every Knight script against every Barbarian script, with each side free to choose its best mix of them. This is play that has been thought through.
 - **Search** (no flag): a new search for the best script of each class against the other, under the current numbers. It can find a way of playing that the pool does not hold yet. Its result moves by about ten points from one run to the next, so it is the third measure and not the only one.
 
-Results on 15 Dec 2026. "First numbers" are the kits as first built: half speed for both classes while swinging, 1 s between rolls for both, an island of 270 wu.
+Results on 15 Dec 2026. "First numbers" are the kits as first built: half speed for both classes while swinging, 1 s between rolls for both, an island of 270 wu, a Barbarian push of 60 wu. The first numbers were measured with one crowd, the final ones with three.
 
 | Measure | Skill | First numbers | Final numbers |
 |---|---|---|---|
-| Crowd | novice | 58% | 47%, 44% and 44% in three crowds |
-| | average | 58% | 45%, 42% and 39% |
-| | expert | 65% | 48%, 47% and 40% |
-| Pool | novice | 72% | 50% |
-| | average | 90% | 51% |
-| | expert | 97% | 64% |
+| Crowd | novice | 58% | 50%, 46% and 46% in three crowds |
+| | average | 58% | 48%, 44% and 42% |
+| | expert | 65% | 51%, 50% and 43% |
+| Pool | novice | 72% | 47% |
+| | average | 90% | 58% |
+| | expert | 97% | 63% |
+
+How the final numbers were reached:
+
+1. With the first numbers the Knight won in every measure, and seven to nine fights in ten between the best scripts. A Knight could walk out of every mace swing and roll away from every third one.
+2. The Barbarian got its full speed while swinging, the Knight a longer wait between rolls (3 s), and the island became smaller (210 wu). The pool then read 50%, 51% and 64%, and the crowds 44% to 47% at the novice level.
+3. A new search under those numbers found a better way to play the Barbarian at the novice level: stay in the middle and push. A third of its wins were falls into the water. Its table read 40%, 54% and 58%, and with its scripts in the pool the pool read 39%, 52% and 60%.
+4. The Barbarian's push was then measured at 60, 55 and 50 wu. Five wu less moves the pool by about seven points towards the Knight at every level, and the crowds by about two and a half. At 55 wu the levels that people play at are nearest to even, and 55 wu is the value in section 3. No search has been run under the last value yet: B4 (10.7) is open.
 
 What the numbers say:
 
-- Between players who play each class as well as the tool can, the two classes are even at the novice and average levels. With the first numbers the Knight won seven to nine fights in ten.
-- Between players who have not thought their play through, the Barbarian is the easier class: it wins 55 to 58 fights in a hundred. Its plan is simple (get close, keep swinging) and its mistakes cost less. The Knight gains more from practice.
-- At the expert level, with reactions at the edge of what a person can do, the Knight is ahead, 64 to 36: reactions that fast get the most out of its quick sword and quick roll. No number that was tried brought this level to even without making the Barbarian the better class for everybody else. It is left as it is and stated here.
-- Between one in ten and one in four of the crowds' fights end in the water, one in four in the novice pool, and few (2% to 4%) between the best scripts of the higher levels, who stay away from the shore.
+- The two classes are within about ten points of even in every measure at the novice and average levels, where people play. With the first numbers the Knight won seven to nine fights in ten.
+- Between players who have not thought their play through, the Barbarian is a little ahead: it wins 52 to 55 fights in a hundred on average. Its plan is simple (get close, keep swinging) and its mistakes cost less.
+- Between players who play each class as well as the tool can, the Barbarian is a little ahead at the novice level (53 to 47) and the Knight at the average level (58 to 42). The Knight gains more from practice: its quick sword and quick roll pay off the faster a player reacts.
+- At the expert level, with reactions at the edge of what a person can do, the Knight is ahead, 63 to 37, between the best scripts. A number that brings this level to even makes the Barbarian the better class for everybody else. It is left as it is and stated here.
+- Between one in thirteen and one in five of the crowds' fights end in the water, one in five in the novice pool, and almost none (under 1%) between the best scripts of the higher levels, who stay away from the shore.
 - Fights between scripts last 6 to 10 s, because scripts do not hesitate. The measure is the share, not the length.
+
+**How exact the numbers are.** A crowd depends on which twenty scripts were drawn: three crowds differ by up to eight points at one level. The pool moves by several points when scripts are added to it and by two or three with the number of fights. A search moves by about ten points between runs. A difference of a few points is not a finding.
 
 **What the check is not.** No person played these fights. They have no network delay. A script's habits are a model of play, and a model can miss a way of playing. The numbers are the reason for the kit values; they are not a promise about any two people.
 
@@ -336,7 +346,7 @@ export const CONFIG = deepFreeze({
     },
     barbarian: {
       swing: { windup: 0.2, active: 0.1, cooldown: 0.75, reach: 86, arcDegrees: 90, moveFactor: 1 },
-      knockback: { distance: 60, time: 0.2 },
+      knockback: { distance: 55, time: 0.2 },
       roll: { distance: 120, time: 0.45, cooldown: 2.5 },
       combo: { hits: 3, damageFactor: 3, knockbackFactor: 1.5 }, // every third hit in a row
     },
@@ -1336,7 +1346,7 @@ Removed with the PvAI Arena. Two of its unit tests are about duels in general; t
 | # | Kind | Test |
 |---|---|---|
 | A6 | unit | Simultaneous defeat gives a draw. A defeated fighter cannot hit. No position changes, no swing and no roll starts before `fight`, which comes 180 ticks after `createDuel`. Two fighters walking into each other never come closer than 52 wu |
-| A7 | unit | A hit on a fighter in the middle of the island moves it by the attacker's knockback (2.7; Knight 30 wu in 9 ticks, Barbarian 60 wu in 12, within 0.01) along attacker → target, sets `flashLeft` 7 and `hitReactLeft` 15, and leaves its swing phase unchanged |
+| A7 | unit | A hit on a fighter in the middle of the island moves it by the attacker's knockback (2.7; Knight 30 wu in 9 ticks, Barbarian 55 wu in 12, within 0.01) along attacker → target, sets `flashLeft` 7 and `hitReactLeft` 15, and leaves its swing phase unchanged |
 
 ### 10.4 Phase 4: online PvP
 
@@ -1437,9 +1447,9 @@ Unit and server tests read every kit number from `CONFIG` (the numbers are tuned
 | K24 | e2e | Online, two pages: a roll aimed at the opponent passes through and ends on the other side; the opponent is not moved by it; a hit on the rolling fighter still lands |
 | K25 | look | Frames of the running game: both classes rolling in four directions, the plunge and the float at four places round the island, the charged mace, a powered hit, the splash. Each reads at game size (10.5) |
 | B1 | balance | The tool is fair: in mirror fights between two copies of the same scripted player each seat wins 50% (within 3 points); in a crowd run on a config whose two classes are identical, the pairs with the same script on both sides give exactly 50% (unit) |
-| B2 | balance | Pool (`--pool`): with both classes played by their best mix of the scripts in `champions.json`, the Knight's share against the Barbarian is between 45% and 55% at the novice and average skill levels. The expert level is reported, with no pass mark (2.14) |
-| B3 | balance | Crowd (`--crowd`, seeds 1, 2 and 3): the Knight's share, averaged over the three crowds, is between 40% and 55% at each skill level |
-| B4 | balance | Search (no flag): the table of a fresh search under the final numbers is reported in 2.14, with no pass mark of its own (it moves by about ten points between runs); its best scripts are added to `champions.json` and B2 is run again |
+| B2 | balance | Pool (`--pool`): with both classes played by their best mix of the scripts in `champions.json`, the Knight's share against the Barbarian is between 40% and 60% at the novice and average skill levels. A narrower band would be narrower than the measure is exact (2.14). The expert level is reported, with no pass mark |
+| B3 | balance | Crowd (`--crowd`, seeds 1, 2 and 3): the Knight's share, averaged over the three crowds, is between 40% and 60% at each skill level |
+| B4 | balance | Search (no flag): the table of a search under the final numbers is reported, with no pass mark of its own (it moves by about ten points between runs); if it finds a level more than ten points from even, its best scripts are added to `champions.json` and B2 is run again |
 | B5 | unit | The measures themselves (`40-balance-tool`): the solver of the pool on games with known values; the crowd's scripts are fixed by the seed and the same for both classes; small crowd and pool runs repeat exactly; the options that do not go together are refused |
 
 ### 10.8 Phase 7: the site

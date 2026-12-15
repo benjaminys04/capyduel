@@ -27,7 +27,7 @@ The two classes are tuned to be an even match that plays differently:
 |---|---|---|
 | Swing | one every 0.45 s | one every 0.75 s, swung without slowing down |
 | Third hit in a row | no bonus | 3 × damage (45, or 40 against armor) and a longer push |
-| Knockback dealt | 30 | 60 |
+| Knockback dealt | 30 | 55 |
 | Roll | 0.25 s | 0.45 s |
 
 There is no fence: a hit that pushes a fighter across the shore puts them in the water, and that ends the duel at once. A roll gets you out of trouble (it even passes through your opponent), but you can still be hit while you roll, and the next roll has to wait (3 s for the Knight, 2.5 s for the Barbarian).

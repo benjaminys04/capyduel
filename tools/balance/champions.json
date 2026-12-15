@@ -1,6 +1,6 @@
 {
-  "note": "Champion scripts for the pool measure of tools/balance.mjs: the two best scripts per class and skill level from each finished search (searches run under several kit settings while the kits were tuned, and under the final one).",
-  "runs": 10,
+  "note": "Champion scripts for the pool measure of tools/balance.mjs: the two best scripts per class and skill level from each finished search (searches run under several kit settings while the kits were tuned).",
+  "runs": 11,
   "levels": {
     "novice": {
       "knight": [
@@ -23,7 +23,9 @@
         {"range":0.9173,"swing":1,"lead":0.394,"press":0.1463,"bait":0.6096,"punish":0.9269,"disengage":0.1919,"guard":0.1894,"turn":0.4568,"push":1,"away":0.5471,"through":0.4099,"close":0.671,"side":0.5662,"reserve":0.3741,"commit":1,"respect":0.8792,"health":0.2381,"clock":0.0646},
         {"range":0.8959,"swing":1,"lead":0.4653,"press":0.1463,"bait":0.6096,"punish":0.7092,"disengage":0,"guard":0.1894,"turn":0.4568,"push":0.9497,"away":0.5757,"through":0.0696,"close":0.7563,"side":0.8269,"reserve":0.506,"commit":0.6259,"respect":0.8792,"health":0.2381,"clock":0.0118},
         {"range":0.9263,"swing":1,"lead":0.252,"press":0.7298,"bait":0.766,"punish":0.7005,"disengage":0.5796,"guard":0.3274,"turn":0.6671,"push":0.356,"away":0.8069,"through":0.1005,"close":0,"side":0.0098,"reserve":0.506,"commit":0.6017,"respect":0.8445,"health":0.5079,"clock":0.1906},
-        {"range":0.9263,"swing":1,"lead":0.4702,"press":0.7298,"bait":0.766,"punish":0.685,"disengage":0.2596,"guard":0.3274,"turn":0.4568,"push":0.4692,"away":0.9645,"through":0.0897,"close":0.2768,"side":0.1125,"reserve":0.63,"commit":0.5266,"respect":0.6617,"health":0.5236,"clock":0.2908}
+        {"range":0.9263,"swing":1,"lead":0.4702,"press":0.7298,"bait":0.766,"punish":0.685,"disengage":0.2596,"guard":0.3274,"turn":0.4568,"push":0.4692,"away":0.9645,"through":0.0897,"close":0.2768,"side":0.1125,"reserve":0.63,"commit":0.5266,"respect":0.6617,"health":0.5236,"clock":0.2908},
+        {"range":1,"swing":1,"lead":0.1223,"press":1,"bait":0.6764,"punish":0.8327,"disengage":0.0243,"guard":0.3317,"turn":1,"push":1,"away":0,"through":0.8176,"close":0.1875,"side":1,"reserve":0.9564,"commit":0.484,"respect":1,"health":0.0223,"clock":0.0781},
+        {"range":0.9518,"swing":1,"lead":0.15,"press":1,"bait":0.7621,"punish":0.8327,"disengage":0.0243,"guard":0.2523,"turn":1,"push":1,"away":0,"through":0.9381,"close":0.1436,"side":0.8995,"reserve":0.7486,"commit":0.3918,"respect":1,"health":0,"clock":0.0781}
       ],
       "barbarian": [
         {"range":0.7595,"swing":1,"lead":0.5014,"press":0.1039,"bait":0.6314,"punish":0.8483,"disengage":0.6961,"guard":0.3003,"turn":0.7659,"push":0.3493,"away":0,"through":0.8439,"close":0.6744,"side":0.0307,"reserve":0.9216,"commit":0.4689,"respect":0.5663,"health":0.4909,"clock":0.9157},
@@ -45,7 +47,9 @@
         {"range":0.4406,"swing":1,"lead":0.5233,"press":0.8565,"bait":1,"punish":0.3941,"disengage":1,"guard":0.2143,"turn":0.5207,"push":0.4656,"away":0,"through":0.6077,"close":0.9354,"side":0.4744,"reserve":0.4114,"commit":0.9958,"respect":0.2616,"health":0.7004,"clock":0.6251},
         {"range":0.4406,"swing":1,"lead":0.5233,"press":0.8565,"bait":1,"punish":0.3941,"disengage":1,"guard":0.3428,"turn":0.4975,"push":0.4656,"away":0,"through":0.677,"close":1,"side":0.4744,"reserve":0.4114,"commit":0.8145,"respect":0.2042,"health":0.6379,"clock":0.6408},
         {"range":0.4034,"swing":1,"lead":0.7073,"press":0.1558,"bait":0.6874,"punish":0.655,"disengage":0.8748,"guard":0.7535,"turn":0.9247,"push":0.2946,"away":0,"through":1,"close":0.8998,"side":0.15,"reserve":0.6989,"commit":0.8513,"respect":0.4486,"health":0.1095,"clock":0.8},
-        {"range":0.4517,"swing":1,"lead":0.65,"press":0.1558,"bait":0.5432,"punish":0.8299,"disengage":0.7354,"guard":0.4394,"turn":0.6961,"push":0.2946,"away":0,"through":0.5861,"close":0.8998,"side":0.3291,"reserve":0.724,"commit":0.7637,"respect":0.5425,"health":0,"clock":1}
+        {"range":0.4517,"swing":1,"lead":0.65,"press":0.1558,"bait":0.5432,"punish":0.8299,"disengage":0.7354,"guard":0.4394,"turn":0.6961,"push":0.2946,"away":0,"through":0.5861,"close":0.8998,"side":0.3291,"reserve":0.724,"commit":0.7637,"respect":0.5425,"health":0,"clock":1},
+        {"range":0.4412,"swing":0.9773,"lead":0.1986,"press":0,"bait":0,"punish":0.3318,"disengage":0,"guard":0.2468,"turn":0.802,"push":0.6136,"away":0,"through":0.8225,"close":0.1131,"side":0.8208,"reserve":0.7408,"commit":0.0438,"respect":0.8335,"health":0.1007,"clock":0.5797},
+        {"range":0.4412,"swing":0.9773,"lead":0.1986,"press":0,"bait":0,"punish":0.3318,"disengage":0,"guard":0.2227,"turn":0.802,"push":0.6136,"away":0,"through":0.9038,"close":0.1131,"side":0.8208,"reserve":0.6957,"commit":0.0438,"respect":0.8335,"health":0.1007,"clock":0.5797}
       ]
     },
     "average": {
@@ -69,7 +73,9 @@
         {"range":1,"swing":1,"lead":0.0218,"press":0.1906,"bait":1,"punish":1,"disengage":0.8959,"guard":0,"turn":1,"push":0,"away":0.7043,"through":0.445,"close":0.2959,"side":1,"reserve":1,"commit":0.863,"respect":0,"health":0,"clock":0.5856},
         {"range":1,"swing":1,"lead":0,"press":0.1906,"bait":1,"punish":0.9976,"disengage":0.9046,"guard":0.2071,"turn":1,"push":0,"away":0.4741,"through":0.164,"close":0.2849,"side":1,"reserve":1,"commit":0.7394,"respect":0.2131,"health":0,"clock":0.9192},
         {"range":1,"swing":1,"lead":0,"press":0,"bait":0.8165,"punish":0.7036,"disengage":0.9812,"guard":0.8359,"turn":1,"push":0,"away":0.6237,"through":0.512,"close":0.5212,"side":0.9578,"reserve":1,"commit":0.4607,"respect":0.0742,"health":0.8959,"clock":0.3419},
-        {"range":1,"swing":1,"lead":0,"press":0,"bait":0.8165,"punish":0.5235,"disengage":1,"guard":0.9884,"turn":1,"push":0,"away":0.6543,"through":0.512,"close":0.5212,"side":0.9578,"reserve":1,"commit":0.6376,"respect":0.0742,"health":0.8959,"clock":0.3419}
+        {"range":1,"swing":1,"lead":0,"press":0,"bait":0.8165,"punish":0.5235,"disengage":1,"guard":0.9884,"turn":1,"push":0,"away":0.6543,"through":0.512,"close":0.5212,"side":0.9578,"reserve":1,"commit":0.6376,"respect":0.0742,"health":0.8959,"clock":0.3419},
+        {"range":1,"swing":1,"lead":0.1437,"press":0,"bait":0.2719,"punish":1,"disengage":1,"guard":0.9656,"turn":0.2683,"push":0.0069,"away":0.1823,"through":0,"close":0,"side":1,"reserve":0.753,"commit":0.9111,"respect":0.4574,"health":0,"clock":0.6378},
+        {"range":1,"swing":1,"lead":0.2097,"press":0,"bait":0.2899,"punish":0.919,"disengage":0.8867,"guard":0.9685,"turn":0.2013,"push":0,"away":0.2759,"through":0,"close":0,"side":0.9574,"reserve":0.8936,"commit":0.8451,"respect":0.5256,"health":0.0145,"clock":0.6061}
       ],
       "barbarian": [
         {"range":0.1394,"swing":0.8914,"lead":0.4244,"press":0.145,"bait":0.2825,"punish":0.8019,"disengage":0.1529,"guard":0.3404,"turn":0.9627,"push":0.04,"away":0.4752,"through":0.9825,"close":0.1823,"side":0.2202,"reserve":0,"commit":0.1429,"respect":0.2492,"health":1,"clock":1},
@@ -91,7 +97,9 @@
         {"range":0.2399,"swing":0.9969,"lead":0.3615,"press":0.6932,"bait":0,"punish":1,"disengage":0,"guard":0.302,"turn":0.9926,"push":0.215,"away":0.4345,"through":0.8816,"close":1,"side":0.0091,"reserve":0.2804,"commit":0.1929,"respect":0.8391,"health":0.6981,"clock":0.6843},
         {"range":0.2399,"swing":0.9969,"lead":0.3615,"press":0.7208,"bait":0.0797,"punish":1,"disengage":0,"guard":0.302,"turn":0.8973,"push":0.2331,"away":0.6025,"through":0.8816,"close":1,"side":0.0796,"reserve":0.2804,"commit":0.0604,"respect":0.8391,"health":0.6979,"clock":0.6843},
         {"range":0.2399,"swing":0.8437,"lead":0.2554,"press":0.0111,"bait":0.0977,"punish":0.6799,"disengage":0,"guard":0.3679,"turn":0.7264,"push":0.04,"away":0.1754,"through":0.1577,"close":0.7429,"side":0.9153,"reserve":0.0979,"commit":0.1072,"respect":0.5926,"health":0.4291,"clock":0.089},
-        {"range":0.3104,"swing":0.8437,"lead":0.2306,"press":0.2426,"bait":0.2217,"punish":0.6799,"disengage":0,"guard":0.3768,"turn":0.8478,"push":0.04,"away":0.4108,"through":0.1748,"close":0.9691,"side":0.8329,"reserve":0,"commit":0.1072,"respect":0.5926,"health":0.4291,"clock":0.146}
+        {"range":0.3104,"swing":0.8437,"lead":0.2306,"press":0.2426,"bait":0.2217,"punish":0.6799,"disengage":0,"guard":0.3768,"turn":0.8478,"push":0.04,"away":0.4108,"through":0.1748,"close":0.9691,"side":0.8329,"reserve":0,"commit":0.1072,"respect":0.5926,"health":0.4291,"clock":0.146},
+        {"range":0.2143,"swing":0.8371,"lead":0.9287,"press":0.2241,"bait":0.3233,"punish":1,"disengage":0,"guard":0.4282,"turn":0.6006,"push":0.932,"away":1,"through":0.8218,"close":0.6278,"side":0,"reserve":0.412,"commit":0.8929,"respect":0.61,"health":0,"clock":0.0598},
+        {"range":0.3143,"swing":0.7893,"lead":0.9287,"press":0.2748,"bait":0.3233,"punish":1,"disengage":0,"guard":0.5012,"turn":0.8704,"push":0.9228,"away":1,"through":0.8462,"close":0.6278,"side":0.1228,"reserve":0.412,"commit":0.8629,"respect":0.6943,"health":0.0974,"clock":0.0941}
       ]
     },
     "expert": {
@@ -115,7 +123,9 @@
         {"range":1,"swing":1,"lead":0.0634,"press":0.0037,"bait":1,"punish":0.4047,"disengage":1,"guard":0.8002,"turn":0.3198,"push":0.7661,"away":0.6825,"through":0.2919,"close":0,"side":0.5112,"reserve":1,"commit":0.7946,"respect":0.7786,"health":0.3452,"clock":0.7632},
         {"range":1,"swing":1,"lead":0.0634,"press":0.033,"bait":1,"punish":0.3962,"disengage":0.9019,"guard":0.9097,"turn":0.3564,"push":0.8354,"away":0.5738,"through":0.163,"close":0.2971,"side":0.5112,"reserve":0.9451,"commit":0.5631,"respect":0.8886,"health":0.5425,"clock":0.8021},
         {"range":0.8352,"swing":1,"lead":0.3421,"press":0.2058,"bait":1,"punish":0.4468,"disengage":0.8047,"guard":0.8296,"turn":1,"push":0.7659,"away":0,"through":0.6564,"close":0.4765,"side":0.2448,"reserve":0.9997,"commit":0.9474,"respect":0.8183,"health":0.9557,"clock":0.9662},
-        {"range":0.8352,"swing":1,"lead":0.3421,"press":0.3677,"bait":1,"punish":0.4468,"disengage":0.8047,"guard":0.8296,"turn":1,"push":0.7659,"away":0,"through":0.6564,"close":0.5015,"side":0.2448,"reserve":1,"commit":1,"respect":0.8183,"health":0.8361,"clock":0.8497}
+        {"range":0.8352,"swing":1,"lead":0.3421,"press":0.3677,"bait":1,"punish":0.4468,"disengage":0.8047,"guard":0.8296,"turn":1,"push":0.7659,"away":0,"through":0.6564,"close":0.5015,"side":0.2448,"reserve":1,"commit":1,"respect":0.8183,"health":0.8361,"clock":0.8497},
+        {"range":1,"swing":1,"lead":0.1232,"press":0.4866,"bait":0.9734,"punish":0.8355,"disengage":0.2824,"guard":0.9402,"turn":1,"push":0.7414,"away":0,"through":0.5763,"close":0,"side":0.1742,"reserve":0.1454,"commit":0.621,"respect":0.7844,"health":0.5158,"clock":0.2844},
+        {"range":1,"swing":1,"lead":0.052,"press":0.4934,"bait":0.9614,"punish":0.8317,"disengage":0.2824,"guard":0.8975,"turn":1,"push":0.5548,"away":0,"through":0.6671,"close":0,"side":0.224,"reserve":0.1298,"commit":0.621,"respect":0.935,"health":0.1728,"clock":0.2844}
       ],
       "barbarian": [
         {"range":1,"swing":0.7389,"lead":0.4496,"press":0.3918,"bait":0.1391,"punish":1,"disengage":0.0718,"guard":0.8934,"turn":0.5309,"push":0.6976,"away":1,"through":0,"close":0.9893,"side":0.3239,"reserve":0.6685,"commit":0.6528,"respect":0.9669,"health":0.6214,"clock":0.4857},
@@ -135,7 +145,9 @@
         {"range":0.6615,"swing":1,"lead":0.7897,"press":1,"bait":0.0395,"punish":0.6864,"disengage":0.0118,"guard":0.1551,"turn":0.4371,"push":1,"away":0.9335,"through":0,"close":1,"side":0,"reserve":0.0315,"commit":0.7454,"respect":0,"health":0.4556,"clock":0.6873},
         {"range":0.5762,"swing":1,"lead":0.7897,"press":1,"bait":0.0395,"punish":0.8051,"disengage":0.0118,"guard":0.1551,"turn":0.4371,"push":1,"away":1,"through":0,"close":1,"side":0,"reserve":0.1278,"commit":0.7454,"respect":0,"health":0.4494,"clock":0.6302},
         {"range":0.9784,"swing":1,"lead":0.9147,"press":1,"bait":0,"punish":0.0756,"disengage":0,"guard":0.2852,"turn":0.9353,"push":0.8129,"away":0.8157,"through":0.2531,"close":0.8084,"side":0.2008,"reserve":0.0844,"commit":0.4396,"respect":0.5477,"health":0.3137,"clock":0.8584},
-        {"range":0.893,"swing":1,"lead":0.9147,"press":1,"bait":0,"punish":0.1942,"disengage":0,"guard":0.2852,"turn":0.9353,"push":0.7142,"away":0.8517,"through":0.2362,"close":0.8084,"side":0.1367,"reserve":0.1808,"commit":0.4396,"respect":0.5477,"health":0.3076,"clock":0.8013}
+        {"range":0.893,"swing":1,"lead":0.9147,"press":1,"bait":0,"punish":0.1942,"disengage":0,"guard":0.2852,"turn":0.9353,"push":0.7142,"away":0.8517,"through":0.2362,"close":0.8084,"side":0.1367,"reserve":0.1808,"commit":0.4396,"respect":0.5477,"health":0.3076,"clock":0.8013},
+        {"range":0.3363,"swing":0.9982,"lead":0.3265,"press":0.8887,"bait":0.4553,"punish":0.6313,"disengage":0.0213,"guard":0.454,"turn":1,"push":0.658,"away":1,"through":0,"close":0.8457,"side":0,"reserve":0.587,"commit":0.8257,"respect":0.4804,"health":0.1479,"clock":0.932},
+        {"range":0.3363,"swing":0.9982,"lead":0.4238,"press":0.8887,"bait":0.4553,"punish":0.6313,"disengage":0.0213,"guard":0.454,"turn":1,"push":0.658,"away":0.8422,"through":0,"close":0.8485,"side":0,"reserve":0.587,"commit":0.7876,"respect":0.5582,"health":0.1479,"clock":0.9148}
       ]
     }
   }
