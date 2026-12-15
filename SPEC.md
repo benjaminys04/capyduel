@@ -15,7 +15,7 @@ This file is the design of the game: the rules, the constants, the module contra
 | 1 Spec | This file | Done |
 | 2 Demo | `capy-duel-demo.html`: title screen, class select, Training Arena | Done. The owner approved it on 14 Dec 2026 |
 | 3 PvAI | PvAI Arena | Not started. The owner asked for online PvP first |
-| 4 PvP | Online 1v1 on capyduel.com: friend arenas by invite link, Quick Match, authoritative server | In progress (14 Dec 2026) |
+| 4 PvP | Online 1v1 on capyduel.com: friend arenas by invite link, Quick Match, authoritative server | Live on capyduel.com since 14 Dec 2026 |
 
 **What the owner asked for on 14 Dec 2026** (after approving the demo): swap the two classes' damage and armor (2.3);
 build online PvP into the next version of the same file, played by sending a friend a link; let players enter a name that
@@ -707,6 +707,7 @@ lag(ms)                // tests only: delays every message this page sends and r
 - `tools/build.mjs` bundles `src/client/main.js` with esbuild (`bundle`, `format: 'iife'`, `target: 'es2020'`, not minified) and fills four markers in the template: `%TITLE%`, `/*%FONT%*/` (an `@font-face` rule with the base64 font), `/*%CSS%*/` (`ui.css`) and `/*%JS%*/` (the bundle). The font bytes come from the devDependency `@fontsource-variable/fredoka` (`files/fredoka-latin-wght-normal.woff2`, weights 300 to 700); a one-line credit goes into an HTML comment and the licence text travels inside the font data.
 - `node tools/build.mjs --config <file> --out <file>` builds with a different config module in place of `src/config.js` (test D14c).
 - At boot `main.js` waits for `document.fonts.load('600 16px Fredoka')` (at most 1 s) before the first canvas text is drawn.
+- **Touch screens.** The game is played with a keyboard and a mouse; there are no touch controls. On a device whose only pointer is a touch screen (`(hover: none) and (pointer: coarse)`) the page shell shows one note at the bottom of the window, outside the stage: "Capy Duel is played with a keyboard and a mouse. Open capyduel.com on a computer to duel." A tap removes it. The note is plain HTML and CSS in the shell and never shows on a computer.
 
 ---
 
@@ -1085,7 +1086,10 @@ Server tests (`npm run test:server`) drive `server/room.js` and `server/lobby.js
 | N16 | e2e | With 100 ms of test delay each way on both pages (`lag`), the fight of N12 completes and the prediction error is at most 30 wu in at least 95% of the snapshots after `fight` on each page |
 | N17 | e2e | Typing a name with W, A, S, D, T and Space in it types those characters and does not move, swing or toggle anything. A hidden host page is not thrown into a countdown: the fight starts only when it is visible again |
 | N18 | live | After deployment: `https://capyduel.com/` and `https://www.capyduel.com/` serve the page; `/api/health` answers; N12's flow passes against the live server with two fresh browser contexts; an invite link opens the class select with the banner |
+| N18-quick | live | N14's flow passes against the live server |
+| N18-file | live | The page opened from a file with no setting reaches `wss://capyduel.com`, opens an arena, shows the `https://capyduel.com/r/CODE` link, and a second file page joins and fights |
 | N19 | e2e | Every phase 2 test still passes on the new build (D15 as revised) |
+| N20 | e2e | Arena errors in plain words: the link of a closed arena and the link of a full arena lead to the class select with a banner that says so; Leave during a fight asks once ("Leave and forfeit?") and the second press forfeits |
 
 ### 10.5 Look review
 
@@ -1153,3 +1157,4 @@ Before a phase is reported as done:
 3. **Names in Quick Match:** strangers see each other's names. A word filter is not built; say if one is wanted.
 4. **Cloudflare plan:** the personal account is on the Free plan, which allows about 8 hours of fighting a day across all players (100,000 Durable Object requests a day, incoming messages counted 20 to 1) and about 28 hours of open arenas a day. Beyond that the arenas stop until midnight UTC; the Workers Paid plan (5 USD a month) lifts it.
 5. **PvAI Arena (phase 3):** still wanted, and when?
+6. **Phones:** the game needs a keyboard and a mouse; a phone gets a note (6.5). Touch controls are not built; say if they are wanted.

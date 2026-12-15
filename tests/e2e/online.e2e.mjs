@@ -3,11 +3,12 @@
 // Two real browser pages play each other through a running game server, with real keyboard and mouse events.
 // The DOM is read through data-testid, the game through window.__capy.
 //
-//   node tests/e2e/online.e2e.mjs [--server 127.0.0.1:8787] [--live] [--only N12,N14] [--cross] [--out <folder>]
+//   node tests/e2e/online.e2e.mjs [--server 127.0.0.1:8787] [--live] [--only N12,N14] [--cross] [--out <folder>] [--resolve host=ip]
 //
 //   --server   host[:port] of a local server started with `npx wrangler dev --port 8787 --ip 127.0.0.1` (the default)
-//   --live     play on https://capyduel.com instead (test N18; the tests that need the local file build are skipped)
+//   --live     play on https://capyduel.com instead (tests N18, N18-quick, N18-file)
 //   --cross    also play one fight between different browser engines (Chrome, WebKit, Firefox)
+//   --resolve  make Chrome reach a host at a given address (right after a deploy, when this computer's name cache is stale)
 //
 // Needs real browsers: run it outside the command sandbox. Always headless.
 // Output: out/e2e-online/report.md, report.json and screenshots in out/e2e-online/shots/ (or under --out).
@@ -289,6 +290,17 @@ async function hitsOf(player) {
   return (await player.events()).filter((e) => e.type === 'hit');
 }
 
+// The round trip and the prediction error of one page during the fight it has just played.
+async function netFigures(p) {
+  const net = await p.net();
+  const state = await p.state();
+  const fought = Math.max(1, Math.floor((state.tick - CONFIG.duel.countdown * CONFIG.tickRate) / 2));
+  const errors = net.errors.slice(-Math.min(fought, net.errors.length));
+  const sorted = [...errors].sort((x, y) => x - y);
+  const at = (q) => (sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] ?? 0);
+  return { rtt: net.rtt, count: errors.length, median: at(0.5), p95: at(0.95), max: sorted[sorted.length - 1] ?? 0, within: errors.length ? errors.filter((e) => e <= 30).length / errors.length : 1 };
+}
+
 // Checks one finished fight on both pages: the result panels agree, and every hit shows the damage of SPEC 2.4.
 // `classes` and `winner` are by page (0 = page a, 1 = page b); the seats are read from the pages.
 async function checkFight(a, b, { classes: byPage, winner, reason = 'ko', note, label }) {
@@ -390,21 +402,30 @@ async function test(id, title, fn) {
   console.log(`${entry.status === 'pass' ? 'PASS' : 'FAIL'}  ${id}  ${title}  (${(entry.ms / 1000).toFixed(1)} s)${entry.error ? `\n      ${entry.error}` : ''}${entry.notes.length ? `\n      ${entry.notes.join('\n      ')}` : ''}`);
 }
 
-const chrome = await chromium.launch({ channel: 'chrome', headless: true });
+const pin = flag('resolve');
+const chrome = await chromium.launch({ channel: 'chrome', headless: true, args: pin ? [`--host-resolver-rules=MAP ${pin.replace('=', ' ')}`] : [] });
 
 // ---------------------------------------------------------------------------------------------------------------
 await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names, countdown, knockout, rematch with a new class, forfeit`, async ({ note, track }) => {
   if (live) {
+    // Asked through Chrome, so that --resolve applies to these checks too.
+    const context = await chrome.newContext();
+    const probe = await context.newPage();
+    const get = async (url) => {
+      const res = await probe.goto(url);
+      return { status: res.status(), text: await res.text() };
+    };
     for (const url of [`${base}/api/health`, `https://www.${CONFIG.net.host}/api/health`]) {
-      const res = await fetch(url);
-      const body = await res.json();
-      expect(res.status === 200 && body.ok === true && body.cv === CONFIG.version, `${url} answered ${res.status} ${JSON.stringify(body)}`);
+      const res = await get(url);
+      let body = {};
+      try { body = JSON.parse(res.text); } catch { /* reported below */ }
+      expect(res.status === 200 && body.ok === true && body.cv === CONFIG.version, `${url} answered ${res.status} ${res.text.slice(0, 80)}`);
     }
-    const www = await fetch(`https://www.${CONFIG.net.host}/`);
-    const page = await www.text();
-    expect(www.status === 200 && page.includes('data-testid="game-canvas"'), `https://www.${CONFIG.net.host}/ did not serve the game page (${www.status})`);
-    const invite = await fetch(`${base}/r/ABCDE`);
-    expect(invite.status === 200 && (await invite.text()).includes('data-testid="game-canvas"'), `${base}/r/ABCDE did not serve the game page (${invite.status})`);
+    const www = await get(`https://www.${CONFIG.net.host}/`);
+    expect(www.status === 200 && www.text.includes('data-testid="game-canvas"'), `https://www.${CONFIG.net.host}/ did not serve the game page (${www.status})`);
+    const invite = await get(`${base}/r/ABCDE`);
+    expect(invite.status === 200 && invite.text.includes('data-testid="game-canvas"'), `${base}/r/ABCDE did not serve the game page (${invite.status})`);
+    await context.close();
     note('health answers on both hosts; www and /r/CODE serve the game page');
   }
   const m = await meet(chrome, chrome, { note, track });
@@ -448,6 +469,13 @@ await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names
   const classes1 = ['knight', 'barbarian'];
   const fight1 = await checkFight(a, b, { classes: classes1, winner: 0, note, label: 'fight 1' });
   expect(fight1.by[1] >= 1, 'fight 1: the guest never landed a hit, so Barbarian → Knight was not seen');
+  if (live) {
+    for (const p of [a, b]) {
+      const f = await netFigures(p);
+      note(`${p.label} on the real network: round trip ${Math.round(f.rtt)} ms, prediction error median ${f.median.toFixed(1)} wu, 95th percentile ${f.p95.toFixed(1)} wu, max ${f.max.toFixed(1)} wu over ${f.count} snapshots`);
+      expect(f.within >= 0.95, `${p.label}: only ${(f.within * 100).toFixed(1)}% of the snapshots had a prediction error of 30 wu or less`);
+    }
+  }
   await a.shot('07-result-host');
   await b.shot('08-result-guest');
   for (const p of [a, b]) {
@@ -513,6 +541,69 @@ await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names
   note('a new guest joined through the same link and a new countdown started');
 });
 
+const quickMatch = async ({ note, track }) => {
+  const [solo] = track(await Player.open(chrome, 'S'));
+  await solo.pickAndStart({ mode: 'quick', classId: 'knight', name: 'Solo', label: 'Find match' });
+  await solo.expectScreen('queue', 'screen-queue');
+  await solo.shot('10-queue');
+  const status = await solo.text('queue-status');
+  await solo.click('btn-cancel-queue');
+  await sleep(300);
+  const after = await solo.screen();
+  expect(after === 'classSelect' || after === 'title', `after Cancel the screen is "${after}"`);
+  note(`the queue screen read "${status}"; Cancel went to ${after}`);
+  await solo.close();
+
+  const [a] = track(await Player.open(chrome, 'A'));
+  const [b] = track(await Player.open(chrome, 'B'));
+  await a.pickAndStart({ mode: 'quick', classId: 'barbarian', name: 'Quick One', label: 'Find match' });
+  await a.expectScreen('queue', 'screen-queue');
+  await sleep(500);
+  await b.pickAndStart({ mode: 'quick', classId: 'knight', name: 'Quick Two', label: 'Find match' });
+  await a.expectScreen('duel', 'screen-duel', 15000);
+  await b.expectScreen('duel', 'screen-duel', 15000);
+  await a.waitPhase('countdown', 15000);
+  const [na, nb] = [await a.net(), await b.net()];
+  // Either player may get the left seat: both connect to the new arena at the same moment.
+  expect(na.code === nb.code && na.kind === 'quick' && na.you !== nb.you && [0, 1].includes(na.you) && [0, 1].includes(nb.you), `arena ${na.code}/${nb.code}, kind ${na.kind}, seats ${na.you}/${nb.you}`);
+  expect(!(await a.visible('invite-panel')), 'a Quick Match arena shows the invite panel');
+  await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
+  await playFight(a, b, { a: Infinity, b: 2 });
+  await checkFight(a, b, { classes: ['barbarian', 'knight'], winner: 0, note, label: 'quick match' });
+  expect(await a.visible('btn-find-new'), 'A: no "Find new opponent" button on the result panel of a Quick Match');
+  await a.shot('11-quick-result');
+  await b.click('btn-back-to-menu');
+  await b.expectScreen('title', 'screen-title');
+  await a.click('btn-find-new');
+  await a.expectScreen('queue', 'screen-queue');
+  note('after the fight: one went back to the menu, the other pressed Find new opponent and is queued again');
+};
+
+// `query` is what the file needs to find the server: `?server=host:port` locally, nothing for the live site.
+const fileBuild = (query) => async ({ note, track }) => {
+  const m = await meet(chrome, chrome, {
+    urlA: `${fileUrl}${query}`,
+    joinUrl: (code) => `${fileUrl}${query ? `${query}&` : '?'}room=${code}`,
+    nameA: 'File Host',
+    nameB: 'File Guest',
+    track,
+  });
+  const { a, b } = m;
+  expect(m.link === `https://${CONFIG.net.host}/r/${m.code}`, `a page opened from a file shows the link "${m.link}"`);
+  await b.pickAndStart({ classId: 'barbarian', name: m.nameB, label: 'Enter arena' });
+  await a.waitPhase('countdown', 10000);
+  await b.waitPhase('countdown', 10000);
+  await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
+  await playFight(a, b, { a: Infinity, b: 1 });
+  await checkFight(a, b, { classes: ['knight', 'barbarian'], winner: 0, note, label: 'file build' });
+  note(`both pages ran from ${path.basename(fileUrl)}; sockets: ${[...new Set([...a.sockets, ...b.sockets].map((u) => u.replace(/[A-Z0-9]{5}$/, 'CODE')))].join(', ')}`);
+};
+
+if (live) {
+  await test('N18-quick', `Quick Match on ${base}: two players meet and fight; a lone player can cancel`, quickMatch);
+  await test('N18-file', 'The file build, opened from the disk with no setting, plays on the live server', fileBuild(''));
+}
+
 if (!live) {
   await test('N13', 'Damage online: Knight against Knight shows 5, Barbarian against Barbarian shows 15', async ({ note, track }) => {
     const m = await meet(chrome, chrome, { classA: 'barbarian', classB: 'barbarian', nameA: 'Mace One', nameB: 'Mace Two', track });
@@ -544,63 +635,9 @@ if (!live) {
     note(`Knight against Barbarian, both swinging freely: ${hits.length} hits, all 10; the host's result: ${ended}`);
   });
 
-  await test('N14', 'Quick Match: two players meet and fight; a lone player can cancel', async ({ note, track }) => {
-    const [solo] = track(await Player.open(chrome, 'S'));
-    await solo.pickAndStart({ mode: 'quick', classId: 'knight', name: 'Solo', label: 'Find match' });
-    await solo.expectScreen('queue', 'screen-queue');
-    await solo.shot('10-queue');
-    const status = await solo.text('queue-status');
-    await solo.click('btn-cancel-queue');
-    await sleep(300);
-    const after = await solo.screen();
-    expect(after === 'classSelect' || after === 'title', `after Cancel the screen is "${after}"`);
-    note(`the queue screen read "${status}"; Cancel went to ${after}`);
-    await solo.close();
+  await test('N14', 'Quick Match: two players meet and fight; a lone player can cancel', quickMatch);
 
-    const [a] = track(await Player.open(chrome, 'A'));
-    const [b] = track(await Player.open(chrome, 'B'));
-    await a.pickAndStart({ mode: 'quick', classId: 'barbarian', name: 'Quick One', label: 'Find match' });
-    await a.expectScreen('queue', 'screen-queue');
-    await sleep(500);
-    await b.pickAndStart({ mode: 'quick', classId: 'knight', name: 'Quick Two', label: 'Find match' });
-    await a.expectScreen('duel', 'screen-duel', 15000);
-    await b.expectScreen('duel', 'screen-duel', 15000);
-    await a.waitPhase('countdown', 15000);
-    const [na, nb] = [await a.net(), await b.net()];
-    // Either player may get the left seat: both connect to the new arena at the same moment.
-    expect(na.code === nb.code && na.kind === 'quick' && na.you !== nb.you && [0, 1].includes(na.you) && [0, 1].includes(nb.you), `arena ${na.code}/${nb.code}, kind ${na.kind}, seats ${na.you}/${nb.you}`);
-    expect(!(await a.visible('invite-panel')), 'a Quick Match arena shows the invite panel');
-    await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
-    await playFight(a, b, { a: Infinity, b: 2 });
-    await checkFight(a, b, { classes: ['barbarian', 'knight'], winner: 0, note, label: 'quick match' });
-    expect(await a.visible('btn-find-new'), 'A: no "Find new opponent" button on the result panel of a Quick Match');
-    await a.shot('11-quick-result');
-    await b.click('btn-back-to-menu');
-    await b.expectScreen('title', 'screen-title');
-    await a.click('btn-find-new');
-    await a.expectScreen('queue', 'screen-queue');
-    note('after the fight: one went back to the menu, the other pressed Find new opponent and is queued again');
-  });
-
-  await test('N15', 'The file build, pointed at the server with ?server=, can open an arena and join one', async ({ note, track }) => {
-    const q = `?server=${encodeURIComponent(server)}`;
-    const m = await meet(chrome, chrome, {
-      urlA: `${fileUrl}${q}`,
-      joinUrl: (code) => `${fileUrl}${q}&room=${code}`,
-      nameA: 'File Host',
-      nameB: 'File Guest',
-      track,
-    });
-    const { a, b } = m;
-    expect(m.link === `https://${CONFIG.net.host}/r/${m.code}`, `a page opened from a file shows the link "${m.link}"`);
-    await b.pickAndStart({ classId: 'barbarian', name: m.nameB, label: 'Enter arena' });
-    await a.waitPhase('countdown', 10000);
-    await b.waitPhase('countdown', 10000);
-    await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
-    await playFight(a, b, { a: Infinity, b: 1 });
-    await checkFight(a, b, { classes: ['knight', 'barbarian'], winner: 0, note, label: 'file build' });
-    note(`both pages ran from ${path.basename(fileUrl)}; sockets: ${[...new Set([...a.sockets, ...b.sockets].map((u) => u.replace(/[A-Z0-9]{5}$/, 'CODE')))].join(', ')}`);
-  });
+  await test('N15', 'The file build, pointed at the server with ?server=, can open an arena and join one', fileBuild(`?server=${encodeURIComponent(server)}`));
 
   await test('N16', 'With 100 ms of delay each way on both pages the fight completes and prediction stays close', async ({ note, track }) => {
     const m = await meet(chrome, chrome, { classA: 'knight', classB: 'knight', nameA: 'Laggy One', nameB: 'Laggy Two', track });
@@ -613,16 +650,10 @@ if (!live) {
     await playFight(a, b, { a: Infinity, b: 6 });
     await checkFight(a, b, { classes: ['knight', 'knight'], winner: 0, note, label: 'delayed fight' });
     for (const p of [a, b]) {
-      const net = await p.net();
-      const state = await p.state();
-      const fought = Math.max(1, Math.floor((state.tick - CONFIG.duel.countdown * CONFIG.tickRate) / 2));
-      const errors = net.errors.slice(-Math.min(fought, net.errors.length));
-      const sorted = [...errors].sort((x, y) => x - y);
-      const p95 = sorted[Math.floor(sorted.length * 0.95)] ?? 0;
-      const within = errors.filter((e) => e <= 30).length / errors.length;
-      note(`${p.label}: rtt ${Math.round(net.rtt)} ms, ${errors.length} snapshots after "Fight!", prediction error median ${sorted[Math.floor(sorted.length / 2)].toFixed(1)} wu, 95th percentile ${p95.toFixed(1)} wu, max ${sorted[sorted.length - 1].toFixed(1)} wu`);
-      expect(net.rtt >= 180, `${p.label}: the measured round trip is ${net.rtt} ms although 100 ms of delay each way is on`);
-      expect(within >= 0.95, `${p.label}: only ${(within * 100).toFixed(1)}% of the snapshots had a prediction error of 30 wu or less`);
+      const f = await netFigures(p);
+      note(`${p.label}: rtt ${Math.round(f.rtt)} ms, ${f.count} snapshots after "Fight!", prediction error median ${f.median.toFixed(1)} wu, 95th percentile ${f.p95.toFixed(1)} wu, max ${f.max.toFixed(1)} wu`);
+      expect(f.rtt >= 180, `${p.label}: the measured round trip is ${f.rtt} ms although 100 ms of delay each way is on`);
+      expect(f.within >= 0.95, `${p.label}: only ${(f.within * 100).toFixed(1)}% of the snapshots had a prediction error of 30 wu or less`);
     }
   });
 
