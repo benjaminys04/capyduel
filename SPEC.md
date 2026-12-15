@@ -288,22 +288,26 @@ Results on 15 Dec 2026. "First numbers" are the kits as first built: half speed 
 | | expert | 65% | 51%, 50% and 43% |
 | Pool | novice | 72% | 47% |
 | | average | 90% | 58% |
-| | expert | 97% | 63% |
+| | expert | 97% | 64% |
+| Search | novice | not run | 51% |
+| | average | not run | 65% |
+| | expert | not run | 68% |
 
 How the final numbers were reached:
 
 1. With the first numbers the Knight won in every measure, and seven to nine fights in ten between the best scripts. A Knight could walk out of every mace swing and roll away from every third one.
 2. The Barbarian got its full speed while swinging, the Knight a longer wait between rolls (3 s), and the island became smaller (210 wu). The pool then read 50%, 51% and 64%, and the crowds 44% to 47% at the novice level.
 3. A new search under those numbers found a better way to play the Barbarian at the novice level: stay in the middle and push. A third of its wins were falls into the water. Its table read 40%, 54% and 58%, and with its scripts in the pool the pool read 39%, 52% and 60%.
-4. The Barbarian's push was then measured at 60, 55 and 50 wu. Five wu less moves the pool by about seven points towards the Knight at every level, and the crowds by about two and a half. At 55 wu the levels that people play at are nearest to even, and 55 wu is the value in section 3. No search has been run under the last value yet: B4 (10.7) is open.
+4. The Barbarian's push was then measured at 60, 55 and 50 wu. Five wu less moves the pool by about seven points towards the Knight at every level, and the crowds by about two and a half. At 55 wu the novice level, the nearest to how people play, is nearest to even, and 55 wu is the value in section 3.
+5. A search under the final numbers read 51%, 65% and 68%. With its scripts in the pool the pool did not move (47%, 58% and 64%): Barbarian scripts that were already in it hold the new Knight scripts.
 
 What the numbers say:
 
-- The two classes are within about ten points of even in every measure at the novice and average levels, where people play. With the first numbers the Knight won seven to nine fights in ten.
-- Between players who have not thought their play through, the Barbarian is a little ahead: it wins 52 to 55 fights in a hundred on average. Its plan is simple (get close, keep swinging) and its mistakes cost less.
-- Between players who play each class as well as the tool can, the Barbarian is a little ahead at the novice level (53 to 47) and the Knight at the average level (58 to 42). The Knight gains more from practice: its quick sword and quick roll pay off the faster a player reacts.
-- At the expert level, with reactions at the edge of what a person can do, the Knight is ahead, 63 to 37, between the best scripts. A number that brings this level to even makes the Barbarian the better class for everybody else. It is left as it is and stated here.
-- Between one in thirteen and one in five of the crowds' fights end in the water, one in five in the novice pool, and almost none (under 1%) between the best scripts of the higher levels, who stay away from the shore.
+- **At the novice level all three measures are within four points of even:** 46% to 50% in the crowds, 47% in the pool, 51% in the search. A third of a second to react is the level nearest to how people play online, where the network adds to a person's own reaction time. With the first numbers the Knight won seven to nine fights in ten between the best scripts.
+- **Between players who have not thought their play through, the Barbarian is a little ahead at every level:** it wins 52 to 55 fights in a hundred on average. Its plan is simple (get close, keep swinging) and its mistakes cost less.
+- **The faster both players react, the better the Knight does when both play their class as well as the tool can:** 58% in the pool and 65% in the search at a quarter of a second, 64% and 68% at the expert level. Players that fast keep a Knight away from the shore (one such fight in a hundred ends in the water, against one in five at the novice level) and get it out of more mace swings, and then the sword wins the exchange of blows. The Knight gains more from practice. No single number brings these levels to even without making the Barbarian the better class for everybody slower; it is left as it is and stated here. If play between people shows the same, the next change to try is one that gives the Barbarian less from the water and more in the exchange of blows (a shorter push with a faster or longer swing).
+- **A slower level than novice,** run once and not part of the tool (0.45 s to react, errors of 22 wu and 0.3 rad, 18% lapses): 46% in three crowds and 56% in the pool.
+- Between one in thirteen and one in five of the crowds' fights end in the water, one in five in the novice pool, and one in a hundred between the best scripts of the higher levels.
 - Fights between scripts last 6 to 10 s, because scripts do not hesitate. The measure is the share, not the length.
 
 **How exact the numbers are.** A crowd depends on which twenty scripts were drawn: three crowds differ by up to eight points at one level. The pool moves by several points when scripts are added to it and by two or three with the number of fights. A search moves by about ten points between runs. A difference of a few points is not a finding.
