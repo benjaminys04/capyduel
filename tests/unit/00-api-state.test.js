@@ -11,7 +11,7 @@ const { createDuel, createTraining, neutralInput, step } = sim;
 // SPEC 6.2 starts swing.angle at 0 even for duel fighter 1, whose spawn aim is π.
 function expectedFighter(config, id, classId, name, spawn) {
   const cls = config.classes[classId];
-  const t = timing(config);
+  const t = timing(config, classId);
   return {
     id,
     classId,
@@ -28,15 +28,20 @@ function expectedFighter(config, id, classId, name, spawn) {
     armor: cls.armor,
     radius: config.fighter.radius,
     moveSpeed: config.fighter.moveSpeed,
-    swingMoveFactor: config.fighter.swingMoveFactor,
+    swingMoveFactor: config.kits[classId].swing.moveFactor,
     speedFactor: 1,
     windupTicks: t.W,
+    activeTicks: t.A,
     swingTicks: t.L,
+    rollTicks: t.ROLL,
     isBot: false,
     alive: true,
     swing: { phase: 'ready', elapsed: 0, angle: 0, hitIds: [], count: 0 },
     attackHeld: false,
     bufferLeft: 0,
+    roll: { active: false, elapsed: 0, angle: 0, count: 0 },
+    rollHeld: false, rollBufferLeft: 0, rollCooldownLeft: 0,
+    inWater: false, streak: 0,
     knockback: null,
     flashLeft: 0,
     hitReactLeft: 0,
@@ -95,7 +100,7 @@ function expectedDuel(config, classes, names, countdownTicks) {
 test('6.2 sim.js exports ticks, computeDamage, neutralInput, arcHit, createTraining, createDuel, setDummyArmor, step', () => {
   for (const name of [
     'ticks',
-    'computeDamage',
+    'computeDamage', 'swingTiming', 'predictStep',
     'neutralInput',
     'arcHit',
     'createTraining',
@@ -107,15 +112,16 @@ test('6.2 sim.js exports ticks, computeDamage, neutralInput, arcHit, createTrain
   }
 });
 
-test('6.2 neutralInput returns { moveX: 0, moveY: 0, aim: null, attack: false }', () => {
-  assert.deepStrictEqual(neutralInput(), { moveX: 0, moveY: 0, aim: null, attack: false });
+test('6.2 neutralInput returns { moveX: 0, moveY: 0, aim: null, attack: false, roll: false }', () => {
+  assert.deepStrictEqual(neutralInput(), { moveX: 0, moveY: 0, aim: null, attack: false, roll: false });
 });
 
 test('6.2 neutralInput returns a fresh object on every call', () => {
   const a = neutralInput();
   a.moveX = 1;
   a.attack = true;
-  assert.deepStrictEqual(neutralInput(), { moveX: 0, moveY: 0, aim: null, attack: false });
+  a.roll = true;
+  assert.deepStrictEqual(neutralInput(), { moveX: 0, moveY: 0, aim: null, attack: false, roll: false });
   assert.notEqual(neutralInput(), neutralInput());
 });
 
@@ -297,10 +303,10 @@ test('6.2 a state built from a config copy reads its spawn, class and fighter nu
     c.classes.knight.armor = 3;
     c.fighter.radius = 30;
     c.fighter.moveSpeed = 300;
-    c.fighter.swingMoveFactor = 0.25;
-    c.swing.windup = 0.3;
-    c.swing.active = 0.2;
-    c.swing.cooldown = 1.2;
+    c.kits.knight.swing.moveFactor = 0.25;
+    c.kits.knight.swing.windup = 0.3;
+    c.kits.knight.swing.active = 0.2;
+    c.kits.knight.swing.cooldown = 1.2;
   });
   const state = createTraining({ classId: 'knight' }, config);
   assertDeepClose(state, expectedTraining(config, 'knight', 'You', 3), 0);

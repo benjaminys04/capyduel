@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// End-to-end playtest of the touch controls (SPEC.md 10.6, tests M1 to M10 and M12).
+// End-to-end playtest of the touch controls (SPEC.md 10.6, tests M1 to M10 and M12 to M14).
 // An emulated phone plays the built page. Its fingers are real touch input, sent through Chrome's own input pipeline
 // (several fingers at once, each put down, moved and lifted on its own), so the browser's made-up mouse events and
 // clicks behave as on a device. The DOM is read through data-testid, the game through window.__capy.
 //
 //   node tests/e2e/touch.e2e.mjs [--server 127.0.0.1:8787] [--offline] [--live] [--only M1,M3] [--out <folder>] [--resolve host=ip]
 //
-//   (default)  Training tests on the built file; the online tests (M7, M8) against a local server started with
+//   (default)  Training tests on the built file; the online tests (M7, M8, M13) against a local server started with
 //              `npx wrangler dev --port 8787 --ip 127.0.0.1`
 //   --offline  skip the online tests (no server needed)
 //   --live     everything on https://capyduel.com
@@ -42,22 +42,40 @@ function expect(ok, message) {
   if (!ok) throw new Failure(message);
 }
 const near = (a, b, tolerance) => Math.abs(a - b) <= tolerance;
-const DAMAGE = { knight: { knight: 5, barbarian: 10 }, barbarian: { knight: 10, barbarian: 15 } }; // SPEC 2.4: attacker → target
 const TICK = CONFIG.tickRate;
-const ticksOf = (seconds) => Math.round(seconds * TICK);
-const C = ticksOf(CONFIG.swing.cooldown);
-const SLOW = ticksOf(CONFIG.swing.windup) + ticksOf(CONFIG.swing.active); // ticks of a swing at swingMoveFactor
+const ticksOf = (seconds) => Math.max(1, Math.round(seconds * TICK));
+const KIT = Object.fromEntries(Object.entries(CONFIG.kits).map(([cls, k]) => {
+  const windup = ticksOf(k.swing.windup);
+  const lockedTicks = windup + ticksOf(k.swing.active);
+  return [cls, {
+    windup, lockedTicks, moveFactor: k.swing.moveFactor, length: Math.max(lockedTicks, ticksOf(k.swing.cooldown)),
+    roll: ticksOf(k.roll.time), rollCd: ticksOf(k.roll.cooldown), rollDist: k.roll.distance,
+    push: k.knockback.distance, combo: k.combo,
+  }];
+}));
+const ROLL_BUFFER = ticksOf(CONFIG.roll.inputBuffer);
+// In Training the target is the dummy's selected armor, in a duel it is the defending class.
+function damageOf(attacker, target, power = 1) {
+  const armor = typeof target === 'number' ? target : CONFIG.classes[target].armor;
+  return Math.max(0, CONFIG.classes[attacker].baseDamage * power - armor);
+}
+const valuesOf = (attacker, target) => {
+  const { combo } = KIT[attacker];
+  return [damageOf(attacker, target), ...(combo ? [damageOf(attacker, target, combo.damageFactor)] : [])];
+};
+const pushOf = (cls, power = 1) => KIT[cls].push * (power > 1 ? KIT[cls].combo.knockbackFactor : 1);
 const SPEED = CONFIG.fighter.moveSpeed;
 const STEP = SPEED / TICK; // wu per tick at full speed
-const REACH = CONFIG.swing.reach;
+const REACH = Math.min(CONFIG.kits.knight.swing.reach, CONFIG.kits.barbarian.swing.reach);
 const BODY = CONFIG.fighter.radius;
-const ARENA = CONFIG.arena.grassRadius + CONFIG.arena.fenceWidth + CONFIG.arena.waterWidth; // the arena circle of SPEC 7.7, wu
+const ISLAND = CONFIG.arena.grassRadius;
+const ARENA = ISLAND + CONFIG.arena.waterWidth;
 const W = 874;
 const H = 402; // the phone of the tests, landscape, CSS px
 const SIZES = [[874, 402], [844, 390], [667, 375], [667, 325], [640, 304]]; // SPEC 10.6 M2
 const NOTCHED = [[874, 350, 62, 21], [640, 328, 44, 21], [640, 304, 0, 24]]; // width, height, side insets, bottom inset
 const RING_EDGE = TOUCH.travel + TOUCH.knob / 2 + 8; // the drawn ring's centre keeps this far from every window edge (SPEC 6.4)
-const SLOW_PHASES = new Set(['windup', 'active']);
+const LOCKED_PHASES = new Set(['windup', 'active']);
 // Two places on the right half of that phone where a thumb meets no panel: the grass of the arena (the canvas),
 // and the bar beside the stage (the page background).
 const GRASS = { x: 542, y: 201 };
@@ -75,6 +93,7 @@ class Device {
     this.kind = kind;
     this.fingers = new Map();
     this.consoleErrors = [];
+    this.toolStyles = 0;
     this.pageErrors = [];
     page.on('console', (m) => {
       if (m.type() === 'error') this.consoleErrors.push(m.text());
@@ -218,7 +237,7 @@ class Device {
       if (!s) return null;
       const n = window.__capy.net();
       const f = s.fighters[s.mode === 'training' || !n || n.you == null ? 0 : n.you];
-      return { tick: s.tick, x: f.x, y: f.y, aim: f.aim, phase: f.swing.phase, count: f.swing.count, angle: f.swing.angle, health: f.health };
+      return { tick: s.tick, x: f.x, y: f.y, aim: f.aim, phase: f.swing.phase, count: f.swing.count, angle: f.swing.angle, health: f.health, rolls: f.roll.count };
     });
   }
   phase() {
@@ -243,6 +262,10 @@ class Device {
   async resize(width, height) {
     await this.page.setViewportSize({ width, height });
     await sleep(250);
+  }
+  async waitTicks(count) {
+    const target = (await this.me()).tick + count;
+    await this.page.waitForFunction((tick) => window.__capy.state().tick >= tick, target, { timeout: 5000 + count * 2000 / TICK });
   }
   // Waits until the page has rendered `count` more animation frames.
   frames(count = 2) {
@@ -332,6 +355,8 @@ class Device {
         layer: shown(q('touch-layer')), rotate: shown(q('touch-rotate')),
         layerPointer: pointer(q('touch-layer')), stickPointer: pointer(q('touch-stick')), swingPointer: pointer(q('touch-swing')),
         stick: rect(q('touch-stick')), knob: rect(q('touch-knob')), swing: rect(q('touch-swing')), rotateRect: rect(q('touch-rotate')),
+        roll: rect(q('touch-roll')), rollPointer: pointer(q('touch-roll')), rollShown: shown(q('touch-roll')),
+        rollHeld: q('touch-roll')?.dataset.held, rollReady: q('touch-roll')?.dataset.ready, hook: window.__capy.touch(),
         rotateTitle: q('touch-rotate-title')?.textContent.trim() ?? null, rotateHelp: q('touch-rotate-help')?.textContent.trim() ?? null,
         rotateHelpShown: shown(q('touch-rotate-help')), oldBrowser: shown(q('old-browser')),
         weapon: q('touch-swing')?.getAttribute('data-weapon'), held: q('touch-swing')?.getAttribute('data-held'),
@@ -349,11 +374,15 @@ class Device {
   async shot(name) {
     const file = path.join(shotDir, `${name}.png`);
     await this.page.screenshot({ path: file }).catch(() => {});
+    // Playwright's WebKit puts a style element of its own into the page for every screenshot, and the page's
+    // policy (SPEC 9.7) refuses it: one console error per screenshot that the game did not cause.
+    if (this.engine === 'webkit') this.toolStyles += 1;
     return file;
   }
   // One sample per animation frame: the local fighter and the stick.
-  async startRecorder() {
-    await this.page.evaluate(() => {
+  async startRecorder(withRoll = false) {
+    await this.page.evaluate((withRoll) => {
+      const button = document.querySelector('[data-testid="touch-roll"]');
       window.__rec = { on: true, frames: [] };
       const loop = () => {
         if (!window.__rec.on) return;
@@ -362,12 +391,21 @@ class Device {
           const n = window.__capy.net();
           const f = s.fighters[s.mode === 'training' || !n || n.you == null ? 0 : n.you];
           const t = window.__capy.touch();
-          window.__rec.frames.push({ tick: s.tick, x: f.x, y: f.y, phase: f.swing.phase, count: f.swing.count, stick: t.stick.active, held: t.swing.held });
+          const frame = { tick: s.tick, x: f.x, y: f.y, phase: f.swing.phase, count: f.swing.count, stick: t.stick.active, held: t.swing.held };
+          if (withRoll) {
+            const r = button.getBoundingClientRect();
+            Object.assign(frame, {
+              aim: f.aim, roll: f.roll, cd: f.rollCooldownLeft, buffer: f.rollBufferLeft, rollTicks: f.rollTicks,
+              hook: t.roll, domHeld: button.dataset.held, domReady: button.dataset.ready,
+              cx: r.left + r.width / 2, cy: r.top + r.height / 2,
+            });
+          }
+          window.__rec.frames.push(frame);
         }
         requestAnimationFrame(loop);
       };
       requestAnimationFrame(loop);
-    });
+    }, withRoll);
   }
   async stopRecorder() {
     return this.page.evaluate(() => {
@@ -437,7 +475,15 @@ async function test(id, title, fn) {
   }
   for (const d of devices) {
     await d.fingersUp().catch(() => {});
-    const errors = d.consoleErrors.filter((t) => !/WebSocket connection to .* failed|ERR_INTERNET_DISCONNECTED/i.test(t));
+    let toolStyles = d.toolStyles;
+    const errors = d.consoleErrors.filter((t) => {
+      if (/WebSocket connection to .* failed|ERR_INTERNET_DISCONNECTED/i.test(t)) return false;
+      if (toolStyles > 0 && /^Refused to apply a stylesheet/.test(t)) {
+        toolStyles -= 1; // see shot()
+        return false;
+      }
+      return true;
+    });
     for (const [what, list] of [['console errors', errors], ['page errors', d.pageErrors]]) {
       if (!list.length) continue;
       note(`${d.label} ${what}: ${list.slice(0, 3).join(' | ')}`);
@@ -456,6 +502,67 @@ async function test(id, title, fn) {
 const circleHitsRect = (c, radius, r) => Math.hypot(c.cx - Math.max(r.x, Math.min(c.cx, r.x + r.w)), c.cy - Math.max(r.y, Math.min(c.cy, r.y + r.h))) < radius - 0.5;
 const hitsOf = async (d) => (await d.events()).filter((e) => e.type === 'hit');
 const swingsOf = async (d) => (await d.events()).filter((e) => e.type === 'swing');
+
+// Replay each swing independently of the reported power. A miss clears the streak.
+function replayCombo(events, classes, label) {
+  for (const [id, cls] of classes.entries()) {
+    const { windup, lockedTicks, combo } = KIT[cls];
+    const hits = events.filter((e) => e.type === 'hit' && e.attackerId === id);
+    let streak = 0;
+    let used = 0;
+    for (const swing of events.filter((e) => e.type === 'swing' && e.id === id)) {
+      const hit = hits[used];
+      if (!hit || hit.tick >= swing.tick + lockedTicks) {
+        streak = 0;
+        continue;
+      }
+      expect(hit.tick >= swing.tick + windup, `${label}: ${cls} hit at ${hit.tick} outside the hit window of swing ${swing.tick}`);
+      used++;
+      if (combo) streak++;
+      const big = combo && streak === combo.hits;
+      const power = big ? combo.damageFactor : 1;
+      if (big) streak = 0;
+      expect(hit.power === power && hit.streak === streak,
+        `${label}: ${cls} hit at ${hit.tick} has power/streak ${hit.power}/${hit.streak}, expected ${power}/${streak}`);
+    }
+    expect(used === hits.length, `${label}: ${hits.length - used} unmatched hits by ${cls}`);
+  }
+}
+
+function checkRollButton(g, held, ready, label) {
+  const roll = g.hook.roll;
+  expect(g.rollShown === g.layer && g.hook.visible === g.layer, `${label}: roll visibility disagrees with the layer`);
+  expect(roll && roll.held === held && g.rollHeld === String(held) && g.rollReady === String(roll.ready),
+    `${label}: expected held ${held}, got DOM held/ready ${g.rollHeld}/${g.rollReady}, hook ${JSON.stringify(roll)}`);
+  if (ready !== undefined) expect(roll.ready === ready, `${label}: expected ready ${ready}, hook ${JSON.stringify(roll)}`);
+  const placed = g.layer ? near(roll.x, g.roll.cx, 1) && near(roll.y, g.roll.cy, 1) : roll.x === null && roll.y === null;
+  expect(placed, `${label}: roll hook ${JSON.stringify(roll)}, button ${JSON.stringify(g.roll)}`);
+}
+
+function checkControls(g, label, side = 0, bottom = 0) {
+  const controls = [['stick', g.stick, TOUCH.ring], ['swing button', g.swing, TOUCH.button], ['roll button', g.roll, TOUCH.roll]];
+  const x = g.w - Math.max(TOUCH.buttonInset, side + TOUCH.button / 2 + 8) - TOUCH.rollGap;
+  const y = g.h - Math.max(Math.max(TOUCH.buttonInset, bottom + TOUCH.button / 2 + 8) - TOUCH.rollDrop, bottom + TOUCH.roll / 2 + 8);
+  expect(g.rollShown && g.rollPointer === 'auto' && near(g.roll.cx, x, 1) && near(g.roll.cy, y, 1),
+    `${label}: wanted a tappable roll button at ${x}, ${y}, got ${JSON.stringify(g.roll)}`);
+  const checked = [];
+  for (const [name, c, size] of controls) {
+    expect(near(c.w, size, 1.5) && near(c.h, size, 1.5), `${label}: the ${name} is ${c.w.toFixed(1)} × ${c.h.toFixed(1)} px, ${size} wanted`);
+    const r = Math.max(c.w, c.h) / 2;
+    const clearance = Math.min(c.cx - side, g.w - side - c.cx, c.cy, g.h - bottom - c.cy) - r;
+    expect(clearance >= 8 - 0.5, `${label}: the ${name} is only ${clearance.toFixed(1)} px inside the safe edge`);
+    for (const other of checked) {
+      expect(Math.hypot(c.cx - other.cx, c.cy - other.cy) >= r + other.r, `${label}: the ${name} overlaps the ${other.name}`);
+    }
+    checked.push({ name, cx: c.cx, cy: c.cy, r });
+    const over = g.panels.filter((panel) => circleHitsRect(c, r, panel)).map((panel) => panel.id);
+    expect(over.length === 0, `${label}: the ${name} covers ${over.join(', ')}`);
+    const waterAllowed = c === g.roll && g.w < 720;
+    const radius = waterAllowed ? g.arena.r * ISLAND / ARENA : g.arena.r;
+    const gap = Math.hypot(c.cx - g.arena.cx, c.cy - g.arena.cy) - r - radius;
+    expect(gap >= -0.5, `${label}: the ${name} reaches ${(-gap).toFixed(1)} px into the ${waterAllowed ? 'island' : 'arena circle'}`);
+  }
+}
 
 const pin = flag('resolve');
 const chrome = await chromium.launch({ channel: 'chrome', headless: true, args: pin ? [`--host-resolver-rules=MAP ${pin.replace('=', ' ')}`] : [] });
@@ -498,7 +605,7 @@ await test('M1', 'An upright phone gets the rotate prompt on the title and in an
   const held = await p.touch();
   expect(!held.stick.active && !held.swing.held && held.rotate, `under the prompt the hook says ${JSON.stringify(held)}`);
   const s1 = await p.me();
-  await sleep(900); // longer than one cooldown: a swing that was still held would repeat
+  await p.waitTicks(KIT.knight.length + 2); // a swing still held would repeat
   const s2 = await p.me();
   expect(Math.hypot(s2.x - s1.x, s2.y - s1.y) < 0.01, 'the fighter kept walking under the rotate prompt');
   expect(s2.count === s1.count, `the swing kept repeating under the rotate prompt (${s1.count} → ${s2.count} swings)`);
@@ -523,7 +630,7 @@ await test('M1', 'An upright phone gets the rotate prompt on the title and in an
   expect(g.layer && !g.rotate, 'back sideways the touch layer did not return');
   await p.fingerMove(1, 150, 300);
   await p.fingerMove(2, GRASS.x + 12, GRASS.y);
-  await sleep(900);
+  await p.waitTicks(KIT.knight.length + 2);
   const back = await p.touch();
   const s4 = await p.me();
   expect(!back.stick.active && !back.swing.held, `thumbs that stayed down through the turn are tracked again: ${JSON.stringify(back)}`);
@@ -536,16 +643,17 @@ await test('M1', 'An upright phone gets the rotate prompt on the title and in an
   note(`prompt: "${g.rotateTitle}" / "${g.rotateHelp}"; walking and swinging stopped at ${s1.x.toFixed(1)}, ${s1.y.toFixed(1)} when the phone turned upright with both thumbs down`);
 });
 
-await test('M2', 'Title to Training by taps; the stick and the swing button sit in their corners and cover nothing', async ({ note, track }) => {
+await test('M2', 'Title to Training by taps; stick, swing and roll sit clear of panels, each other and the island', async ({ note, track }) => {
   const [p] = track(await Device.open(chrome, 'phone'));
   expect((await p.mode()) === 'touch', `a phone starts in input mode "${await p.mode()}"`);
   const menu = await p.touch();
+  checkRollButton(await p.geometry(), false, false, 'title');
   expect(menu.visible === false && [menu.stick.x, menu.stick.y, menu.stick.knobX, menu.stick.knobY, menu.swing.x, menu.swing.y].every((v) => v === null), `on the title the hook says ${JSON.stringify(menu)}`);
   await p.enterTraining('barbarian');
   let g = await p.geometry();
   expect(g.layer && !g.rotate, `in Training: touch layer shown ${g.layer}, rotate prompt shown ${g.rotate}`);
   expect(g.layerPointer === 'none' && g.stickPointer === 'auto' && g.swingPointer === 'auto', `pointer-events: layer ${g.layerPointer}, stick ${g.stickPointer}, swing ${g.swingPointer}`);
-  expect(TOUCH.ring === 112 && TOUCH.knob === 52 && TOUCH.travel === 44 && TOUCH.deadZone === 10 && TOUCH.stickInset === 84 && TOUCH.button === 96 && TOUCH.buttonInset === 76, `TOUCH is not the table of SPEC 6.4: ${JSON.stringify(TOUCH)}`);
+  expect(TOUCH.ring === 112 && TOUCH.knob === 52 && TOUCH.travel === 44 && TOUCH.deadZone === 10 && TOUCH.stickInset === 84 && TOUCH.button === 96 && TOUCH.buttonInset === 76 && TOUCH.roll === 64 && TOUCH.rollGap === 92 && TOUCH.rollDrop === 24, `TOUCH is not the table of SPEC 6.4: ${JSON.stringify(TOUCH)}`);
   expect(near(g.knob.w, TOUCH.knob, 1.5) && near(g.knob.h, TOUCH.knob, 1.5), `the knob is ${g.knob.w} × ${g.knob.h} px, TOUCH.knob is ${TOUCH.knob}`);
   expect(near(g.stick.cx, TOUCH.stickInset, 1.5) && near(g.stick.cy, H - TOUCH.stickInset, 1.5), `the stick rests at ${g.stick.cx}, ${g.stick.cy}; expected ${TOUCH.stickInset}, ${H - TOUCH.stickInset}`);
   expect(near(g.swing.cx, W - TOUCH.buttonInset, 1.5) && near(g.swing.cy, H - TOUCH.buttonInset, 1.5), `the swing button rests at ${g.swing.cx}, ${g.swing.cy}; expected ${W - TOUCH.buttonInset}, ${H - TOUCH.buttonInset}`);
@@ -557,22 +665,12 @@ await test('M2', 'Title to Training by taps; the stick and the swing button sit 
   expect(g.weapon === 'mace' && g.held === 'false', `the swing button of a Barbarian has data-weapon "${g.weapon}", data-held "${g.held}"`);
   await p.shot('03-training-touch-874x402');
 
-  // At every size: the controls have their size, stay in the window (8 px inside a notch or a home bar), and cover
-  // neither a panel nor the arena circle; the HUD is the touch HUD.
+  // SPEC 6.4 allows the roll button over water only in the narrow windows.
   const clear = (label, { side = 0, bottom = 0 } = {}) => {
     expect(g.layer, `${label}: the touch layer is hidden`);
     expect(g.sideBottom !== null && g.panels.some((panel) => panel.id === 'btn-menu') && g.panels.some((panel) => panel.id === 'toggle-armor-5'), `${label}: test setup: the HUD panels were not found`);
-    for (const [name, c, size] of [['stick', g.stick, TOUCH.ring], ['swing button', g.swing, TOUCH.button]]) {
-      expect(near(c.w, size, 1.5) && near(c.h, size, 1.5), `${label}: the ${name} is ${c.w.toFixed(1)} × ${c.h.toFixed(1)} px, ${size} wanted`);
-      const r = Math.max(c.w, c.h) / 2;
-      const safeSide = side ? side + 8 : 0;
-      const safeBottom = bottom ? bottom + 8 : 0;
-      expect(c.cx - r >= safeSide - 0.5 && c.cx + r <= g.w - safeSide + 0.5 && c.cy - r >= -0.5 && c.cy + r <= g.h - safeBottom + 0.5, `${label}: the ${name} at ${c.cx.toFixed(0)}, ${c.cy.toFixed(0)} leaves the window or comes closer than 8 px to a safe edge`);
-      const over = g.panels.filter((panel) => circleHitsRect(c, r, panel)).map((panel) => panel.id);
-      expect(over.length === 0, `${label}: the ${name} covers ${over.join(', ')}`);
-      const gap = Math.hypot(c.cx - g.arena.cx, c.cy - g.arena.cy) - r - g.arena.r;
-      expect(gap >= -0.5, `${label}: the ${name} reaches ${(-gap).toFixed(1)} px into the arena circle`);
-    }
+    checkControls(g, label, side, bottom);
+    checkRollButton(g, false, true, label);
     expect(g.hints.length === 0 && !g.pressT, `${label}: keyboard hints still shown in touch mode: ${g.hints.join(', ')}${g.pressT ? ', Press T' : ''}`);
     expect(g.heights['btn-change-class'] >= 72 && g.heights['btn-menu'] >= 72, `${label}: arena buttons are ${g.heights['btn-change-class']} and ${g.heights['btn-menu']} px tall (72 or more wanted)`);
     expect(g.fonts['btn-change-class'] >= 18 && g.fonts['btn-menu'] >= 18, `${label}: arena button text is ${g.fonts['btn-change-class']} and ${g.fonts['btn-menu']} px (18 or more wanted)`);
@@ -586,6 +684,7 @@ await test('M2', 'Title to Training by taps; the stick and the swing button sit 
     clear(`${w} × ${h}`);
     expect(near(g.stick.cx, TOUCH.stickInset, 1.5) && near(g.stick.cy, h - TOUCH.stickInset, 1.5) && near(g.swing.cx, w - TOUCH.buttonInset, 1.5) && near(g.swing.cy, h - TOUCH.buttonInset, 1.5), `${w} × ${h}: the controls rest at ${g.stick.cx}, ${g.stick.cy} and ${g.swing.cx}, ${g.swing.cy}`);
     measured.push(`${w}×${h}: side panel to y ${g.sideBottom.toFixed(0)}`);
+    if (w === 844 || (w === 667 && h === 375)) await p.shot(`03-training-touch-${w}x${h}`);
     if (w === 640) await p.shot('04-training-touch-640x304');
     if (w === 667 && h === 325) await p.shot('05-training-touch-667x325');
   }
@@ -603,6 +702,7 @@ await test('M2', 'Title to Training by taps; the stick and the swing button sit 
     expect(near(g.swing.cx, swing.x, 1) && near(g.swing.cy, swing.y, 1), `${label}: the swing button rests at ${g.swing.cx.toFixed(1)}, ${g.swing.cy.toFixed(1)}; expected ${swing.x}, ${swing.y}`);
     clear(label, { side, bottom });
     measured.push(`${w}×${h} insets ${side}/${bottom}: stick ${g.stick.cx.toFixed(0)}, ${g.stick.cy.toFixed(0)}, button ${g.swing.cx.toFixed(0)}, ${g.swing.cy.toFixed(0)}`);
+    if (side === 44) await p.shot('05a-training-touch-640x328-notch');
     if (side === 62) await p.shot('05a-training-touch-874x350-notch');
     if (bottom === 24) {
       // The lower edge of the armor toggle is the nearest thing to the swing button on the shortest phone.
@@ -776,11 +876,11 @@ await test('M3', 'The stick: 16 directions at full speed, the knob follows, the 
   await p.fingerUp(2);
   await p.fingerUp(1);
   // No swing in all of this.
-  expect((await p.me()).count === 0, 'the stick started a swing');
+  expect((await p.me()).count === 0 && (await p.me()).rolls === 0, 'the stick started a swing or roll');
   note(`32 runs: speed off by at most ${worst.speed.toFixed(3)} wu/s, direction by at most ${deg(worst.angle).toFixed(2)}°, knob by at most ${worst.knob.toFixed(2)} px; after a lift the fighter went on for ${coastLift.toFixed(2)} wu, after a cancelled touch ${coastCancel.toFixed(2)} wu; a thumb landing on the window edge stands still until it moves`);
 });
 
-await test('M4', 'The swing: one tap one swing toward the dummy, holding repeats every cooldown, all four damage values by touch', async ({ note, track }) => {
+await test('M4', 'The swing: one tap one swing toward the dummy, held swings repeat on time, plain and powered hits match the panel', async ({ note, track }) => {
   const [p] = track(await Device.open(chrome, 'phone'));
   await p.enterTraining('knight');
   const dummy = CONFIG.training.dummy;
@@ -801,7 +901,7 @@ await test('M4', 'The swing: one tap one swing toward the dummy, holding repeats
   let swings = await swingsOf(p);
   expect(swings.length === 1, `one tap started ${swings.length} swings`);
   expect(angleDiff(swings[0].angle, toDummy) < 1e-9, `the swing went to ${deg(swings[0].angle).toFixed(3)}°, the dummy is at ${deg(toDummy).toFixed(3)}°`);
-  await sleep(900);
+  await p.waitTicks(KIT.knight.length + 2);
   expect((await swingsOf(p)).length === 1, 'a single tap kept swinging');
   // A tap on the swing button itself.
   const g = await p.geometry();
@@ -809,37 +909,16 @@ await test('M4', 'The swing: one tap one swing toward the dummy, holding repeats
   await sleep(250);
   expect((await swingsOf(p)).length === 2, 'a tap on the swing button did not swing');
   // A very short tap (start and end within one frame) still swings once.
-  await sleep(700);
+  await p.waitTicks(KIT.knight.length + 2);
   await p.tapAt(BESIDE.x, BESIDE.y, { hold: 0 });
   await sleep(250);
   expect((await swingsOf(p)).length === 3, `a quick tap gave ${(await swingsOf(p)).length - 2} swings`);
-  await sleep(700);
+  await p.waitTicks(KIT.knight.length + 2);
   expect((await swingsOf(p)).length === 3, 'a quick tap kept swinging');
 
-  // Holding repeats, exactly one cooldown apart; the button shows it; lifting ends it.
-  const before = (await swingsOf(p)).length;
-  await p.fingerDown(2, GRASS.x, GRASS.y);
-  await sleep(300);
-  const heldLook = await p.geometry();
-  const heldHook = await p.touch();
-  expect(heldLook.held === 'true' && heldHook.swing.held === true, `while held: data-held "${heldLook.held}", hook ${heldHook.swing.held}`);
-  await p.shot('07-swing-held');
-  await sleep(2100);
-  await p.fingerUp(2);
-  await sleep(900);
-  swings = (await swingsOf(p)).slice(before);
-  expect(swings.length >= 4, `holding for 2.4 s gave ${swings.length} swings`);
-  const gaps = swings.slice(1).map((s, i) => s.tick - swings[i].tick);
-  expect(gaps.every((gap) => gap === C), `held swings are ${gaps.join(', ')} ticks apart, the cooldown is ${C}`);
-  const count = (await swingsOf(p)).length;
-  await sleep(800);
-  expect((await swingsOf(p)).length === count, 'swings went on after the thumb lifted');
-  expect((await p.geometry()).held === 'false', 'the swing button still looks pressed');
-  expect((await hitsOf(p)).length === 0, 'a swing out of reach hit the dummy');
-
-  // Next to the dummy every swing hits with the damage of SPEC 2.4: both classes, both armor values.
   const seen = [];
   for (const classId of ['knight', 'barbarian']) {
+    const kit = KIT[classId];
     if (classId !== 'knight') {
       await p.tap('btn-change-class');
       await p.expectScreen('classSelect');
@@ -848,44 +927,77 @@ await test('M4', 'The swing: one tap one swing toward the dummy, holding repeats
       await p.expectScreen('training');
       await sleep(TOUCH.tapGuard * 1000 + 150);
     }
+    // Hold out of range so the dummy is fresh for the taps below.
+    const before = (await swingsOf(p)).length;
+    await p.fingerDown(2, GRASS.x, GRASS.y);
+    await p.frames(3);
+    const held = await p.geometry();
+    expect(held.held === 'true' && held.hook.swing.held === true, `while held: data-held "${held.held}", hook ${held.hook.swing.held}`);
+    await p.shot(classId === 'knight' ? '07-swing-held' : '07-swing-held-barbarian');
+    await p.waitTicks(kit.length * 3 + 2);
+    await p.fingerUp(2);
+    const repeated = (await swingsOf(p)).slice(before);
+    expect(repeated.length >= 4, `${classId}: holding gave ${repeated.length} swings`);
+    const gaps = repeated.slice(1).map((s, i) => s.tick - repeated[i].tick);
+    expect(gaps.every((gap) => gap === kit.length), `${classId}: held swings are ${gaps.join(', ')} ticks apart, expected ${kit.length}`);
+    await p.waitTicks(kit.length + 2);
+    expect((await swingsOf(p)).length === before + repeated.length, 'swings went on after the thumb lifted');
+    expect((await p.geometry()).held === 'false', 'the swing button still looks pressed');
+    expect((await hitsOf(p)).length === 0, 'a swing out of reach hit the dummy');
+    seen.push(`${classId} held: gaps ${gaps.join(', ')} ticks`);
+
     await p.walkTo(dummy.x, dummy.y, REACH - 6);
     for (const armor of dummy.armorOptions) {
       await p.tap(`toggle-armor-${armor}`);
       await sleep(120);
       expect((await p.state()).dummy.armor === armor, `a tap on the armor ${armor} toggle left the dummy at armor ${(await p.state()).dummy.armor}`);
-      const want = CONFIG.classes[classId].baseDamage - armor;
       const hitsBefore = (await hitsOf(p)).length;
       const stats = (await p.state()).stats;
-      for (let i = 0; i < 3; i++) {
-        // Each tap: exactly one new swing, and exactly one hit inside that swing.
-        const swingsThen = await swingsOf(p);
-        const hitsThen = (await hitsOf(p)).length;
-        await p.tapAt(i === 1 ? BESIDE.x : GRASS.x, i === 1 ? BESIDE.y : GRASS.y);
-        await sleep(C * (1000 / TICK) + 120);
-        const newSwings = (await swingsOf(p)).slice(swingsThen.length);
-        const newHits = (await hitsOf(p)).slice(hitsThen);
-        expect(newSwings.length === 1 && newHits.length === 1, `${classId} against armor ${armor}, tap ${i + 1}: ${newSwings.length} swings and ${newHits.length} hits`);
-        expect(newHits[0].tick > newSwings[0].tick && newHits[0].tick <= newSwings[0].tick + SLOW, `${classId} against armor ${armor}, tap ${i + 1}: the hit at tick ${newHits[0].tick} is not inside the swing that started at ${newSwings[0].tick}`);
-        expect((await p.text('stat-last-hit')) === String(want) && (await p.text('stat-hit-count')) === String(stats.hitCount + i + 1), `${classId} against armor ${armor}, tap ${i + 1}: the side panel reads last hit ${await p.text('stat-last-hit')}, hits ${await p.text('stat-hit-count')}`);
+      const taps = kit.combo?.hits ?? 3;
+      let total = stats.totalDamage;
+      for (let i = 1; i <= taps; i++) {
+        const label = `${classId} against armor ${armor}, tap ${i}`;
+        // A break carries the streak and the stats across the reset (SPEC 2.9, 2.13).
+        await p.page.waitForFunction(() => !window.__capy.state().dummy.broken, null, { timeout: 3000 + dummy.resetDelay * 1000 });
+        const swingsThen = (await swingsOf(p)).length;
+        const point = i === 2 ? BESIDE : GRASS;
+        await p.tapAt(point.x, point.y);
+        await p.waitTicks(kit.length + 1);
+        const swings = (await swingsOf(p)).slice(swingsThen);
+        const hits = (await hitsOf(p)).slice(hitsBefore + i - 1);
+        expect(swings.length === 1 && hits.length === 1, `${label}: ${swings.length} swings and ${hits.length} hits`);
+        const hit = hits[0];
+        const power = kit.combo && i === kit.combo.hits ? kit.combo.damageFactor : 1;
+        const want = damageOf(classId, armor, power);
+        total += want;
+        expect(hit.tick === swings[0].tick + kit.windup, `${label}: hit ${hit.tick - swings[0].tick} ticks after swing, expected ${kit.windup}`);
+        expect(hit.attackerId === 0 && hit.targetId === 'dummy' && hit.power === power && hit.damage === want,
+          `${label}: expected ${want} at power ${power}, got ${JSON.stringify(hit)}`);
+        const last = await p.text('stat-last-hit');
+        const shownPower = await p.attr('stat-last-hit', 'data-power');
+        const count = await p.text('stat-hit-count');
+        const shownTotal = await p.text('stat-total-damage');
+        expect(last === String(want) && shownPower === String(power) && count === String(stats.hitCount + i) && shownTotal === String(total),
+          `${label}: panel shows ${last} at power ${shownPower}, ${count} hits for ${shownTotal}, expected ${want} at power ${power}, ${stats.hitCount + i} for ${total}`);
       }
       const hits = (await hitsOf(p)).slice(hitsBefore);
-      expect(hits.length === 3, `${classId} against armor ${armor}: 3 taps next to the dummy gave ${hits.length} hits`);
-      expect(hits.every((h) => h.damage === want), `${classId} against armor ${armor}: hits of ${hits.map((h) => h.damage).join(', ')}, SPEC 2.4 says ${want}`);
-      const last = await p.text('stat-last-hit');
-      const total = await p.text('stat-total-damage');
-      const hitCount = await p.text('stat-hit-count');
-      expect(last === String(want), `${classId} against armor ${armor}: the side panel's last hit reads "${last}"`);
-      expect(total === String(stats.totalDamage + 3 * want) && hitCount === String(stats.hitCount + 3), `${classId} against armor ${armor}: the side panel reads total ${total}, hits ${hitCount}`);
-      seen.push(`${classId} vs armor ${armor}: ${want}`);
+      expect(hits.length === taps, `${classId} against armor ${armor}: ${taps} taps gave ${hits.length} hits`);
+      seen.push(`${classId} vs armor ${armor}: ${hits.map((h) => h.damage).join(', ')}`);
     }
+    replayCombo(await p.events(), [classId], 'Training');
+    expect((await p.me()).rolls === 0, `${classId}: tapping or holding swing rolled`);
     if (classId === 'barbarian') await p.shot('08-training-hits-barbarian');
   }
-  note(`held swings ${gaps.join(', ')} ticks apart; damage by touch: ${seen.join('; ')}`);
+  note(seen.join('; '));
 });
 
 await test('M5', 'Two thumbs: walking and swinging at once, tick by tick; a tap on a HUD button with the stick held', async ({ note, track }) => {
   const [p] = track(await Device.open(chrome, 'phone'));
   await p.enterTraining('barbarian');
+  const { lockedTicks, moveFactor, length } = KIT.barbarian;
+  // Leave enough room to sample a full-speed swing and the walk on both sides of it.
+  const hold = ISLAND - BODY;
+  await p.walkTo(-0.6 * hold, -0.5 * hold, 8);
   const base = { x: 40, y: 250 }; // in the bar beside the stage: the page background, not the canvas
   await p.startRecorder();
   await p.fingerDown(1, base.x, base.y);
@@ -896,7 +1008,8 @@ await test('M5', 'Two thumbs: walking and swinging at once, tick by tick; a tap 
   await p.fingerDown(2, BESIDE.x, BESIDE.y); // the other thumb, also beside the stage
   await sleep(40);
   await p.fingerUp(2);
-  await sleep(520);
+  await p.waitTicks(lockedTicks + 10);
+  const turn = await p.me();
   await p.fingerMove(1, base.x - 40, base.y); // the stick thumb is still in charge: turn left
   await sleep(260);
   await p.fingerUp(1);
@@ -905,29 +1018,29 @@ await test('M5', 'Two thumbs: walking and swinging at once, tick by tick; a tap 
   const swings = await swingsOf(p);
   expect(swings.length === 1, `a tap with the other thumb started ${swings.length} swings`);
   const T = swings[0].tick;
-  // Tick by tick: half speed on the ticks of the windup and the hit window (T to T + SLOW - 1), full speed around them.
+  // Tick by tick: kit speed on the ticks of the windup and the hit window (T to T + lockedTicks - 1), full speed around them.
   const byTick = new Map(frames.map((f) => [f.tick, f]));
-  const seen = { before: 0, slow: 0, after: 0 };
-  for (let tick = T - 8; tick <= T + SLOW + 8; tick++) {
+  const seen = { before: 0, locked: 0, after: 0 };
+  for (let tick = T - 8; tick <= T + lockedTicks + 8; tick++) {
     const from = byTick.get(tick - 1);
     const to = byTick.get(tick);
     if (!from || !to) continue;
-    const slow = SLOW_PHASES.has(to.phase);
-    expect(slow === (tick >= T && tick < T + SLOW), `at tick ${tick} the swing that started at ${T} is in phase "${to.phase}"`);
-    const want = STEP * (slow ? CONFIG.fighter.swingMoveFactor : 1);
+    const locked = LOCKED_PHASES.has(to.phase);
+    expect(locked === (tick >= T && tick < T + lockedTicks), `at tick ${tick} the swing that started at ${T} is in phase "${to.phase}"`);
+    const want = STEP * (locked ? moveFactor : 1);
     expect(near(to.y - from.y, want, 1e-6) && Math.abs(to.x - from.x) < 1e-9, `on tick ${tick} (${to.phase}) the fighter moved ${(to.x - from.x).toFixed(3)}, ${(to.y - from.y).toFixed(3)} wu; ${want} straight down was wanted`);
     expect(to.stick, `at tick ${tick} the stick had lost its thumb`);
-    seen[slow ? 'slow' : tick < T ? 'before' : 'after'] += 1;
+    seen[locked ? 'locked' : tick < T ? 'before' : 'after'] += 1;
   }
-  expect(seen.before >= 3 && seen.slow >= 8 && seen.after >= 3, `test setup: too few tick pairs were recorded around the swing (${JSON.stringify(seen)})`);
+  expect(seen.before >= 3 && seen.locked >= 8 && seen.after >= 3, `test setup: too few tick pairs were recorded around the swing (${JSON.stringify(seen)})`);
   const a = [...frames].reverse().find((f) => f.tick <= T - 3);
-  const b = frames.find((f) => f.tick >= T + SLOW + 3 && f.tick <= T + SLOW + 20);
+  const b = frames.find((f) => f.tick >= T + lockedTicks + 3 && f.tick <= T + lockedTicks + 20);
   expect(a && b, `test setup: no samples around the swing at tick ${T}`);
   const walked = b.y - a.y;
-  const full = (b.tick - a.tick - SLOW) * STEP + SLOW * STEP * CONFIG.fighter.swingMoveFactor;
+  const full = (b.tick - a.tick - lockedTicks) * STEP + lockedTicks * STEP * moveFactor;
   expect(near(walked, full, 1e-6), `through the swing the fighter walked ${walked.toFixed(3)} wu in ${b.tick - a.tick} ticks; expected ${full.toFixed(3)}`);
   const end = frames[frames.length - 1];
-  const turn = frames.find((f) => f.tick >= T + SLOW + 26);
+  await p.waitTicks(Math.max(1, T + length - end.tick));
   expect(end.x < turn.x - 20, `after the tap the stick thumb turned left, the fighter went from x ${turn.x.toFixed(1)} to ${end.x.toFixed(1)}`);
 
   // Both thumbs down for a while: the fighter walks and keeps swinging.
@@ -936,7 +1049,7 @@ await test('M5', 'Two thumbs: walking and swinging at once, tick by tick; a tap 
   await p.fingerMove(1, base.x + 28, base.y - 28);
   await p.fingerDown(2, BESIDE.x, BESIDE.y);
   const from = await p.me();
-  await sleep(1500);
+  await p.waitTicks(Math.max(length + 4, ticksOf(1.5)));
   const held = await p.touch();
   expect(held.stick.active && held.swing.held, `with both thumbs down the hook says ${JSON.stringify(held)}`);
   await p.shot('09-two-thumbs');
@@ -944,7 +1057,7 @@ await test('M5', 'Two thumbs: walking and swinging at once, tick by tick; a tap 
   await p.fingerUp(1); // the stick thumb lifts first, the swing thumb stays
   await sleep(100);
   const stopped = await p.me();
-  await sleep(700);
+  await p.waitTicks(length + 2);
   const later = await p.me();
   expect(Math.hypot(later.x - stopped.x, later.y - stopped.y) <= STEP + 1e-6, 'the fighter walked on after the stick thumb lifted');
   expect((await p.touch()).swing.held, 'lifting the stick thumb ended the swing hold');
@@ -952,7 +1065,8 @@ await test('M5', 'Two thumbs: walking and swinging at once, tick by tick; a tap 
   await p.fingerUp(2);
   expect(together >= 2 && alone >= 1, `with both thumbs down ${together} swings started, with the swing thumb alone ${alone}`);
   expect(stopped.x > from.x + 100 && stopped.y < from.y - 100, `with both thumbs down the fighter went from ${from.x.toFixed(0)}, ${from.y.toFixed(0)} to ${stopped.x.toFixed(0)}, ${stopped.y.toFixed(0)}`);
-  await sleep(700);
+  await p.waitTicks(length + 2);
+  expect((await p.me()).rolls === 0, 'walking and swinging started a roll');
 
   // A thumb rests on the stick; the other thumb taps the HUD. Browsers send no click for such a tap: the game completes it.
   await p.fingerDown(1, base.x, base.y);
@@ -987,7 +1101,7 @@ await test('M5', 'Two thumbs: walking and swinging at once, tick by tick; a tap 
   await p.fingerUp(1);
   await sleep(300);
   expect((await p.screen()) === 'title', 'lifting the resting thumb on the title screen pressed something');
-  note(`${seen.before + seen.slow + seen.after} tick pairs around the swing: ${seen.slow} at half speed, ${seen.before + seen.after} at full speed, all exact; ${together} swings while walking with both thumbs down, ${alone} more with the swing thumb alone; with a thumb on the stick the armor toggles and Menu worked, one click each`);
+  note(`${seen.before + seen.locked + seen.after} tick pairs around the swing: ${seen.locked} at ${moveFactor}× speed, ${seen.before + seen.after} at full speed, all exact; ${together} swings while walking with both thumbs down, ${alone} more with the swing thumb alone; with a thumb on the stick the armor toggles and Menu worked, one click each`);
 });
 
 await test('M6', 'Taps on the HUD do their job and play nothing; a double tap on Start does not swing', async ({ note, track }) => {
@@ -998,7 +1112,7 @@ await test('M6', 'Taps on the HUD do their job and play nothing; a double tap on
   const where = { x: W / 2 + 140, y: H - 40 };
   await p.tapAt(where.x, where.y);
   await sleep(600);
-  expect((await p.me()).count === 0, 'a tap right after the screen opened swung (tap guard)');
+  expect((await p.me()).count === 0 && (await p.me()).rolls === 0, 'a tap right after the screen opened swung (tap guard)');
   await p.tap('btn-change-class');
   await p.expectScreen('classSelect');
   const start = await p.box('btn-start');
@@ -1008,18 +1122,18 @@ await test('M6', 'Taps on the HUD do their job and play nothing; a double tap on
   await p.expectScreen('training');
   await sleep(700);
   let me = await p.me();
-  expect(me.count === 0, `a double tap on Start started ${me.count} swings`);
+  expect(me.count === 0 && me.rolls === 0, `a double tap on Start started ${me.count} swings and ${me.rolls} rolls`);
   expect(me.x === CONFIG.training.playerSpawn.x && me.y === CONFIG.training.playerSpawn.y, 'a double tap on Start moved the fighter');
   // After the guard a tap swings again.
   await p.tapAt(GRASS.x, GRASS.y);
   await sleep(250);
   expect((await p.me()).count === 1, 'after the tap guard a tap on the right did not swing');
-  await sleep(700);
+  await p.waitTicks(KIT.knight.length + 1);
 
   // The armor toggles are on the right half: they toggle and do not swing.
   const snapshot = async () => {
     const s = await p.state();
-    return JSON.stringify([s.fighters[0].x, s.fighters[0].y, s.fighters[0].swing.count, s.dummy.health, s.stats]);
+    return JSON.stringify([s.fighters[0].x, s.fighters[0].y, s.fighters[0].swing.count, s.fighters[0].roll.count, s.dummy.health, s.stats]);
   };
   const before = await snapshot();
   for (const armor of [5, 0, 5]) {
@@ -1038,7 +1152,7 @@ await test('M6', 'Taps on the HUD do their job and play nothing; a double tap on
   expect((await snapshot()) === before, `taps on the HUD played the game: ${before} -> ${await snapshot()}`);
   expect((await p.mode()) === 'touch', `taps on buttons left the page in "${await p.mode()}" mode`);
   const t = await p.touch();
-  expect(!t.stick.active && !t.swing.held, `after HUD taps the hook says ${JSON.stringify(t)}`);
+  expect(!t.stick.active && !t.swing.held && !t.roll.held, `after HUD taps the hook says ${JSON.stringify(t)}`);
 
   await p.tap('btn-menu');
   await p.expectScreen('title');
@@ -1051,10 +1165,187 @@ await test('M6', 'Taps on the HUD do their job and play nothing; a double tap on
   await p.enterTraining('knight');
   await sleep(300);
   me = await p.me();
-  expect(me.count === 0 && me.x === CONFIG.training.playerSpawn.x, 'something was carried from the menus into the arena');
+  expect(me.count === 0 && me.rolls === 0 && me.x === CONFIG.training.playerSpawn.x, 'something was carried from the menus into the arena');
   const g = await p.geometry();
   expect(g.scroll[0] === 0 && g.scroll[1] === 0, `the page is scrolled to ${g.scroll.join(', ')}`);
   note('armor toggles, Change class and Menu work by tap; none of them moved or swung');
+});
+
+// Check every rendered sample against the event tick, including frames that span several sim ticks.
+function checkRollFrames(frames, event, kit, label) {
+  const end = event.tick + kit.roll;
+  const readyAt = end + kit.rollCd;
+  const active = [];
+  for (const f of frames) {
+    const where = `${label} tick ${f.tick}`;
+    const elapsed = f.tick - event.tick;
+    const rolling = elapsed >= 0 && f.tick < end;
+    const cd = f.tick >= end ? Math.max(0, readyAt - f.tick) : 0;
+    const ready = !rolling && !cd;
+    expect(f.rollTicks === kit.roll && f.roll.active === rolling && f.cd === cd,
+      `${where}: active ${f.roll.active}, cooldown ${f.cd}, expected ${rolling}/${cd} (start ${event.tick}, end ${end})`);
+    expect(f.hook.ready === ready && f.domReady === String(ready) && f.domHeld === String(f.hook.held),
+      `${where}: expected ready ${ready}, DOM held/ready ${f.domHeld}/${f.domReady}, hook ${JSON.stringify(f.hook)}`);
+    expect(near(f.hook.x, f.cx, 1) && near(f.hook.y, f.cy, 1), `${where}: hook and button centres differ`);
+    if (rolling) {
+      expect(f.roll.elapsed === elapsed && angleDiff(f.roll.angle, event.angle) < 1e-9 && angleDiff(f.aim, event.angle) < 1e-9,
+        `${where}: roll ${JSON.stringify(f.roll)}, aim ${f.aim}, expected elapsed ${elapsed} at ${event.angle}`);
+      active.push(f);
+    }
+  }
+  expect(active.length && frames.some((f) => f.cd > 0) && frames.at(-1).tick >= readyAt, `${label}: missing roll, cooldown or ready samples`);
+  return active;
+}
+
+async function blockedRoll(p, w, h, screen) {
+  const x = w - TOUCH.buttonInset - TOUCH.rollGap;
+  const y = h - TOUCH.buttonInset + TOUCH.rollDrop;
+  checkRollButton(await p.geometry(), false, undefined, screen);
+  await p.fingerDown(3, x, y);
+  await p.frames(3);
+  const g = await p.geometry();
+  checkRollButton(g, false, undefined, screen);
+  expect(!g.layer && !g.hook.swing.held && !g.hook.stick.active, `${screen}: touching the hidden roll button played`);
+  await p.fingerUp(3);
+  await p.frames(3);
+  expect((await p.screen()) === screen, `${screen}: hidden roll tap changed screen`);
+}
+
+async function trainingRolls(p, cls, note) {
+  const kit = KIT[cls];
+  const dummy = CONFIG.training.dummy;
+  const toDummy = (f) => Math.atan2(dummy.y - f.y, dummy.x - f.x);
+  const rolls = async () => (await p.events()).filter((e) => e.type === 'roll');
+  const checkCount = async (n) => {
+    const events = await rolls();
+    const me = await p.me();
+    expect(events.length === n && me.rolls === n && me.count === 0 && !(await swingsOf(p)).length,
+      `${cls}: wanted ${n} rolls and no swing, got ${events.length} roll events, ${me.rolls} rolls, ${me.count} swings`);
+    return events.at(-1);
+  };
+
+  await blockedRoll(p, W, H, 'title');
+  await p.enterTraining(cls);
+  await p.resize(H, W);
+  expect((await p.touch()).rotate, 'test setup: no rotate prompt');
+  await blockedRoll(p, H, W, 'training');
+  await p.resize(W, H);
+  await checkCount(0);
+  checkRollButton(await p.geometry(), false, true, cls);
+
+  // The spawn is too close for an unobstructed roll. Walk off-axis almost to the shore.
+  const hold = ISLAND - BODY;
+  await p.walkTo(-0.8 * hold, -0.6 * hold, 12);
+  const start = await p.me();
+  const aim = toDummy(start);
+  expect(Math.hypot(start.x - dummy.x, start.y - dummy.y) > kit.rollDist + BODY + dummy.radius && Math.abs(aim) > 0.2,
+    `${cls}: not enough clear ground for a ${kit.rollDist} wu roll from ${start.x}, ${start.y}`);
+  await p.startRecorder(true);
+  await p.tap('touch-roll');
+  await p.page.waitForFunction(() => window.__capy.state().fighters[0].rollCooldownLeft > 0, null, { timeout: 5000 });
+  const first = await checkCount(1);
+  const at = await p.me();
+  expect(angleDiff(first.angle, aim) < 1e-9 && near(at.x - start.x, kit.rollDist * Math.cos(aim), 1e-6) && near(at.y - start.y, kit.rollDist * Math.sin(aim), 1e-6),
+    `${cls}: rolled ${at.x - start.x}, ${at.y - start.y} at ${first.angle}, expected ${kit.rollDist} wu toward ${aim}`);
+  checkRollButton(await p.geometry(), false, false, `${cls} cooldown`);
+  await p.tap('touch-roll');
+  await p.waitTicks(kit.rollCd + ROLL_BUFFER);
+  await checkCount(1);
+  const rest = await p.stopRecorder();
+  const tapped = checkRollFrames(rest, first, kit, `${cls} at rest`);
+  expect(tapped.some((f) => !f.hook.held) && !rest.some((f) => f.held), `${cls}: a roll tap stuck or pressed swing`);
+  for (const f of tapped) {
+    const left = kit.roll - f.roll.elapsed - 1;
+    const distance = kit.rollDist * (1 - left * (left + 1) / (kit.roll * (kit.roll + 1)));
+    expect(near(Math.hypot(f.x - start.x, f.y - start.y), distance, 1e-6), `${cls}: wrong roll distance on tick ${f.tick}, expected ${distance}`);
+  }
+  expect(rest.some((f) => f.cd > f.buffer && f.buffer > 0 && f.hook.held) && rest.at(-1).buffer === 0,
+    `${cls}: cooldown tap did not enter and expire in the buffer before ready`);
+  checkRollButton(await p.geometry(), false, true, `${cls} after cooldown`);
+
+  // Keep the stick pointed away from the target. Section 6.4 overrides aim for the
+  // press buffer, which can outlast a short roll. Check the return with the stick still down.
+  await p.fingerDown(1, 150, 250);
+  await p.fingerMove(1, 150, 290);
+  await p.frames(2);
+  await p.startRecorder(true);
+  await p.tap('touch-roll');
+  await p.waitTicks(Math.max(kit.roll, ROLL_BUFFER) + 5);
+  const second = await checkCount(2);
+  const facing = await p.me();
+  const stick = (await p.touch()).stick;
+  expect(stick.active && stick.moveY === 1 && angleDiff(second.angle, Math.PI / 2) <= 0.05,
+    `${cls}: stick ${JSON.stringify(stick)}, roll angle ${second.angle}`);
+  expect(angleDiff(facing.aim, toDummy(facing)) < 0.05, `${cls}: after the roll faces ${facing.aim}, dummy at ${toDummy(facing)}`);
+  await p.fingerUp(1);
+  await p.waitTicks(kit.rollCd + 2);
+  const directed = await p.stopRecorder();
+  const moving = checkRollFrames(directed, second, kit, `${cls} directed`);
+  const reacquired = directed.find((f) => f.cd && f.stick && angleDiff(f.aim, toDummy(f)) < 0.05);
+  expect(reacquired, `${cls}: stick still held, never turned back to the dummy`);
+  const from = moving[0], to = moving.at(-1);
+  expect(to.y > from.y && angleDiff(Math.atan2(to.y - from.y, to.x - from.x), Math.PI / 2) <= 0.05,
+    `${cls}: the fighter did not travel down along the stick`);
+
+  // Release the stick during a roll. Aim must now face the dummy immediately on exit.
+  // Keep the roll finger down through ready and beyond a second possible start.
+  const button = await p.box('touch-roll');
+  await p.fingerDown(1, 150, 250);
+  await p.fingerMove(1, 190, 250);
+  await p.startRecorder(true);
+  await p.fingerDown(3, button.cx, button.cy);
+  await p.frames(2);
+  checkRollButton(await p.geometry(), true, false, `${cls} held`);
+  await p.fingerUp(1);
+  await p.shot(`16-roll-held-${cls}`);
+  await p.waitTicks(kit.roll + kit.rollCd + 3);
+  checkRollButton(await p.geometry(), true, true, `${cls} still held`);
+  const third = await checkCount(3);
+  const held = await p.stopRecorder();
+  const rolling = checkRollFrames(held, third, kit, `${cls} held`);
+  expect(rolling.some((f) => f.hook.held && !f.stick) && held.some((f) => f.cd && f.hook.held), `${cls}: lost the held roll`);
+  const exit = held.find((f) => f.cd);
+  expect(angleDiff(exit.aim, toDummy(exit)) < 1e-9, `${cls}: failed to face the dummy as the roll ended`);
+  await p.fingerUp(3);
+  await p.frames(2);
+  checkRollButton(await p.geometry(), false, true, `${cls} lifted`);
+
+  await p.tap('touch-swing');
+  await p.waitTicks(kit.length + 2);
+  await p.tapAt(GRASS.x, GRASS.y);
+  await p.waitTicks(kit.length + 2);
+  expect((await swingsOf(p)).length === 2 && (await rolls()).length === 3, `${cls}: swing button or right half failed to swing alone`);
+
+  // Three fingers: walking, rolling along the stick, holding swing through the roll.
+  const swing = await p.box('touch-swing');
+  await p.fingerDown(1, 150, 250);
+  await p.fingerMove(1, 150, 210);
+  await p.fingerDown(3, button.cx, button.cy);
+  await p.fingerDown(2, swing.cx, swing.cy);
+  await p.frames(2);
+  const all = await p.geometry();
+  checkRollButton(all, true, false, `${cls} three fingers`);
+  expect(all.hook.stick.active && all.hook.stick.moveY === -1 && all.hook.swing.held && all.held === 'true' && (await p.state()).fighters[0].roll.active,
+    `${cls}: three fingers gave ${JSON.stringify(all.hook)}`);
+  await p.shot(`17-three-fingers-${cls}`);
+  await p.waitTicks(kit.roll + 2);
+  await p.fingerUp(3);
+  await p.frames(2);
+  const two = await p.touch();
+  expect(!two.roll.held && two.swing.held && two.stick.active, `${cls}: lifting roll disturbed another finger`);
+  await p.fingersUp();
+  const events = await rolls();
+  const attack = (await swingsOf(p))[2];
+  expect(events.length === 4 && angleDiff(events[3].angle, -Math.PI / 2) <= 0.05 && attack?.tick === events[3].tick + kit.roll,
+    `${cls}: three fingers gave roll ${JSON.stringify(events[3])} and swing ${JSON.stringify(attack)}`);
+  note(`${cls}: ${kit.rollDist} wu in ${kit.roll} ticks, cooldown ${kit.rollCd} ticks, early tap expired, held once, stick error ${angleDiff(second.angle, Math.PI / 2).toFixed(3)} rad, facing dummy with stick held ${reacquired.tick - second.tick - kit.roll} ticks after roll, three-finger swing at roll end`);
+}
+
+await test('M14', 'Roll by tap, stick direction and aim, cooldown, held and simultaneous touches for both classes', async ({ track, note }) => {
+  for (const cls of ['knight', 'barbarian']) {
+    const [p] = track(await Device.open(chrome, cls));
+    await trainingRolls(p, cls, note);
+  }
 });
 
 await test('M9', 'A computer with a touch screen: touches give touch mode, a fresh game key or a real click gives keys mode back', async ({ note, track }) => {
@@ -1081,6 +1372,7 @@ await test('M9', 'A computer with a touch screen: touches give touch mode, a fre
   expect(clicks.length === 1 && clicks[0].id === 'toggle-armor-5', `that tap gave the clicks ${JSON.stringify(clicks)}`);
   expect(g.mode === 'touch' && g.layer && g.hints.length === 0, `after that tap: mode ${g.mode}, touch layer shown ${g.layer}, hints ${g.hints.join(', ') || 'none'}`);
   expect((await p.me()).count === 0, 'the first tap on a toggle swung');
+  checkRollButton(g, false, true, 'laptop touch mode');
   const after = await p.box('toggle-armor-5');
   await p.shot('10-laptop-touch-mode');
 
@@ -1095,6 +1387,7 @@ await test('M9', 'A computer with a touch screen: touches give touch mode, a fre
   await sleep(250);
   g = await p.geometry();
   expect(g.mode === 'keys' && !g.layer && g.hints.includes('controls-hint'), `after pressing D: mode ${g.mode}, touch layer shown ${g.layer}`);
+  checkRollButton(g, false, undefined, 'laptop keys mode');
   expect((await p.me()).x > x0 + 20, 'the key press that switched to keys mode did not move the fighter');
 
   // With D still held, a thumb takes the stick: touch mode, and the layer shows. The key's auto-repeat must not take it back.
@@ -1149,125 +1442,120 @@ await test('M9', 'A computer with a touch screen: touches give touch mode, a fre
   }, me);
   await p.page.mouse.move(701, 300);
   await p.page.mouse.move(700, 300);
-  await sleep(700);
+  await p.waitTicks(KIT.knight.length + 1);
   expect(angleDiff((await p.me()).aim, want) < 0.02, 'back in keys mode the aim does not follow the mouse');
   note(`first touch on the armor toggle worked (the toggle moved from y ${before.y.toFixed(0)} to y ${after.y.toFixed(0)} only after its click); D → keys mode; a thumb with D held → touch mode, and the key repeat did not undo it; a fresh D → keys mode; a mouse press 0.3 s after a touch is ignored, one 1.3 s after it gives keys mode and swings`);
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// Online: a phone's hands for a fight. The left thumb walks toward the opponent, the right thumb taps to swing.
-async function thumbs(p, { swings = Infinity, stop }) {
-  const base = { x: 70, y: H - 110 };
-  let started = 0;
-  let lastCount = null;
-  const deadline = Date.now() + 150000;
-  for (;;) {
-    if (stop.done || Date.now() > deadline) break;
-    const info = await p.page
-      .evaluate(() => {
-        const s = window.__capy.state();
-        const n = window.__capy.net();
-        if (!s || !n || n.you == null || !s.fighters) return null;
-        const me = s.fighters[n.you];
-        const foe = s.fighters[1 - n.you];
-        return { me: { x: me.x, y: me.y, phase: me.swing.phase, count: me.swing.count, alive: me.alive }, foe: { x: foe.x, y: foe.y, alive: foe.alive }, cd: s.countdownLeft, result: s.result };
-      })
-      .catch(() => null);
-    if (!info) {
-      await sleep(30);
-      continue;
-    }
-    if (info.result || !info.me.alive || !info.foe.alive) break;
-    if (lastCount !== null && info.me.count > lastCount) started += info.me.count - lastCount;
-    lastCount = info.me.count;
-    const dx = info.foe.x - info.me.x;
-    const dy = info.foe.y - info.me.y;
-    const dist = Math.hypot(dx, dy);
-    const close = dist <= REACH - 14;
-    if (!close && info.cd === 0) {
-      if (!p.fingers.has(1)) await p.fingerDown(1, base.x, base.y);
-      await p.fingerMove(1, base.x + (40 * dx) / dist, base.y + (40 * dy) / dist);
-    } else if (p.fingers.has(1)) await p.fingerUp(1);
-    if (info.cd === 0 && dist <= REACH + BODY - 10 && info.me.phase === 'ready' && started < swings) {
-      await p.fingerDown(2, W - 90, H - 150);
-      await sleep(20);
-      await p.fingerUp(2);
-      await sleep(40);
-    } else {
-      await sleep(16);
-    }
-  }
-  await p.fingersUp();
-  return started;
+// Online. Record from before the first swing until the result. Floating numbers have no
+// identity in the hook, so compare distinct (damage, power) pairs with the event log.
+async function recordNumbers(p) {
+  await p.page.evaluate(() => {
+    const rec = window.__numbers = { on: true, pairs: [], shake: 0 };
+    const loop = () => {
+      if (!rec.on) return;
+      const fx = window.__capy.fx();
+      for (const n of fx.numbers) {
+        const pair = `${n.value}x${n.power}`;
+        if (!rec.pairs.includes(pair)) rec.pairs.push(pair);
+      }
+      rec.shake = Math.max(rec.shake, fx.shake);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  });
 }
 
-// A computer's hands: W A S D to walk, the mouse to aim and to swing.
-async function keysAndMouse(p, { swings = Infinity, stop }) {
-  const page = p.page;
-  const down = { KeyW: false, KeyA: false, KeyS: false, KeyD: false };
-  const set = async (key, want) => {
-    if (down[key] === want) return;
-    down[key] = want;
-    if (want) await page.keyboard.down(key);
-    else await page.keyboard.up(key);
+async function checkNumbers(p, hits, classes, label) {
+  const rec = await p.page.evaluate(() => {
+    window.__numbers.on = false;
+    return window.__numbers;
+  });
+  const allowed = classes.flatMap((cls, id) => valuesOf(cls, classes[1 - id]));
+  const want = [...new Set(hits.map((h) => `${h.damage}x${h.power}`))];
+  expect(rec.pairs.every((pair) => allowed.includes(Number(pair.split('x')[0]))) && rec.pairs.sort().join() === want.sort().join(),
+    `${label}: ${p.label} showed ${rec.pairs.join(', ')}, expected ${want.join(', ')} (damage × power)`);
+  const big = hits.some((h) => h.power > 1);
+  expect(big ? rec.shake > 0 : rec.shake === 0, `${label}: ${p.label} shake ${rec.shake}, powered hit: ${big}`);
+}
+
+// Budget even a perfect run of hits below lethal damage for the player who stops attacking.
+function swingBudget(attacker, target, limit) {
+  const { combo } = KIT[attacker];
+  let health = CONFIG.classes[target].maxHealth;
+  for (let i = 1; i <= limit; i++) {
+    const power = combo && i % combo.hits === 0 ? combo.damageFactor : 1;
+    health -= damageOf(attacker, target, power);
+    if (health <= 0) return i - 1;
+  }
+  return limit;
+}
+
+// The limited player walks back home after every push. The other closes to swing range.
+// Both use the same plan, with a stick and taps on a phone, WASD and a mouse on a computer.
+async function play(p, limit, stop) {
+  const computer = p.kind === 'computer';
+  const keys = new Set();
+  const set = async (key, down) => {
+    if (keys.has(key) === down) return;
+    if (down) keys.add(key);
+    else keys.delete(key);
+    await p.page.keyboard[down ? 'down' : 'up'](key);
   };
-  let started = 0;
-  let lastCount = null;
-  const deadline = Date.now() + 150000;
-  for (;;) {
-    if (stop.done || Date.now() > deadline) break;
-    const info = await page
-      .evaluate(() => {
-        const s = window.__capy.state();
-        const n = window.__capy.net();
-        if (!s || !n || n.you == null || !s.fighters) return null;
-        const me = s.fighters[n.you];
-        const foe = s.fighters[1 - n.you];
-        return { me: { x: me.x, y: me.y, phase: me.swing.phase, count: me.swing.count, alive: me.alive }, foe: { x: foe.x, y: foe.y, alive: foe.alive }, cd: s.countdownLeft, result: s.result, aim: window.__capy.toClient(foe.x, foe.y) };
-      })
-      .catch(() => null);
-    if (!info) {
-      await sleep(30);
-      continue;
-    }
-    if (info.result || !info.me.alive || !info.foe.alive) break;
-    if (lastCount !== null && info.me.count > lastCount) started += info.me.count - lastCount;
-    lastCount = info.me.count;
-    const dx = info.foe.x - info.me.x;
-    const dy = info.foe.y - info.me.y;
+  const move = async (dx, dy, slack) => {
     const dist = Math.hypot(dx, dy);
-    const close = dist <= REACH - 14;
-    await set('KeyD', !close && dx > 6);
-    await set('KeyA', !close && dx < -6);
-    await set('KeyS', !close && dy > 6);
-    await set('KeyW', !close && dy < -6);
-    await page.mouse.move(info.aim.x, info.aim.y);
-    if (info.cd === 0 && dist <= REACH + BODY - 10 && info.me.phase === 'ready' && started < swings) {
-      await page.mouse.down();
-      await sleep(20);
-      await page.mouse.up();
+    const walk = dist > slack;
+    if (computer) {
+      await set('KeyD', walk && dx > 6);
+      await set('KeyA', walk && dx < -6);
+      await set('KeyS', walk && dy > 6);
+      await set('KeyW', walk && dy < -6);
+    } else if (walk) {
+      const x = 70, y = H - 110;
+      if (!p.fingers.has(1)) await p.fingerDown(1, x, y);
+      await p.fingerMove(1, x + 40 * dx / dist, y + 40 * dy / dist);
+    } else if (p.fingers.has(1)) await p.fingerUp(1);
+  };
+  const home = Number.isFinite(limit);
+  const seat = (await p.net()).you;
+  const initial = await p.state();
+  const cls = initial.fighters[seat].classId;
+  const other = initial.fighters[1 - seat].classId;
+  const swings = home ? swingBudget(cls, other, limit) : Infinity;
+  // Let a fighter pushed toward the shore walk back before even the strongest push can reach water.
+  const safeRadius = ISLAND - pushOf(cls, KIT[cls].combo?.damageFactor);
+  const first = initial.fighters[seat].swing.count;
+  const deadline = Date.now() + 150000;
+  while (!stop.done && Date.now() < deadline) {
+    const { me, foe, aim, cd, result } = await p.page.evaluate((id) => {
+      const s = window.__capy.state();
+      const foe = s.fighters[1 - id];
+      return { me: s.fighters[id], foe, aim: window.__capy.toClient(foe.x, foe.y), cd: s.countdownLeft, result: s.result };
+    }, seat);
+    if (result || !me.alive || !foe.alive) break;
+    const dx = foe.x - me.x, dy = foe.y - me.y;
+    if (home) await move(-me.x, -me.y, 10);
+    else await move(dx, dy, REACH - 14);
+    if (computer) await p.page.mouse.move(aim.x, aim.y);
+    const inRange = Math.hypot(dx, dy) <= REACH + BODY - 10 && Math.hypot(foe.x, foe.y) <= safeRadius;
+    if (!cd && inRange && me.swing.phase === 'ready' && me.swing.count - first < swings) {
+      if (computer) await p.page.mouse.click(aim.x, aim.y, { delay: 20 });
+      else await p.tapAt(W - 90, H - 150, { id: 2, hold: 20 });
       await sleep(40);
-    } else {
-      await sleep(16);
-    }
+    } else await sleep(16);
   }
-  for (const key of Object.keys(down)) await set(key, false);
-  return started;
+  await move(0, 0, 0);
+  await p.fingersUp();
 }
 
-async function fight(a, b, plan = {}) {
+async function fight(a, b, plan) {
   const stop = { done: false };
-  const ended = async (p) => (await p.phase()) === 'result';
-  const watcher = (async () => {
-    const deadline = Date.now() + 160000;
-    while (Date.now() < deadline) {
-      if ((await ended(a).catch(() => false)) && (await ended(b).catch(() => false))) break;
-      await sleep(100);
-    }
+  try {
+    await Promise.all([play(a, plan.a, stop), play(b, plan.b, stop), a.waitPhase('result', 160000), b.waitPhase('result', 160000)]);
+  } finally {
     stop.done = true;
-  })();
-  const play = (p, swings) => (p.kind === 'computer' ? keysAndMouse(p, { swings, stop }) : thumbs(p, { swings, stop }));
-  await Promise.all([play(a, plan.a ?? Infinity), play(b, plan.b ?? Infinity), watcher]);
+  }
 }
 
 // Both pages agree on the hits and on the result, and every hit is the damage of SPEC 2.4. `classes` and `winner` are by page.
@@ -1289,13 +1577,18 @@ async function checkFight(a, b, { classes: byPage, winner, label }) {
   expect(titles[0] === want[0] && titles[1] === want[1], `${label}: result titles are ${JSON.stringify(titles)}, expected ${JSON.stringify(want)}`);
   const lists = [];
   for (const p of [a, b]) {
-    const hits = await hitsOf(p);
+    expect(await p.attr('result-reason', 'data-value') === 'ko', `${label}: ${p.label} result panel did not show a knockout`);
+    const events = await p.events();
+    const hits = events.filter((e) => e.type === 'hit');
+    replayCombo(events, classes, `${label}, ${p.label}`);
     expect(hits.length > 0, `${label}: ${p.label} saw no hit event`);
     for (const h of hits) {
-      const wantDamage = DAMAGE[classes[h.attackerId]][classes[h.targetId]];
+      expect([0, 1].includes(h.attackerId) && h.targetId === 1 - h.attackerId, `${label}: invalid hit ${JSON.stringify(h)}`);
+      const wantDamage = damageOf(classes[h.attackerId], classes[h.targetId], h.power);
       expect(h.damage === wantDamage, `${label}: ${p.label} saw a hit of ${h.damage} by ${classes[h.attackerId]} on ${classes[h.targetId]}, SPEC 2.4 says ${wantDamage}`);
     }
-    lists.push(hits.map((h) => `${h.tick}:${h.attackerId}>${h.targetId}:${h.damage}`).join(' '));
+    await checkNumbers(p, hits, classes, label);
+    lists.push(hits.map((h) => `${h.tick}:${h.attackerId}>${h.targetId}:${h.damage}x${h.power}:${h.streak}:${h.targetHealth}`).join(' '));
   }
   expect(lists[0] === lists[1], `${label}: the two pages saw different hits: [${lists[0]}] and [${lists[1]}]`);
   const winnerSeat = winner === 0 ? seatA : seatB;
@@ -1359,18 +1652,20 @@ if (!offline) {
     let g = await a.geometry();
     expect(g.layer && g.weapon === 'sword', `host in the countdown: touch layer shown ${g.layer}, weapon "${g.weapon}"`);
     expect(g.hints.length === 0 && g.heights['btn-leave'] >= 72 && g.fonts['btn-leave'] >= 18, `host HUD: hints ${g.hints.join(', ') || 'none'}, Leave ${g.heights['btn-leave']} px tall with ${g.fonts['btn-leave']} px text`);
-    for (const [name, c, size] of [['stick', g.stick, TOUCH.ring], ['swing button', g.swing, TOUCH.button]]) {
-      const over = g.panels.filter((panel) => circleHitsRect(c, size / 2, panel)).map((panel) => panel.id);
-      expect(over.length === 0, `in the duel the ${name} covers ${over.join(', ')}`);
-    }
+    checkControls(g, 'host countdown');
+    checkRollButton(g, false, false, 'host countdown');
     g = await b.geometry();
     expect(g.layer && g.weapon === 'mace', `guest in the countdown: touch layer shown ${g.layer}, weapon "${g.weapon}"`);
 
+    checkControls(g, 'guest countdown');
+    checkRollButton(g, false, false, 'guest countdown');
+
+    await Promise.all([a, b].map(recordNumbers));
     // Both thumbs go down in the countdown and stay down: nothing happens until "Fight!", and then it does.
     const seatA = (await a.net()).you;
     const spawn = CONFIG.duel.spawns[seatA];
     const dir = spawn.x < 0 ? 1 : -1; // toward the opponent
-    await sleep(450); // past the tap guard that follows the start of a round
+    await sleep(TOUCH.tapGuard * 1000 + 50); // past the tap guard that follows the start of a round
     await a.fingerDown(1, 70, 290);
     await a.fingerMove(1, 70 + 40 * dir, 290);
     await a.fingerDown(2, W - 90, 250);
@@ -1394,7 +1689,7 @@ if (!offline) {
     const walks = [];
     for (const [mover, other, way] of [[b, a, 1], [a, b, -1]]) { // the guest walks down the screen, the host up
       const seat = (await mover.net()).you;
-      await sleep(700); // any swing of the round's start is over
+      await mover.waitTicks(KIT.knight.length + 2); // any swing of the round's start is over
       const before = await fightersOn(other);
       await mover.fingerDown(1, 70, 250);
       await mover.fingerMove(1, 70, 250 + 40 * way);
@@ -1413,11 +1708,24 @@ if (!offline) {
       walks.push(`${mover.label} ${walked.toFixed(0)} wu`);
     }
 
+    checkRollButton(await a.geometry(), false, true, 'host in fight');
+    await a.tap('touch-roll');
+    const rolls = [];
+    for (const d of [a, b]) {
+      await d.page.waitForFunction((seat) => window.__capy.events().some((e) => e.type === 'roll' && e.id === seat), seatA, { timeout: 5000 });
+      const events = (await d.events()).filter((e) => e.type === 'roll' && e.id === seatA);
+      expect(events.length === 1, `${d.label}: one host tap gave ${events.length} host roll events`);
+      rolls.push(events[0]);
+    }
+    expect(rolls[0].tick === rolls[1].tick && rolls[0].angle === rolls[1].angle, `host roll differs: ${JSON.stringify(rolls)}`);
+    await a.waitTicks(KIT.knight.roll + 1);
+    note(`Both pages saw the host roll at tick ${rolls[0].tick}`);
     await fight(a, b, { a: Infinity, b: 3 });
     const first = await checkFight(a, b, { classes: ['knight', 'barbarian'], winner: 0, label: 'first fight' });
     expect(first.by[0] > 0 && first.by[1] > 0, `first fight: the host landed ${first.by[0]} hits, the guest ${first.by[1]}; both were to land some`);
     g = await a.geometry();
     expect(!g.layer, 'the touch layer shows over the result panel');
+    checkRollButton(g, false, false, 'host result');
     await a.shot('12-duel-touch-result');
     // Rematch by taps, with the classes swapped by taps.
     await a.tap('next-class-barbarian');
@@ -1430,12 +1738,13 @@ if (!offline) {
     await sleep(300);
     const looks = [await a.geometry(), await b.geometry()];
     expect(looks[0].layer && looks[1].layer && looks[0].weapon === 'mace' && looks[1].weapon === 'sword', `in the rematch the swing buttons show "${looks[0].weapon}" and "${looks[1].weapon}" (layers shown: ${looks[0].layer}, ${looks[1].layer})`);
+    await Promise.all([a, b].map(recordNumbers));
     await fight(a, b, { a: 2, b: Infinity });
     const second = await checkFight(a, b, { classes: ['barbarian', 'knight'], winner: 1, label: 'rematch' });
     expect(second.by[1] > 0, 'rematch: the guest landed no hit');
     note(`link ${link}; with the host's phone upright the guest read "${notice}" and no countdown ran; thumbs held through the countdown did nothing until "Fight!"; each stick alone: ${walks.join(', ')}, seen by the other page`);
     note(`first fight: Knight (host) landed ${first.landed[0]}, Barbarian (guest) ${first.landed[1]}, final health ${first.health}; rematch: Barbarian (host) landed ${second.landed[0]}, Knight (guest) ${second.landed[1]}, final health ${second.health}`);
-    note(`prediction on the two phones, first fight: ${predictionNote(first)}`);
+    note(`prediction on the two phones, first fight: ${predictionNote(first)}; rematch: ${predictionNote(second)}`);
   });
 
   await test('M8', `A phone against a computer on ${base}: touch against keyboard and mouse, same result on both`, async ({ note, track }) => {
@@ -1448,6 +1757,7 @@ if (!offline) {
     expect((await a.mode()) === 'touch' && (await b.mode()) === 'keys', `modes: phone ${await a.mode()}, computer ${await b.mode()}`);
     expect(!(await b.geometry()).layer && (await b.geometry()).hints.includes('duel-controls'), 'the computer page shows the touch layer or lost its controls hint');
     await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
+    await Promise.all([a, b].map(recordNumbers));
     await fight(a, b, { a: Infinity, b: 4 });
     const r = await checkFight(a, b, { classes: ['barbarian', 'barbarian'], winner: 0, label: 'phone against computer' });
     expect(r.by[0] > 0 && r.by[1] > 0, `the phone landed ${r.by[0]} hits, the computer ${r.by[1]}; both were to land some`);
@@ -1490,6 +1800,15 @@ if (!offline) {
       return [a, b];
     };
 
+    async function finish(a, b) {
+      await Promise.all([a, b].map(recordNumbers));
+      await a.waitPhase('fight');
+      await fight(a, b, { a: 0, b: Infinity });
+      const r = await checkFight(a, b, { classes: ['knight', 'barbarian'], winner: 1, label: a.label });
+      expect(r.by[0] === 0 && r.by[1] > 0, `${a.label}: expected only the guest to attack`);
+      note(`${a.label}: guest won by knockout, ${r.landed[1]}, prediction: ${predictionNote(r)}`);
+    }
+
     // The two orders are independent: both are played even when the first one fails.
     let notice = '';
     const failures = [];
@@ -1518,6 +1837,7 @@ if (!offline) {
       await a.waitPhase('countdown', 5000);
       await b.waitPhase('countdown', 5000);
       expect(!(await a.touch()).rotate, 'the rotate prompt is still up during the countdown');
+      await finish(a, b);
     });
 
     await part('the sideways size between "visible" and the first frame', async () => {
@@ -1542,6 +1862,7 @@ if (!offline) {
       expect(drawn.frames === 0 && drawn.promptAtReturn && !drawn.promptAfter && drawn.size === `${W}x${H}`, `test setup: ${JSON.stringify(drawn)}; wanted the prompt up at the return, gone after the resize, and no frame in between`);
       await a.waitPhase('countdown', 5000).catch((e) => { throw new Error(`the sideways size arrived between "visible" and the first frame, and nobody was ready: ${e.message}`); });
       await b.waitPhase('countdown', 5000);
+      await finish(a, b);
     });
 
     expect(failures.length === 0, failures.join(' || '));
@@ -1586,7 +1907,7 @@ await test('M12', 'A browser that is too old gets one line of text instead of a 
 
 await chrome.close();
 
-await test('M10', 'WebKit with an iPhone profile: menus by tap, the stick, a tap on the right, no page error', async ({ note, track }) => {
+await test('M10', 'WebKit with an iPhone profile: menus by tap, the stick, swing and roll taps, no page error', async ({ note, track }) => {
   const safari = await webkit.launch({ headless: true });
   try {
     const userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
@@ -1603,6 +1924,8 @@ await test('M10', 'WebKit with an iPhone profile: menus by tap, the stick, a tap
     expect(g.layer && !g.rotate && g.weapon === 'mace', `WebKit in Training: touch layer shown ${g.layer}, weapon "${g.weapon}"`);
     expect(near(g.stick.cx, TOUCH.stickInset, 1.5) && near(g.stick.cy, H - TOUCH.stickInset, 1.5) && near(g.swing.cx, W - TOUCH.buttonInset, 1.5) && near(g.swing.cy, H - TOUCH.buttonInset, 1.5), `WebKit: stick at ${g.stick.cx}, ${g.stick.cy}, swing button at ${g.swing.cx}, ${g.swing.cy}`);
     expect(g.hints.length === 0 && g.sideBottom !== null && g.sideBottom <= 408.5, `WebKit: hints ${g.hints.join(', ') || 'none'}, side panel to y ${g.sideBottom}`);
+    checkControls(g, 'WebKit');
+    checkRollButton(g, false, true, 'WebKit');
     // A tap on the right swings (Playwright's real touch tap).
     await p.tapAt(GRASS.x, GRASS.y);
     await sleep(300);
@@ -1654,6 +1977,9 @@ await test('M10', 'WebKit with an iPhone profile: menus by tap, the stick, a tap
       expect(lifted.y < from.y - 30 && Math.abs(lifted.x - from.x) < 1e-9, `WebKit: the stick moved the fighter from ${from.x}, ${from.y} to ${lifted.x.toFixed(1)}, ${lifted.y.toFixed(1)}`);
       expect(Math.hypot(after.x - lifted.x, after.y - lifted.y) <= STEP + 1e-6, 'WebKit: the fighter walked on after the thumb lifted');
     }
+    await p.tap('touch-roll');
+    await p.waitTicks(KIT.barbarian.roll + 2);
+    expect((await p.me()).rolls === 1 && (await p.me()).count === 1, 'WebKit: a roll tap did not roll exactly once without swinging');
     await p.tap('btn-menu');
     await p.expectScreen('title');
     note(`first mode "${first}", "touch" after the first tap; the stick was driven with ${made === 'TouchEvent' ? 'touch events' : 'plain events carrying touch lists'} made in the page`);

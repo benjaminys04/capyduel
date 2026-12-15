@@ -71,7 +71,7 @@ test('U-T4 halves are decided at start, with one stick and no promotion of ignor
   assert.equal(crossing.start(0, 399, 200), 'stick');
   crossing.move(0, 450, 200);
   assert.equal(crossing.stick.active, true);
-  assert.deepEqual(crossing.frame(0, 0, 0), { moveX: 1, moveY: 0, aim: 0, attack: false });
+  assert.deepEqual(crossing.frame(0, 0, 0), { moveX: 1, moveY: 0, aim: 0, attack: false, roll: false });
   crossing.end(0);
   assert.equal(crossing.start(1, 399, 200), 'stick');
 
@@ -80,6 +80,12 @@ test('U-T4 halves are decided at start, with one stick and no promotion of ignor
   assert.equal(t.start(1, 400, 200), 'swing');
   assert.equal(t.start(2, 799, 200), 'swing');
   assert.equal(t.start(3, 100, 100), null);
+  assert.equal(t.start(4, 100, 100, 'roll'), 'roll');
+  assert.equal(t.start(5, 700, 100, 'roll'), 'roll');
+  t.end(4);
+  assert.ok(t.roll.held);
+  t.end(5);
+  assert.ok(!t.roll.held);
   t.resize(1200, 400);
   t.move(1, 200, 200);
   t.move(0, 700, 200);
@@ -101,7 +107,7 @@ test('U-T5 stick starts still, follows the thumb and stops on lift, ignoring unr
     t.start(0, 0, y);
     const drawnY = y === 0 ? 78 : 100;
     assert.deepEqual(t.stick, { active: true, x: 78, y: drawnY, knobX: 78, knobY: drawnY, moveX: 0, moveY: 0 });
-    assert.deepEqual(t.frame(0, 0, 0), { moveX: 0, moveY: 0, aim: 0, attack: false });
+    assert.deepEqual(t.frame(0, 0, 0), { moveX: 0, moveY: 0, aim: 0, attack: false, roll: false });
     t.move(0, 10, y);
     assert.deepEqual(t.stick, { active: true, x: 78, y: drawnY, knobX: 88, knobY: drawnY, moveX: 1, moveY: 0 });
     t.end(0);
@@ -109,16 +115,16 @@ test('U-T5 stick starts still, follows the thumb and stops on lift, ignoring unr
   t.start(1, 100, 100);
   t.move(1, 104, 105);
   assert.deepEqual(t.stick, { active: true, x: 100, y: 100, knobX: 104, knobY: 105, moveX: 0, moveY: 0 });
-  assert.deepEqual(t.frame(0, 0, 1), { moveX: 0, moveY: 0, aim: 1, attack: false });
+  assert.deepEqual(t.frame(0, 0, 1), { moveX: 0, moveY: 0, aim: 1, attack: false, roll: false });
   t.move(1, 106, 108);
-  assert.deepEqual(t.frame(0, 0, 1), { moveX: 0.6, moveY: 0.8, aim: 1, attack: false });
+  assert.deepEqual(t.frame(0, 0, 1), { moveX: 0.6, moveY: 0.8, aim: 1, attack: false, roll: false });
   t.move(1, 115, 120);
   const before = t.stick;
   t.move(9, 250, 200);
   assert.deepEqual(t.stick, before);
   t.end(9);
   assert.deepEqual(t.stick, before);
-  assert.deepEqual(t.frame(0, 0, 1, null), { moveX: 0.6, moveY: 0.8, aim: 1, attack: false });
+  assert.deepEqual(t.frame(0, 0, 1, null), { moveX: 0.6, moveY: 0.8, aim: 1, attack: false, roll: false });
   t.move(1, 300, 100);
   assert.deepEqual(t.stick, { active: true, x: 256, y: 100, knobX: 300, knobY: 100, moveX: 1, moveY: 0 });
   t.move(1, 0, 100);
@@ -126,7 +132,7 @@ test('U-T5 stick starts still, follows the thumb and stops on lift, ignoring unr
   assert.equal(t.stick.knobX, 78 - TOUCH.travel);
   t.end(1);
   assert.deepEqual(t.stick, rest);
-  assert.deepEqual(t.frame(0, 0, 1), { moveX: 0, moveY: 0, aim: 1, attack: false });
+  assert.deepEqual(t.frame(0, 0, 1), { moveX: 0, moveY: 0, aim: 1, attack: false, roll: false });
 
   t.resize(874, 402);
   t.start(2, 150, 318);
@@ -134,7 +140,7 @@ test('U-T5 stick starts still, follows the thumb and stops on lift, ignoring unr
   assert.equal(t.stick.y, 318);
   t.resize(640, 304);
   assert.deepEqual(t.stick, { active: true, x: 150, y: 226, knobX: 190, knobY: 226, moveX: 1, moveY: 0 });
-  assert.deepEqual(t.frame(0, 0, 1), { moveX: 1, moveY: 0, aim: 1, attack: false });
+  assert.deepEqual(t.frame(0, 0, 1), { moveX: 1, moveY: 0, aim: 1, attack: false, roll: false });
 });
 
 test('U-T6 swing latches a quick tap once and stays held through the last finger', () => {
@@ -182,7 +188,7 @@ test('U-T7 aim follows the target from the player, falling back for missing or c
   t.move(1, 100, 120);
   t.start(2, 500, 100);
   for (const [x, angle] of [[2, Math.PI], [4, 0]]) {
-    assert.deepEqual(t.frame(3, 4, 1.25, { x, y: 4 }), { moveX: 0, moveY: 1, aim: angle, attack: true });
+    assert.deepEqual(t.frame(3, 4, 1.25, { x, y: 4 }), { moveX: 0, moveY: 1, aim: angle, attack: true, roll: false });
   }
 });
 
@@ -196,7 +202,7 @@ test('U-T8 release and reset forget all ids and the latch, only reset guards new
     t.start(2, 500, 100);
     t.start(3, 600, 100);
     t[action]();
-    const idle = { moveX: 0, moveY: 0, aim: 0, attack: false };
+    const idle = { moveX: 0, moveY: 0, aim: 0, attack: false, roll: false };
     assert.deepEqual(t.frame(0, 0, 0), idle);
     for (const id of [4, 2, 3]) {
       t.move(id, 150, 100);
@@ -229,5 +235,57 @@ test('U-T8 release and reset forget all ids and the latch, only reset guards new
       assert.equal(t.frame(0, 0, 0).attack, !clear);
       assert.equal(t.frame(0, 0, 0).attack, false);
     }
+  }
+});
+
+test('U-T9 roll guard, latch, held bit and stick aim are independent of the swing', () => {
+  let ms = 0;
+  const rollAim = 0.37;
+  const t = createTouchTracker({ width: 800, height: 400, now: () => ms, rollAim });
+  const frame = () => t.frame(0, 0, 0, { x: -1, y: 0 });
+  t.reset();
+  t.start(1, 120, 100);
+  t.move(1, 120, 140);
+  ms = TOUCH.tapGuard * 1000 - 1;
+  assert.equal(t.start(2, 600, 300, 'roll'), null);
+  assert.deepEqual(frame(), { moveX: 0, moveY: 1, aim: Math.PI, attack: false, roll: false });
+  ms++;
+  assert.equal(t.start(2, 600, 300, 'roll'), 'roll');
+  assert.equal(t.move(2, 30, 20), true);
+  assert.equal(t.roll.held, true);
+  assert.deepEqual(frame(), { moveX: 0, moveY: 1, aim: Math.PI / 2, attack: false, roll: true });
+  t.move(1, 120, 101);
+  assert.equal(frame().aim, Math.PI);
+  t.move(1, 140, 100);
+  ms += rollAim * 1000 - 1;
+  assert.equal(frame().aim, 0);
+  ms++;
+  assert.equal(frame().aim, Math.PI);
+  assert.equal(frame().roll, true);
+  t.end(2);
+  assert.equal(frame().roll, false);
+  t.start(3, 600, 300, 'roll');
+  t.end(3);
+  assert.equal(t.roll.held, false);
+  assert.equal(frame().roll, true);
+  assert.equal(frame().roll, false);
+  assert.equal(frame().aim, 0);
+  t.start(4, 600, 300);
+  assert.equal(frame().attack, true);
+  assert.equal(frame().roll, false);
+});
+
+test('U-T9 reset and release clear roll touches, taps and their temporary aim', () => {
+  for (const action of ['reset', 'release']) {
+    const t = makeTracker();
+    t.start(1, 600, 100, 'roll');
+    t[action]();
+    assert.equal(t.roll.held, false);
+    assert.equal(t.end(1), false);
+    t.start(2, 100, 100);
+    t.move(2, 100, 120);
+    const frame = t.frame(0, 0, 0, { x: -1, y: 0 });
+    assert.equal(frame.roll, false);
+    assert.equal(frame.aim, Math.PI);
   }
 });

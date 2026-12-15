@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../../src/config.js';
-import { createDuel, step, ticks } from '../../src/core/sim.js';
+import { createDuel, predictStep, step, ticks } from '../../src/core/sim.js';
 import { createPredictor } from '../../src/net/predictor.js';
 import { packFrame, unpackFrame } from '../../src/net/protocol.js';
 
-const idle = { moveX: 0, moveY: 0, aim: 0, attack: false };
+const idle = { moveX: 0, moveY: 0, aim: 0, attack: false, roll: false };
 const walking = { ...idle, moveX: 1 };
 const duel = () => createDuel({ fighters: [{ classId: 'knight' }, { classId: 'barbarian' }], countdown: 0 });
 function snap(state, ack = 0, inputs = [null, null], q = 0) {
@@ -90,7 +90,7 @@ test('only authoritative snapshots can hurt or defeat, and only finish sets resu
   const initial = snap(state);
   p.reset(initial);
   const attack = { ...idle, attack: true };
-  while (!state.result && state.tick < ticks(CONFIG.swing.cooldown)) {
+  while (!state.result && state.tick < state.fighters[0].swingTicks) {
     p.tick(attack);
     step(state, [attack, idle]);
     assert.equal(p.state.fighters[1].health, 1);
@@ -122,4 +122,109 @@ test('queue feedback needs ten consecutive zero depths and fires just once', () 
     assert.equal(p.wantsExtraTick(), i === 1);
     assert.equal(p.wantsExtraTick(), false);
   }
+});
+
+for (const you of [0, 1]) {
+  test('K11 local roll agrees with the server at zero delay for seat ' + you, () => {
+    const state = duel();
+    const p = createPredictor({ you });
+    p.reset(snap(state));
+    const n = state.fighters[you].rollTicks;
+    for (let i = 1; i <= n + 1; i++) {
+      const frame = { ...walking, aim: you ? Math.PI : 0, roll: i === 1 };
+      const msg = p.tick(frame);
+      const inputs = [null, null];
+      inputs[you] = msg.packed;
+      step(state, { [you]: unpackFrame(msg.packed) });
+      assert.deepEqual(p.state, state);
+      assert.equal(p.state.fighters[you].roll.active, i <= n);
+      p.snapshot(snap(state, msg.s, inputs));
+    }
+    assert.deepEqual(p.errors, Array(n + 1).fill(0));
+  });
+}
+
+test('K11 predicted knockback crosses shore without a defeat, authoritative plunge continues after finish', () => {
+  const state = duel();
+  const you = 1;
+  const f = state.fighters[you];
+  f.x = CONFIG.arena.grassRadius - 1;
+  f.knockback = { dirX: 1, dirY: 0, k: 0, total: 1, distance: 2 };
+  const p = createPredictor({ you });
+  p.reset(snap(state));
+  const ahead = structuredClone(state);
+  assert.equal(predictStep(ahead, [null, idle]), undefined);
+  const predicted = ahead.fighters[you];
+  assert.ok(predicted.x > CONFIG.arena.grassRadius);
+  assert.equal(predicted.alive, true);
+  assert.equal(predicted.inWater, false);
+  assert.equal(ahead.result, null);
+  p.tick(idle);
+  assert.deepEqual(p.state, ahead);
+  step(state, [null, idle]);
+  assert.equal(f.inWater, true);
+  p.snapshot(snap(state, 1));
+  assert.deepEqual(p.errors, []);
+  assert.equal(p.state.result, null);
+  p.finish(state.result);
+  const copy = structuredClone(state);
+  for (let i = 0; i < ticks(CONFIG.water.plungeTime) + 1; i++) {
+    predictStep(copy, []);
+    assert.equal(p.tick(null), null);
+    step(state, []);
+    assert.deepEqual(copy, state);
+    assert.deepEqual(p.state, state);
+  }
+  assert.equal(f.knockback, null);
+  assert.ok(Math.abs(f.x - CONFIG.arena.grassRadius - CONFIG.arena.waterWidth / 2) < 1e-9);
+});
+
+test('K11 only snapshots with own fighter alive and free of knockback count toward prediction error', () => {
+  const state = duel();
+  const p = createPredictor({ you: 0 });
+  p.reset(snap(state));
+  const push = { dirX: 1, dirY: 0, k: 0, total: 2, distance: 1 };
+  for (const [own, alive, foe, count] of [[push, true, null, 0], [null, true, push, 1], [null, false, null, 1]]) {
+    const { s } = p.tick(idle);
+    step(state, []);
+    Object.assign(state.fighters[0], { alive, knockback: own });
+    state.fighters[1].knockback = foe;
+    p.snapshot(snap(state, s));
+    assert.equal(p.errors.length, count);
+  }
+});
+
+test('K11 extrapolated roll is held only through the input horizon and cannot retrigger', () => {
+  const state = duel();
+  const p = createPredictor({ you: 0 });
+  const roll = { ...idle, roll: true, aim: Math.PI };
+  step(state, [idle, roll]);
+  p.reset(snap(state, 1, [packFrame(idle), packFrame(roll)]));
+  const f = p.state.fighters[1];
+  for (let i = 1; i <= f.rollTicks + ticks(CONFIG.kits[f.classId].roll.cooldown) + 1; i++) {
+    p.tick(idle);
+    assert.equal(f.rollHeld, i <= CONFIG.net.extrapolationMax);
+    assert.equal(f.roll.count, 1);
+  }
+});
+
+test('K11 errors retain the last 600 eligible same-tick distances after replay', () => {
+  const state = duel();
+  const p = createPredictor({ you: 0 });
+  p.reset(snap(state));
+  p.tick(idle);
+  p.tick(idle);
+  step(state, []);
+  state.fighters[0].x += 4;
+  p.snapshot(snap(state, 1));
+  step(state, []);
+  state.fighters[0].x += 2;
+  p.snapshot(snap(state, 2));
+  assert.deepEqual(p.errors, [4, 2]);
+  for (let i = 0; i < 599; i++) {
+    const { s } = p.tick(idle);
+    step(state, []);
+    p.snapshot(snap(state, s));
+  }
+  assert.deepEqual(p.errors, [2, ...Array(599).fill(0)]);
 });

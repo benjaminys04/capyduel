@@ -1,7 +1,10 @@
 import { weaponIconMarkup } from './screens.js';
+import { CONFIG } from '../config.js';
+import { createRollLatch } from './roll.js';
 
 export const TOUCH = Object.freeze({
   ring: 112, knob: 52, travel: 44, deadZone: 10, stickInset: 84, button: 96, buttonInset: 76,
+  roll: 64, rollGap: 92, rollDrop: 24,
   phoneWidth: 600, tapGuard: 0.4, ghostMouse: 1, tapSlop: 10,
 });
 
@@ -31,19 +34,27 @@ export function wantsRotate(mode, width, height) {
   return mode === 'touch' && height > width && width < TOUCH.phoneWidth;
 }
 
-export function createTouchTracker({ width, height, now = () => performance.now() }) {
+export function createTouchTracker({ width, height, now = () => performance.now(), rollAim = CONFIG.roll.inputBuffer }) {
   let stick = null;
   const swings = new Set();
+  const rolls = createRollLatch();
+  let aimUntil = -Infinity;
   let pressed = false;
   let resetAt = -Infinity;
 
-  function start(id, x, y) {
-    if (x < width / 2) {
+  function start(id, x, y, part) {
+    if (part !== 'roll' && x < width / 2) {
       if (stick) return null;
       stick = { id, origin: { x, y }, dx: 0, dy: 0 };
       return 'stick';
     }
-    if (now() - resetAt < TOUCH.tapGuard * 1000) return null;
+    const time = now();
+    if (time - resetAt < TOUCH.tapGuard * 1000) return null;
+    if (part === 'roll') {
+      rolls.press(id);
+      aimUntil = time + rollAim * 1000;
+      return 'roll';
+    }
     swings.add(id);
     pressed = true;
     return 'swing';
@@ -51,7 +62,7 @@ export function createTouchTracker({ width, height, now = () => performance.now(
 
   // Return whether the event belongs to the game, for preventDefault().
   function move(id, x, y) {
-    if (stick?.id !== id) return swings.has(id);
+    if (stick?.id !== id) return swings.has(id) || rolls.has(id);
     stick.origin = dragRing(stick.origin, { x, y });
     stick.dx = x - stick.origin.x;
     stick.dy = y - stick.origin.y;
@@ -59,7 +70,7 @@ export function createTouchTracker({ width, height, now = () => performance.now(
   }
 
   function end(id) {
-    if (stick?.id !== id) return swings.delete(id);
+    if (stick?.id !== id) return swings.delete(id) || rolls.end(id);
     stick = null;
     return true;
   }
@@ -67,6 +78,8 @@ export function createTouchTracker({ width, height, now = () => performance.now(
   function release() {
     stick = null;
     swings.clear();
+    rolls.clear();
+    aimUntil = -Infinity;
     pressed = false;
   }
 
@@ -85,13 +98,16 @@ export function createTouchTracker({ width, height, now = () => performance.now(
   }
 
   function frame(originX, originY, fallbackAim, target) {
+    const { moveX, moveY } = movement();
     let aim = fallbackAim;
-    if (target && (target.x !== originX || target.y !== originY)) {
+    if ((moveX || moveY) && now() < aimUntil) {
+      aim = Math.atan2(moveY, moveX);
+    } else if (target && (target.x !== originX || target.y !== originY)) {
       aim = Math.atan2(target.y - originY, target.x - originX);
     }
     const attack = pressed || swings.size > 0;
     pressed = false;
-    return { ...movement(), aim, attack };
+    return { moveX, moveY, aim, attack, roll: rolls.frame() };
   }
 
   function stickState() {
@@ -105,6 +121,7 @@ export function createTouchTracker({ width, height, now = () => performance.now(
     start, move, end, release, reset, resize, frame,
     get stick() { return stickState(); },
     get swing() { return { held: swings.size > 0 }; },
+    get roll() { return { held: rolls.held }; },
   };
 }
 
@@ -120,7 +137,7 @@ function buildLayer() {
   layer.id = 'touch';
   layer.setAttribute('aria-hidden', 'true');
   layer.hidden = true;
-  for (const key of ['ring', 'knob', 'stickInset', 'button', 'buttonInset']) {
+  for (const key of ['ring', 'knob', 'stickInset', 'button', 'buttonInset', 'roll', 'rollGap', 'rollDrop']) {
     layer.style.setProperty('--' + key, TOUCH[key] + 'px');
   }
 
@@ -134,7 +151,13 @@ function buildLayer() {
   swing.dataset.held = 'false';
   swing.dataset.weapon = 'sword';
   swing.innerHTML = weaponIconMarkup('sword') + weaponIconMarkup('mace');
-  layer.append(ring, swing);
+  const roll = part('roll');
+  roll.dataset.held = roll.dataset.ready = 'false';
+  roll.innerHTML = `<svg viewBox="0 0 32 32">
+    <path d="M26 12a11 11 0 1 0 0 9M26 4v8h-8"/>
+    <circle cx="15.5" cy="16" r="3.3"/>
+  </svg>`;
+  layer.append(ring, swing, roll);
 
   const rotate = part('rotate');
   rotate.hidden = true;
@@ -148,7 +171,7 @@ function buildLayer() {
     <span data-testid="touch-rotate-help">Screen not turning? Switch off rotation lock, or open this page in Safari or Chrome.</span>
   </div>`;
   document.body.append(layer, rotate);
-  return { layer, ring, knob, swing, rotate };
+  return { layer, ring, knob, swing, roll, rotate };
 }
 
 function centre(element) {
@@ -200,7 +223,7 @@ function createButtonTaps() {
 }
 
 export function createTouchControls({ canvas, playing, onModeChange }) {
-  const { layer, ring, knob, swing, rotate } = buildLayer();
+  const { layer, ring, knob, swing, roll, rotate } = buildLayer();
   const tracker = createTouchTracker({ width: window.innerWidth, height: window.innerHeight });
   const taps = createButtonTaps();
   let mode = window.matchMedia('(hover: none) and (pointer: coarse)').matches ? 'touch' : 'keys';
@@ -263,7 +286,7 @@ export function createTouchControls({ canvas, playing, onModeChange }) {
   function gameTouch(type, { identifier, target, clientX, clientY }) {
     if (type === 'touchstart') {
       if (!rotate.hidden || !playing() || !arena(target)) return false;
-      tracker.start(identifier, clientX, clientY);
+      tracker.start(identifier, clientX, clientY, roll.contains(target) ? 'roll' : undefined);
       return true;
     }
     if (type === 'touchmove') return tracker.move(identifier, clientX, clientY);
@@ -319,12 +342,15 @@ export function createTouchControls({ canvas, playing, onModeChange }) {
   window.addEventListener('orientationchange', layout, { signal });
   layout();
 
-  function update({ weapon }) {
+  function update({ weapon, rollReady }) {
     const hidden = mode !== 'touch' || !rotate.hidden || !playing();
     if (layer.hidden !== hidden) layer.hidden = hidden;
     const held = String(tracker.swing.held);
     if (swing.dataset.weapon !== weapon) swing.dataset.weapon = weapon;
     if (swing.dataset.held !== held) swing.dataset.held = held;
+    const rolling = String(tracker.roll.held);
+    if (roll.dataset.held !== rolling) roll.dataset.held = rolling;
+    if (roll.dataset.ready !== String(rollReady)) roll.dataset.ready = String(rollReady);
     if (hidden && !ring.dataset.active) return;
     const stick = tracker.stick;
     if (stick.active) {
@@ -347,6 +373,7 @@ export function createTouchControls({ canvas, playing, onModeChange }) {
       mode, visible: !layer.hidden, rotate: !rotate.hidden,
       stick: { ...tracker.stick, ...position(ring), knobX: pos.x, knobY: pos.y },
       swing: { ...tracker.swing, ...position(swing) },
+      roll: { ...tracker.roll, ready: roll.dataset.ready === 'true', ...position(roll) },
     };
   }
 

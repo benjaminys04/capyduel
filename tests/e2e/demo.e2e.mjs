@@ -144,8 +144,9 @@ class Game {
     return p;
   }
   async releaseAll() {
-    for (const key of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']) await this.page.keyboard.up(key);
+    for (const key of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight']) await this.page.keyboard.up(key);
     await this.page.mouse.up().catch(() => {});
+    await this.page.mouse.up({ button: 'right' }).catch(() => {});
   }
 
   async toTraining(classId = 'knight') {
@@ -222,8 +223,10 @@ class Game {
           const d = s.dummy;
           window.__rec.frames.push({
             tick: s.tick, x: f.x, y: f.y, vx: f.vx, vy: f.vy, aim: f.aim, phase: f.swing.phase, count: f.swing.count, health: f.health,
+            rolling: f.roll.active, rollCount: f.roll.count, rollCd: f.rollCooldownLeft, streak: f.streak, moving: f.moving,
             dx: d.x, dy: d.y, dHealth: d.health, dFlash: d.flashLeft, dLastHit: d.lastHitTick, broken: d.broken, armor: d.armor,
-            numbers: window.__capy.fx().numbers.map((n) => ({ value: n.value, x: n.x, y: n.y })),
+            numbers: window.__capy.fx().numbers.map((n) => ({ value: n.value, x: n.x, y: n.y, power: n.power })),
+            shake: window.__capy.fx().shake, meter: window.__capy.fx().meter, pips: window.__capy.fx().pips,
             hudDummy: read('hud-dummy-health'), hudPlayer: read('hud-player-health'), lastHit: read('stat-last-hit'),
             scrollX: window.scrollX, scrollY: window.scrollY, top: document.scrollingElement ? document.scrollingElement.scrollTop : 0,
           });
@@ -294,8 +297,41 @@ const DAMAGE_TABLE = [
   ['barbarian', 0, 15],
   ['barbarian', 5, 10],
 ];
-const C = ticksOf(CONFIG.swing.cooldown);
-const W = ticksOf(CONFIG.swing.windup);
+// Kit numbers in ticks, per class (SPEC 2.3, 2.6, 2.11). They are tuned, so every expectation is computed from the config.
+const kitOf = (cls, config = CONFIG) => {
+  const k = config.kits[cls];
+  return {
+    W: ticksOf(k.swing.windup, config), A: ticksOf(k.swing.active, config), C: ticksOf(k.swing.cooldown, config),
+    roll: ticksOf(k.roll.time, config), rollCd: ticksOf(k.roll.cooldown, config), rollDist: k.roll.distance, combo: k.combo,
+  };
+};
+const KIT = { knight: kitOf('knight'), barbarian: kitOf('barbarian') };
+const C = Math.max(KIT.knight.C, KIT.barbarian.C); // a wait that covers one whole swing of either class
+const ROLL_BUFFER = ticksOf(CONFIG.roll.inputBuffer);
+// The damage of consecutive hits of one class on a dummy (SPEC 2.4, 2.13), and the hits that break it.
+const hitValue = (cls, armor, power = 1, config = CONFIG) => Math.max(0, config.classes[cls].baseDamage * power - armor);
+function hitSeries(cls, armor, count, config = CONFIG, streak = 0) {
+  const combo = config.kits[cls].combo;
+  const out = [];
+  let run = streak;
+  for (let i = 0; i < count; i += 1) {
+    run += 1;
+    const powered = Boolean(combo) && run === combo.hits;
+    if (powered) run = 0;
+    out.push({ damage: hitValue(cls, armor, powered ? combo.damageFactor : 1, config), power: powered ? combo.damageFactor : 1, streak: combo ? run : 0 });
+  }
+  return out;
+}
+function hitsToBreak(cls, armor, health, config = CONFIG) {
+  const out = [];
+  let left = health;
+  while (left > 0 && out.length < 200) {
+    const next = hitSeries(cls, armor, out.length + 1, config).pop();
+    out.push(next);
+    left -= next.damage;
+  }
+  return out;
+}
 const FLASH = ticksOf(CONFIG.hit.flashTime);
 const RESET = ticksOf(CONFIG.training.dummy.resetDelay);
 const LIMIT = CONFIG.arena.grassRadius - CONFIG.fighter.radius;
@@ -371,11 +407,27 @@ await test('D3', 'Class cards show the locked stats; selection works and survive
       armor: await g.text('class-armor', `card-${cls}`),
     };
     expect(JSON.stringify(got) === JSON.stringify(want), `${cls} card shows ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
-    for (const anim of ['idle', 'walk', 'swing', 'hit', 'defeat']) {
+    for (const anim of ['idle', 'walk', 'swing', 'hit', 'defeat', 'roll']) {
       await g.click(`preview-${anim}`, `card-${cls}`);
       expect((await g.pressed(`preview-${anim}`, `card-${cls}`)) === 'true', `${cls} chip ${anim} must be pressed after a click`);
     }
+    // The kit (SPEC 8.1): a style line and five tiles.
+    const kit = CONFIG.kits[cls];
+    const tile = {};
+    for (const id of ['class-style', 'class-swing', 'class-reach', 'class-knockback', 'class-roll', 'class-combo']) {
+      expect((await g.page.locator(`${tid(`card-${cls}`)} ${tid(id)}`).count()) === 1, `${cls} card: missing ${id}`);
+      tile[id] = await g.text(id, `card-${cls}`);
+    }
+    expect(tile['class-style'].length >= 20, `${cls} card: the style line is too short to say how the class plays ("${tile['class-style']}")`);
+    expect(tile['class-style'].includes('on the run') === (kit.swing.moveFactor === 1), `${cls} card: swing movement does not match its kit`);
+    expect(tile['class-swing'].includes(String(kit.swing.cooldown)), `${cls} card: the swing tile "${tile['class-swing']}" must show ${kit.swing.cooldown}`);
+    expect(tile['class-roll'].includes(String(kit.roll.time)), `${cls} card: the roll tile "${tile['class-roll']}" must show ${kit.roll.time}`);
+    if (kit.combo) expect(tile['class-combo'].includes(String(kit.combo.damageFactor)), `${cls} card: the third-hit tile "${tile['class-combo']}" must show ${kit.combo.damageFactor}`);
+    else expect(!/\d/.test(tile['class-combo']), `${cls} card: the third-hit tile "${tile['class-combo']}" must show no number for a class without a combo`);
   }
+  const boxes = {};
+  for (const cls of ['knight', 'barbarian']) boxes[cls] = await g.loc(`card-${cls}`).boundingBox();
+  expect(near(boxes.knight.width, boxes.barbarian.width, 1) && near(boxes.knight.height, boxes.barbarian.height, 1), `the two class cards must be the same size (${JSON.stringify(boxes)})`);
   await g.click('card-barbarian');
   expect((await g.pressed('card-barbarian')) === 'true' && (await g.pressed('card-knight')) === 'false', 'clicking the Barbarian card must select it');
   await g.click('btn-start');
@@ -388,10 +440,10 @@ await test('D3', 'Class cards show the locked stats; selection works and survive
   expect((await g.state()).fighters[0].classId === 'knight', 'the fighter must follow a changed selection');
 });
 
-await test('D4', 'Movement: 8 directions on both key sets at the config speed; fence and dummy are solid', async ({ open, note }) => {
+await test('D4', 'Movement: 8 directions on both key sets at the config speed; walking stops at the shore; the dummy is solid', async ({ open, note }) => {
   const g = await open();
   await g.toTraining('knight');
-  await g.walkTo(-175, 0);
+  await g.walkTo(-(LIMIT + TOUCH) / 2, 0);
   const R2 = Math.SQRT1_2;
   const dirs = [
     [['KeyD'], ['ArrowRight'], 1, 0], [['KeyA'], ['ArrowLeft'], -1, 0],
@@ -421,7 +473,7 @@ await test('D4', 'Movement: 8 directions on both key sets at the config speed; f
   await g.startRecorder();
   await g.page.keyboard.down('KeyA');
   await g.waitTicks(180);
-  await g.page.keyboard.down('KeyW'); // slide along the fence
+  await g.page.keyboard.down('KeyW'); // slide along the shore
   await g.waitTicks(90);
   await g.page.keyboard.up('KeyA');
   await g.page.keyboard.up('KeyW');
@@ -437,7 +489,7 @@ await test('D4', 'Movement: 8 directions on both key sets at the config speed; f
   const minD = Math.min(...frames.map((f) => Math.hypot(f.x - f.dx, f.y - f.dy)));
   note(`largest distance from the centre ${maxR.toFixed(6)} (limit ${LIMIT}); closest to the dummy ${minD.toFixed(6)} (limit ${TOUCH}); ${frames.length} frames`);
   expect(maxR <= LIMIT + 1e-6, `the fighter got to ${maxR} from the centre, limit ${LIMIT}`);
-  expect(maxR >= LIMIT - 1e-6, `the fighter never reached the fence (max ${maxR})`);
+  expect(maxR >= LIMIT - 1e-6, `the fighter never reached the hold line at the shore (max ${maxR})`);
   expect(minD >= TOUCH - 1e-6, `the fighter got ${minD} from the dummy, limit ${TOUCH}`);
   expect(minD <= TOUCH + 1e-6, `the fighter never touched the dummy (min ${minD})`);
   expect(frames.every((f) => f.dx === CONFIG.training.dummy.x && f.dy === CONFIG.training.dummy.y), 'the dummy moved');
@@ -465,6 +517,8 @@ await test('D5', 'Aim follows the mouse; click and Space swing; held swings are 
   await g.aimAt(-240, 60);
   await g.waitTicks(2);
   let count = (await g.state()).fighters[0].swing.count;
+  const KC = KIT.knight.C;
+  const KW = KIT.knight.W;
   await g.page.mouse.down();
   await g.page.mouse.up();
   await g.waitTicks(C + 10);
@@ -488,8 +542,8 @@ await test('D5', 'Aim follows the mouse; click and Space swing; held swings are 
     const swings = (await g.events()).filter((e) => e.type === 'swing' && e.tick > from && e.tick <= to).map((e) => e.tick);
     expect(swings.length >= 5, `${how} held for 3 s gave only ${swings.length} swings`);
     const gaps = swings.slice(1).map((t, i) => t - swings[i]);
-    expect(gaps.every((gap) => gap === C), `${how} held: gaps between swing starts are [${gaps.join(', ')}], expected all ${C}`);
-    note(`${how} held: ${swings.length} swings, every gap ${C} ticks`);
+    expect(gaps.every((gap) => gap === KC), `${how} held: gaps between swing starts are [${gaps.join(', ')}], expected all ${KC}`);
+    note(`${how} held: ${swings.length} swings, every gap ${KC} ticks`);
     await g.waitTicks(C + 5);
   }
 
@@ -511,11 +565,27 @@ await test('D5', 'Aim follows the mouse; click and Space swing; held swings are 
     expect(inWindow.length <= 1, `swing at tick ${swings[i]} produced ${inWindow.length} hits`);
   }
   expect(s.stats.hitCount <= s.fighters[0].swing.count, 'hitCount exceeds swing.count');
-  expect(hits.every((h) => swings.includes(h.tick - W)), `every hit of a stationary fighter must land ${W} ticks after its swing start`);
+  expect(hits.every((h) => swings.includes(h.tick - KW)), `every hit of a stationary fighter must land ${KW} ticks after its swing start`);
+
+  // The Barbarian swings on its own, slower clock.
+  const b = await open();
+  await b.toTraining('barbarian');
+  await b.walkTo(-170, 60);
+  await b.aimAt(-240, 60);
+  await b.waitTicks(2);
+  const bFrom = await b.tick();
+  await b.page.mouse.down();
+  await b.waitTicks(4 * KIT.barbarian.C + 10);
+  await b.page.mouse.up();
+  const bSwings = (await b.events()).filter((e) => e.type === 'swing' && e.tick > bFrom).map((e) => e.tick);
+  const bGaps = bSwings.slice(1).map((t, i) => t - bSwings[i]);
+  expect(bGaps.length >= 3 && bGaps.every((gap) => gap === KIT.barbarian.C), `Barbarian held: gaps [${bGaps.join(', ')}], expected all ${KIT.barbarian.C}`);
+  expect(KIT.barbarian.C > KC, `the Barbarian must swing slower than the Knight (${KIT.barbarian.C} against ${KC} ticks)`);
+  note(`Barbarian held: every gap ${KIT.barbarian.C} ticks (Knight ${KC})`);
   expect(hits.every((h) => h.targetId === 'dummy' && h.attackerId === 0), 'hit events must be fighter 0 on the dummy');
 });
 
-await test('D6', 'The four damage values, read from the side panel and from the hit events', async ({ open, note }) => {
+await test('D6', 'The four damage values and the two powered ones, read from the side panel and from the hit events', async ({ open, note }) => {
   const seen = [];
   for (const cls of ['knight', 'barbarian']) {
     const g = await open();
@@ -530,6 +600,32 @@ await test('D6', 'The four damage values, read from the side panel and from the 
       expect(hit.damage === damage, `${c} vs armor ${armor}: the hit event says ${hit.damage}, expected ${damage}`);
       expect(shown === String(damage), `${c} vs armor ${armor}: Last hit shows "${shown}", expected "${damage}"`);
       expect((await g.text('hud-dummy-armor')) === String(armor), `the HUD must show dummy armor ${armor}`);
+      expect(hit.power === 1, `${c} vs armor ${armor}: a first or second hit in a row must have power 1, got ${hit.power}`);
+    }
+    // The third hit in a row (SPEC 2.13). The two hits above were this fighter's first two, the second at armor 5.
+    const combo = CONFIG.kits[cls].combo;
+    const third = await g.strikeDummy();
+    await g.page.waitForFunction((d) => document.querySelector('[data-testid="stat-last-hit"]').textContent.trim() === String(d), third.damage, { timeout: 2000 }).catch(() => {});
+    if (combo && combo.hits === 3) {
+      const want = hitValue(cls, 5, combo.damageFactor);
+      expect(third.damage === want && third.power === combo.damageFactor && third.streak === 0, `${cls}: the third hit in a row at armor 5 must be ${want} with power ${combo.damageFactor}, got ${third.damage} (power ${third.power}, streak ${third.streak})`);
+      expect((await g.text('stat-last-hit')) === String(want), `${cls}: Last hit must show the powered ${want}, shows "${await g.text('stat-last-hit')}"`);
+      expect((await g.loc('stat-last-hit').getAttribute('data-power')) === String(combo.damageFactor), `${cls}: stat-last-hit must carry data-power="${combo.damageFactor}" after a powered hit`);
+      seen.push(`${cls} third hit in a row vs armor 5: event ${third.damage}, power ${third.power}`);
+      // And at armor 0: two plain hits, then the powered one.
+      await setArmor(g, 0);
+      const run = [await g.strikeDummy(), await g.strikeDummy(), await g.strikeDummy()];
+      const wantRun = hitSeries(cls, 0, 3);
+      expect(run.map((h) => h.damage).join() === wantRun.map((h) => h.damage).join() && run.map((h) => h.power).join() === wantRun.map((h) => h.power).join(),
+        `${cls} vs armor 0: three hits in a row gave ${run.map((h) => `${h.damage} (power ${h.power})`).join(', ')}, expected ${wantRun.map((h) => `${h.damage} (power ${h.power})`).join(', ')}`);
+      await g.page.waitForFunction((d) => document.querySelector('[data-testid="stat-last-hit"]').textContent.trim() === String(d), wantRun[2].damage, { timeout: 2000 }).catch(() => {});
+      expect((await g.text('stat-last-hit')) === String(wantRun[2].damage), `${cls}: Last hit must show ${wantRun[2].damage}, shows "${await g.text('stat-last-hit')}"`);
+      seen.push(`${cls} three in a row vs armor 0: ${run.map((h) => h.damage).join(', ')}`);
+    } else {
+      const want = hitValue(cls, 5);
+      expect(third.damage === want && third.power === 1 && third.streak === 0, `${cls} has no combo: its third hit in a row must be a plain ${want}, got ${third.damage} (power ${third.power}, streak ${third.streak})`);
+      expect((await g.loc('stat-last-hit').getAttribute('data-power')) === '1', `${cls}: stat-last-hit must carry data-power="1"`);
+      seen.push(`${cls} third hit in a row vs armor 5: ${third.damage}, not powered`);
     }
   }
   for (const line of seen) note(line);
@@ -620,8 +716,9 @@ await test('D9', 'The dummy starts at 100, breaks at 0, cannot be hit while brok
     expect(breaking.length === 1 && breaking[0].targetHealth === 0, 'the break must come on the tick of the hit that took the dummy to 0');
   }
   const firstBreakHits = hits.filter((h) => h.tick <= broke[0]);
-  expect(firstBreakHits.length === 7 && firstBreakHits.every((h) => h.damage === 15), `the Barbarian must break the armor 0 dummy with 7 hits of 15 (got ${firstBreakHits.length})`);
-  expect(firstBreakHits[6].tick - firstBreakHits[0].tick === 6 * C, 'the seven hits must be one cooldown apart');
+  const wantBreak = hitsToBreak('barbarian', 0, start.maxHealth);
+  expect(firstBreakHits.map((h) => h.damage).join() === wantBreak.map((h) => h.damage).join(), `the Barbarian must break the armor 0 dummy with hits of ${wantBreak.map((h) => h.damage).join(', ')} (got ${firstBreakHits.map((h) => h.damage).join(', ')})`);
+  expect(firstBreakHits[firstBreakHits.length - 1].tick - firstBreakHits[0].tick === (firstBreakHits.length - 1) * KIT.barbarian.C, 'the hits must be one Barbarian cooldown apart');
   const whileBroken = frames.filter((f) => f.tick > broke[0] && f.tick < reset[0]);
   expect(whileBroken.length > 20 && whileBroken.every((f) => f.broken === true && f.dHealth === 0), 'the dummy must stay broken at 0 health until the reset');
   const afterReset = frames.find((f) => f.tick >= reset[0]);
@@ -629,7 +726,7 @@ await test('D9', 'The dummy starts at 100, breaks at 0, cannot be hit while brok
   expect(afterReset.dHealth === 100 - hitOnReset && afterReset.broken === false, `after the reset the dummy must be back at 100 (found ${afterReset.dHealth} with ${hitOnReset} damage since)`);
   expect(frames.every((f) => f.dx === start.x && f.dy === start.y), 'the dummy moved');
   expect(frames.every((f) => f.health === 100 && f.hudPlayer === '100'), 'the player health must stay 100');
-  note(`breaks at ticks ${broke.slice(0, 2).join(', ')}; resets at ${reset.slice(0, 2).join(', ')} (${RESET} ticks later); no hit in between; 7 hits of 15 to break`);
+  note(`breaks at ticks ${broke.slice(0, 2).join(', ')}; resets at ${reset.slice(0, 2).join(', ')} (${RESET} ticks later); no hit in between; hits of ${wantBreak.map((h) => h.damage).join(', ')} to break`);
 });
 
 await test('D10', 'The top bars track health; screenshots show world bars and top bars', async ({ open, note }) => {
@@ -711,6 +808,188 @@ await test('D16', 'Spawn, dash, controls hint, T and the toggles, no swing from 
   expect((await g.events()).length === 0 || (await g.events()).every((e) => e.tick <= fresh.tick + 5), 'events() must restart with the new state');
 });
 
+await test('K20', 'Roll: one press of Shift or the right button rolls once toward the mouse, by the kit numbers; the shore and the dummy stop it', async ({ open, note }) => {
+  for (const cls of ['knight', 'barbarian']) {
+    const kit = KIT[cls];
+    const g = await open();
+    await g.toTraining(cls);
+    const me = async () => (await g.state()).fighters[0];
+    const ready = () => g.page.waitForFunction(() => {
+      const f = window.__capy.state().fighters[0];
+      return !f.roll.active && f.rollCooldownLeft === 0 && f.swing.phase === 'ready';
+    }, null, { timeout: 8000 });
+    // Aim, press, wait for the roll to end. Returns the fighter before and after, the roll event and the frames.
+    const rollOnce = async (press, aimX, aimY) => {
+      await ready();
+      await g.aimAt(aimX, aimY);
+      await g.waitTicks(3);
+      const at = await me();
+      await g.startRecorder();
+      await press();
+      await g.page.waitForFunction((n) => window.__capy.state().fighters[0].roll.count > n, at.roll.count, { timeout: 3000 }).catch(() => {});
+      expect((await me()).roll.count === at.roll.count + 1, `${cls}: the press started no roll (count ${at.roll.count} -> ${(await me()).roll.count})`);
+      await g.page.waitForFunction(() => !window.__capy.state().fighters[0].roll.active, null, { timeout: 5000 });
+      await g.waitTicks(3);
+      const frames = await g.stopRecorder();
+      const ev = (await g.events()).filter((e) => e.type === 'roll').pop();
+      return { at, end: await me(), ev, frames };
+    };
+    const shift = async () => {
+      await g.page.keyboard.down('ShiftLeft');
+      await g.page.keyboard.up('ShiftLeft');
+    };
+    const rightButton = async () => {
+      await g.page.mouse.down({ button: 'right' });
+      await g.page.mouse.up({ button: 'right' });
+    };
+
+    // 1. A tap of Shift: one roll along the aim, the kit's distance in the kit's ticks, the aim held meanwhile.
+    // Leave a clear roll-length lane between the dummy and the hold, even on a smaller island.
+    const x = -0.6 * LIMIT, y = 0.43 * LIMIT;
+    await g.walkTo(x, y);
+    for (const [label, press, target] of [['Shift', shift, [0, 2 * y]], ['the right button', rightButton, [x, -y]], ['Shift again', shift, [0, y]]]) {
+      const r = await rollOnce(press, target[0], target[1]);
+      const want = Math.atan2(target[1] - r.at.y, target[0] - r.at.x);
+      expect(Math.abs(wrapAngle(r.ev.angle - want)) <= 0.02, `${cls}, ${label}: the roll went at ${r.ev.angle.toFixed(3)} rad, the mouse was at ${want.toFixed(3)}`);
+      const dx = r.end.x - r.at.x;
+      const dy = r.end.y - r.at.y;
+      expect(near(dx, Math.cos(r.ev.angle) * kit.rollDist, 1e-6) && near(dy, Math.sin(r.ev.angle) * kit.rollDist, 1e-6), `${cls}, ${label}: the roll moved (${dx.toFixed(4)}, ${dy.toFixed(4)}), expected ${kit.rollDist} wu along its angle`);
+      const during = r.frames.filter((f) => f.tick >= r.ev.tick && f.tick < r.ev.tick + kit.roll);
+      const after = r.frames.filter((f) => f.tick >= r.ev.tick + kit.roll);
+      expect(during.length >= 3 && during.every((f) => f.rolling && f.aim === r.ev.angle && f.moving === false), `${cls}, ${label}: for ${kit.roll} ticks from the roll event the fighter must be rolling with its aim held`);
+      expect(after.length >= 1 && after.every((f) => !f.rolling), `${cls}, ${label}: the roll must be over ${kit.roll} ticks after it started`);
+      expect(r.end.rollCooldownLeft > 0 && r.end.rollCooldownLeft <= kit.rollCd, `${cls}, ${label}: the cooldown must run after the roll (${r.end.rollCooldownLeft})`);
+      // The roll meter (SPEC 7.7): full before, refilling after.
+      const meterBefore = r.frames.find((f) => f.tick < r.ev.tick);
+      const meterAfter = after[after.length - 1];
+      if (meterBefore) expect(meterBefore.meter && meterBefore.meter.value === 1, `${cls}, ${label}: the roll meter must be full before the roll (${JSON.stringify(meterBefore.meter)})`);
+      expect(meterAfter.meter && meterAfter.meter.value < 1, `${cls}, ${label}: the roll meter must be refilling after the roll (${JSON.stringify(meterAfter.meter)})`);
+      expect(r.frames.every((f) => f.scrollX === 0 && f.scrollY === 0), `${cls}, ${label}: the page scrolled`);
+      await g.walkTo(x, y);
+    }
+
+    // 2. Holding does not repeat, and a press during the cooldown does nothing once its buffer has passed.
+    await ready();
+    const c0 = (await me()).roll.count;
+    await g.page.keyboard.down('ShiftLeft');
+    await g.waitTicks(kit.roll + kit.rollCd + 40);
+    await g.page.keyboard.up('ShiftLeft');
+    expect((await me()).roll.count === c0 + 1, `${cls}: Shift held for ${kit.roll + kit.rollCd + 40} ticks must roll exactly once (count ${c0} -> ${(await me()).roll.count})`);
+    await ready();
+    await g.walkTo(x, y);
+    await ready();
+    await shift();
+    await g.page.waitForFunction(() => !window.__capy.state().fighters[0].roll.active && window.__capy.state().fighters[0].rollCooldownLeft > 0, null, { timeout: 5000 });
+    const c1 = (await me()).roll.count;
+    if (kit.rollCd > ROLL_BUFFER + 12) {
+      await shift(); // early in the cooldown: the press is forgotten before a roll may start
+      await g.waitTicks(kit.rollCd + 10);
+      expect((await me()).roll.count === c1, `${cls}: a press early in the cooldown must not roll later (count ${c1} -> ${(await me()).roll.count})`);
+    }
+    await ready();
+    expect(await g.page.evaluate(() => window.__capy.fx().meter && window.__capy.fx().meter.value === 1), `${cls}: the roll meter must be full again when the cooldown is over`);
+
+    // 3. A roll toward the water ends on the hold line; a roll into the dummy stops at it.
+    await g.walkTo(-(LIMIT - 45), 0);
+    const out = await rollOnce(shift, -500, 0);
+    expect(near(Math.hypot(out.end.x, out.end.y), LIMIT, 1e-6), `${cls}: a roll toward the water must end on the hold line ${LIMIT}, ended at ${Math.hypot(out.end.x, out.end.y)}`);
+    expect(Math.max(...out.frames.map((f) => Math.hypot(f.x, f.y))) <= LIMIT + 1e-6, `${cls}: the roll went past the hold line`);
+    await g.walkTo(-(TOUCH + 70), 0);
+    const into = await rollOnce(shift, 0, 0);
+    const closest = Math.min(...into.frames.map((f) => Math.hypot(f.x - f.dx, f.y - f.dy)));
+    expect(closest >= TOUCH - 1e-6, `${cls}: the roll went into the dummy (${closest} from it, limit ${TOUCH})`);
+    expect(Math.hypot(into.end.x, into.end.y) <= TOUCH + 12, `${cls}: a roll at the dummy from ${TOUCH + 70} wu must end against it (ended ${Math.hypot(into.end.x, into.end.y).toFixed(2)} from the centre)`);
+
+    // 4. With attack held, a roll press still rolls (it waits for the hit window to close), and no swing starts in a roll.
+    await g.walkTo(x, y);
+    await ready();
+    await g.aimAt(x, -y);
+    await g.page.mouse.down();
+    await g.waitTicks(kit.C + 3);
+    const c2 = (await me()).roll.count;
+    await shift();
+    await g.page.waitForFunction((n) => window.__capy.state().fighters[0].roll.count > n, c2, { timeout: 3000 }).catch(() => {});
+    expect((await me()).roll.count === c2 + 1, `${cls}: a roll press while attack is held must roll once the swing allows it`);
+    await g.page.waitForFunction(() => !window.__capy.state().fighters[0].roll.active, null, { timeout: 5000 });
+    await g.waitTicks(kit.C);
+    await g.page.mouse.up();
+    const evs = await g.events();
+    const lastRoll = evs.filter((e) => e.type === 'roll').pop();
+    const swings = evs.filter((e) => e.type === 'swing').map((e) => e.tick);
+    expect(!swings.some((t) => t >= lastRoll.tick && t < lastRoll.tick + kit.roll), `${cls}: a swing started during the roll (roll at ${lastRoll.tick}, swings ${swings.filter((t) => t >= lastRoll.tick - 5).join(', ')})`);
+    expect(swings.includes(lastRoll.tick + kit.roll), `${cls}: with attack held a swing must start on the tick the roll ends (${lastRoll.tick + kit.roll}); swings: ${swings.filter((t) => t >= lastRoll.tick).join(', ')}`);
+    note(`${cls}: roll ${kit.rollDist} wu in ${kit.roll} ticks by Shift and by the right button; held once; cooldown ${kit.rollCd}; held at the shore and at the dummy; no swing inside a roll`);
+    if (cls === 'knight') await g.shot('09-training-knight-after-rolls');
+  }
+  expect(KIT.knight.roll < KIT.barbarian.roll, `the Knight's roll must be the quicker one (${KIT.knight.roll} against ${KIT.barbarian.roll} ticks)`);
+});
+
+await test('K21', 'Combo: the third hit in a row is the powered one and is shown as such; a miss resets the count; the Knight has none', async ({ open, note }) => {
+  const combo = CONFIG.kits.barbarian.combo;
+  expect(Boolean(combo) && combo.hits >= 2, 'the Barbarian must have a combo in the config');
+  const g = await open();
+  await g.toTraining('barbarian');
+  await g.walkTo(STRIKE_X, 0);
+  const pipsOf = async () => (await g.page.evaluate(() => window.__capy.fx().pips)).find((p) => p.id === 0);
+  const fresh = await pipsOf();
+  expect(fresh && fresh.total === combo.hits - 1 && fresh.filled === 0, `the Barbarian must carry ${combo.hits - 1} empty streak pips at the start (${JSON.stringify(fresh)})`);
+  // hits - 1 plain hits, each filling a pip, then the powered one.
+  const want = hitSeries('barbarian', 0, combo.hits);
+  for (let i = 0; i < combo.hits; i += 1) {
+    const last = i === combo.hits - 1;
+    if (last) await g.startRecorder();
+    const hit = await g.strikeDummy();
+    expect(hit.damage === want[i].damage && hit.power === want[i].power && hit.streak === want[i].streak, `hit ${i + 1} in a row: got ${hit.damage} (power ${hit.power}, streak ${hit.streak}), expected ${want[i].damage} (power ${want[i].power}, streak ${want[i].streak})`);
+    await g.page.waitForFunction((n) => (window.__capy.fx().pips.find((p) => p.id === 0) || {}).filled === n, want[i].streak, { timeout: 2000 }).catch(() => {});
+    expect((await pipsOf()).filled === want[i].streak, `after hit ${i + 1} in a row ${want[i].streak} pips must be filled (${JSON.stringify(await pipsOf())})`);
+    expect((await g.state()).fighters[0].streak === want[i].streak, `after hit ${i + 1} the fighter's streak must be ${want[i].streak}`);
+    if (i === combo.hits - 2) await g.shot('10-training-barbarian-charged');
+    if (last) {
+      await g.waitTicks(12);
+      await g.shot('10-training-barbarian-powered-hit');
+      const frames = await g.stopRecorder();
+      const shown = frames.filter((f) => f.tick >= hit.tick).slice(0, 3);
+      expect(shown.some((f) => f.numbers.some((n) => n.value === hit.damage && n.power === combo.damageFactor)), `the powered hit must float a number ${hit.damage} marked power ${combo.damageFactor} within 2 frames (${JSON.stringify(shown.map((f) => f.numbers))})`);
+      expect(frames.some((f) => f.tick >= hit.tick && f.shake > 0), 'the stage must shake on the powered hit');
+      expect(!frames.some((f) => f.tick < hit.tick && f.shake > 0), 'the stage shook before the powered hit');
+      expect(frames[frames.length - 1].shake === 0 || frames.length < 8, 'the shake must die away');
+    }
+  }
+  // A swing in the air between two hits resets the count.
+  await g.strikeDummy();
+  expect((await g.state()).fighters[0].streak === 1, 'one hit must give streak 1');
+  await g.aimAt(-400, 0);
+  await g.page.waitForFunction(() => window.__capy.state().fighters[0].swing.phase === 'ready', null, { timeout: 5000 });
+  const swingsBefore = (await g.state()).fighters[0].swing.count;
+  await g.page.mouse.down();
+  await g.page.mouse.up();
+  await g.page.waitForFunction((n) => window.__capy.state().fighters[0].swing.count > n, swingsBefore, { timeout: 3000 }).catch(() => {});
+  expect((await g.state()).fighters[0].swing.count === swingsBefore + 1, 'the click away from the dummy started no swing');
+  expect((await g.state()).fighters[0].streak === 1, 'the streak must stand until the swing has missed');
+  await g.waitTicks(KIT.barbarian.W + KIT.barbarian.A + 3);
+  expect((await g.state()).fighters[0].streak === 0 && (await pipsOf()).filled === 0, 'a swing that hits nothing must reset the streak and empty the pips');
+  const again = await g.strikeDummy();
+  expect(again.power === 1 && again.streak === 1, `the hit after a miss must be a plain first hit (power ${again.power}, streak ${again.streak})`);
+  // Rolling and waiting do not reset it.
+  await g.page.keyboard.down('ShiftLeft');
+  await g.page.keyboard.up('ShiftLeft');
+  await g.waitTicks(KIT.barbarian.roll + 40);
+  expect((await g.state()).fighters[0].streak === 1, 'a roll and a wait must not change the streak');
+  note(`Barbarian: ${want.map((h) => h.damage).join(', ')} with the last one powered, pips ${want.map((h) => h.streak).join(', ')}; a miss resets; a roll does not`);
+
+  // The Knight: no pips, never a powered hit.
+  const k = await open();
+  await k.toTraining('knight');
+  await k.walkTo(STRIKE_X, 0);
+  const kPips = (await k.page.evaluate(() => window.__capy.fx().pips)).find((p) => p.id === 0);
+  expect(CONFIG.kits.knight.combo === null ? !kPips : true, `the Knight has no combo and must carry no pips (${JSON.stringify(kPips)})`);
+  const kHits = [];
+  for (let i = 0; i < 4; i += 1) kHits.push(await k.strikeDummy());
+  const kWant = hitSeries('knight', 0, 4);
+  expect(kHits.map((h) => `${h.damage}/${h.power}`).join() === kWant.map((h) => `${h.damage}/${h.power}`).join(), `Knight: four hits in a row gave ${kHits.map((h) => `${h.damage} (power ${h.power})`).join(', ')}`);
+  note(`Knight: ${kHits.map((h) => h.damage).join(', ')}, none powered`);
+});
+
 await test('D13', 'Performance at 1280 x 720, device pixel ratio 2, 600 frames of play', async ({ open, note }) => {
   const g = await open({ dpr: 2 });
   await g.toTraining('knight');
@@ -748,6 +1027,8 @@ await test('D14c', 'A bundle built with another config shows and plays by the ot
   await g.click('btn-mode-training');
   for (const cls of ['knight', 'barbarian']) {
     const c = ALT.classes[cls];
+    const style = await g.text('class-style', `card-${cls}`);
+    expect(style.includes('on the run') === (ALT.kits[cls].swing.moveFactor === 1), `${cls} card: swing movement does not match the alternate kit`);
     const got = [await g.text('class-health', `card-${cls}`), await g.text('class-damage', `card-${cls}`), await g.text('class-armor', `card-${cls}`)];
     expect(got.join() === [c.maxHealth, c.baseDamage, c.armor].join(), `${cls} card shows ${got.join('/')}, the alternate config says ${c.maxHealth}/${c.baseDamage}/${c.armor}`);
   }
@@ -768,10 +1049,15 @@ await test('D14c', 'A bundle built with another config shows and plays by the ot
   // Damage at both armor options, swing spacing, reset delay.
   const touch = ALT.fighter.radius + d.radius;
   await g.walkTo(-(touch + 30), 0);
+  // Consecutive hits of the alternate Knight, one per armor option, with whatever combo the alternate kit gives it.
+  const altSeries = d.armorOptions.map((armor, i) => {
+    const all = hitSeries('knight', armor, i + 1, ALT);
+    return all[i];
+  });
   for (const armor of d.armorOptions) {
     await setArmor(g, armor);
     const hit = await g.strikeDummy();
-    const want = Math.max(0, ALT.classes.knight.baseDamage - armor);
+    const want = altSeries.shift().damage - 0 * armor;
     expect(!DAMAGE_TABLE.some((row) => row[2] === want), `fixture problem: the alternate damage ${want} is also a real damage value, so this check proves nothing`);
     expect(hit.damage === want && (await g.text('stat-last-hit')) === String(want), `Knight vs armor ${armor}: got ${hit.damage}, the alternate config gives ${want}`);
   }
@@ -780,7 +1066,8 @@ await test('D14c', 'A bundle built with another config shows and plays by the ot
   await g.page.waitForFunction(() => window.__capy.events().some((e) => e.type === 'dummyReset'), null, { timeout: 40000 });
   await g.page.mouse.up();
   const ev = await g.events();
-  const altC = ticksOf(ALT.swing.cooldown, ALT);
+  const altC = kitOf('knight', ALT).C;
+  expect(altC !== KIT.knight.C, 'fixture problem: the alternate swing cooldown equals the real one, so this check proves nothing');
   const swings = ev.filter((e) => e.type === 'swing').map((e) => e.tick);
   const heldGaps = swings.slice(-4).slice(1).map((t, i) => t - swings.slice(-4)[i]);
   expect(heldGaps.length >= 2 && heldGaps.every((gap) => gap === altC), `held swing gaps [${heldGaps.join(', ')}], the alternate config gives ${altC}`);
@@ -795,9 +1082,10 @@ await test('D15', 'The built file is one self-contained file: no external refere
   const external = findExternalReferences(html);
   expect(external.length === 0, `external references: ${external.join('; ')}`);
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  // Two inline classic scripts: the old-browser check (SPEC 6.5) and the game.
-  expect(scripts.length === 2 && scripts.every((m) => !/\bsrc\s*=/.test(m[1]) && !/type\s*=\s*["']?module/.test(m[1])), `expected two inline classic scripts, found ${scripts.length}`);
-  expect(!/<link\b(?![^>]*\bhref\s*=\s*["']data:)/i.test(html), 'a <link> without a data: href');
+  // Two classic scripts plus a single inline data block. findExternalReferences checks the site links.
+  const data = scripts.filter(m => m[1].trim() === 'type="application/ld+json"');
+  expect(scripts.length === 3 && data.length === 1 && scripts.filter(m => !m[1].trim()).length === 2, 'expected two inline classic scripts and JSON-LD');
+  JSON.parse(data[0][2]);
   const js = scripts.map((m) => m[2]).join('\n');
   for (const api of ['fetch(', 'XMLHttpRequest', 'EventSource', 'sendBeacon', 'import(']) expect(!js.includes(api), `the script contains "${api}"`);
   const sockets = js.split('new WebSocket(').length - 1;
@@ -805,11 +1093,11 @@ await test('D15', 'The built file is one self-contained file: no external refere
   const urls = [...html.matchAll(/https?:\/\/[^\s"'<>)]+/g)].map((m) => m[0]);
   const namespace = urls.filter((u) => u.startsWith('http://www.w3.org/'));
   const site = urls.filter((u) => /^https:\/\/capyduel\.com(\/|$)/.test(u));
-  const others = [...new Set(urls.filter((u) => !namespace.includes(u) && !site.includes(u)))];
+  const others = [...new Set(urls.filter((u) => !namespace.includes(u) && !site.includes(u) && !['https://schema.org', 'https://schema.org/MultiPlayer'].includes(u)))];
   // The site's own address appears in the link-preview <meta> tags and in the script (the game server's host).
   const metaUrls = [...html.matchAll(/<meta\b[^>]*content="(https?:[^"]+)"/gi)].map((m) => m[1]);
   expect(metaUrls.every((u) => u.startsWith('https://capyduel.com/')), `meta tags point at ${metaUrls.join(', ')}`);
-  expect(others.length === 0, `http(s) strings that are neither the SVG namespace nor capyduel.com: ${others.slice(0, 5).join(', ')}`);
+  expect(others.length === 0, `http(s) strings that are outside the SVG namespace, schema.org identifiers and capyduel.com: ${others.slice(0, 5).join(', ')}`);
   note(`${(statSync(demoFile).size / 1024).toFixed(0)} KB; one WebSocket constructor; http(s) strings: ${namespace.length} SVG namespace, ${site.length} capyduel.com (${metaUrls.length} in link-preview meta tags)`);
 });
 
@@ -884,10 +1172,19 @@ async function edgeCases({ open, note }, browser, name) {
     window.__menu = [];
     window.addEventListener('contextmenu', (event) => window.__menu.push(event.defaultPrevented));
   });
+  const rolls0 = (await g.state()).fighters[0].roll.count;
   await g.page.mouse.click(spot.x, spot.y, { button: 'right' });
+  // The click falls into the swing before it: the press is remembered and the roll starts when the hit window closes.
+  await g.page.waitForFunction((n) => window.__capy.state().fighters[0].roll.count > n, rolls0, { timeout: 2000 }).catch(() => {});
+  expect((await g.state()).fighters[0].roll.count === rolls0 + 1, `${name}: a right click on the arena must roll once (count ${rolls0} -> ${(await g.state()).fighters[0].roll.count})`);
+  await g.page.waitForFunction(() => {
+    const f = window.__capy.state().fighters[0];
+    return !f.roll.active && f.rollCooldownLeft === 0;
+  }, null, { timeout: 8000 });
   const hud = await g.loc('controls-hint').boundingBox();
   await g.page.mouse.click(hud.x + 20, hud.y + 20, { button: 'right' });
   await g.page.waitForTimeout(150);
+  expect((await g.state()).fighters[0].roll.count === rolls0 + 1, `${name}: a right click on a HUD panel must not roll`);
   const menu = await g.page.evaluate(() => window.__menu);
   expect(menu.length === 2 && menu.every(Boolean), `${name}: a right click must not open the browser menu (contextmenu prevented: ${JSON.stringify(menu)})`);
   await g.page.mouse.move(spot.x, spot.y);
@@ -897,7 +1194,7 @@ async function edgeCases({ open, note }, browser, name) {
   await g.page.mouse.up();
   await g.waitTicks(C + 5);
   expect((await swingCount(g)) === 3, `${name}: a left click after a right click must swing once`);
-  done.push('context menu suppressed');
+  done.push('context menu suppressed; a right click on the arena rolls once and never swings');
 
   // 4. macOS sends no keyup for a key released while Cmd is down. Played here as the events a Mac delivers.
   const key = (type, init) => g.page.evaluate(([t, i]) => window.dispatchEvent(new KeyboardEvent(t, { bubbles: true, cancelable: true, ...i })), [type, init]);
@@ -1020,9 +1317,9 @@ await test('SHOTS', 'Screenshots of every screen for the look review', async ({ 
   await g.shot('02-class-select');
   for (const cls of ['knight', 'barbarian']) {
     await g.click(`card-${cls}`);
-    for (const anim of ['idle', 'walk', 'swing', 'hit', 'defeat']) {
+    for (const anim of ['idle', 'walk', 'swing', 'hit', 'defeat', 'roll']) {
       await g.click(`preview-${anim}`, `card-${cls}`);
-      await g.page.waitForTimeout(anim === 'defeat' ? 1100 : 260);
+      await g.page.waitForTimeout(anim === 'defeat' ? 1100 : anim === 'roll' ? 620 : 260);
       await g.shot(`03-class-${cls}-${anim}`);
     }
   }
@@ -1050,6 +1347,13 @@ await test('SHOTS', 'Screenshots of every screen for the look review', async ({ 
       await g.page.waitForFunction(() => window.__capy.events().some((e) => e.type === 'dummyReset'), null, { timeout: 10000 });
       await g.page.waitForTimeout(120);
       await g.shot('04-training-knight-dummy-reset');
+      await g.walkTo(-120, 120);
+      await g.aimAt(200, 120);
+      await g.waitTicks(3);
+      await g.page.keyboard.down('ShiftLeft');
+      await g.page.keyboard.up('ShiftLeft');
+      await g.page.waitForFunction(() => window.__capy.state().fighters[0].roll.active && window.__capy.state().fighters[0].roll.elapsed >= 4, null, { timeout: 3000 }).catch(() => {});
+      await g.shot('04-training-knight-roll');
     } else {
       await g.page.mouse.up();
       await setArmor(g, 5);
@@ -1064,11 +1368,18 @@ await test('SHOTS', 'Screenshots of every screen for the look review', async ({ 
       await g.page.keyboard.up('KeyS');
       await g.aimAt(-200, 300);
       await g.waitTicks(4);
-      await g.shot('05-training-barbarian-at-fence');
+      await g.shot('05-training-barbarian-at-shore');
       await g.page.mouse.down();
       await g.page.waitForFunction(() => window.__capy.state().fighters[0].swing.phase === 'active', null, { timeout: 3000 });
-      await g.shot('05-training-barbarian-at-fence-swing');
+      await g.shot('05-training-barbarian-at-shore-swing');
       await g.page.mouse.up();
+      await g.walkTo(-120, 120);
+      await g.aimAt(200, 120);
+      await g.waitTicks(3);
+      await g.page.keyboard.down('ShiftLeft');
+      await g.page.keyboard.up('ShiftLeft');
+      await g.page.waitForFunction(() => window.__capy.state().fighters[0].roll.active && window.__capy.state().fighters[0].roll.elapsed >= 6, null, { timeout: 3000 }).catch(() => {});
+      await g.shot('05-training-barbarian-roll');
     }
   }
   const big = await open({ dpr: 2 });
@@ -1095,7 +1406,7 @@ await test('SHOTS', 'Screenshots of every screen for the look review', async ({ 
 const others = { webkit, firefox };
 for (const name of ['webkit', 'firefox']) {
   if (!browsersWanted.includes(name)) continue;
-  await test(`D17-${name}`, `Navigation, the four damage values and a clean load in ${name}`, async ({ open, note }) => {
+  await test(`D17-${name}`, `Navigation, the damage values, a roll and a clean load in ${name}`, async ({ open, note }) => {
     let browser;
     try {
       browser = await others[name].launch({ headless: true });
@@ -1121,6 +1432,18 @@ for (const name of ['webkit', 'firefox']) {
           seen.push(`${c} vs ${armor}: ${hit.damage}`);
           expect(hit.damage === damage && shown === String(damage), `${name}: ${c} vs armor ${armor} gave ${hit.damage} (panel "${shown}"), expected ${damage}`);
         }
+        // The third hit in a row, and one roll.
+        const third = await g.strikeDummy();
+        const wantThird = hitSeries(cls, 5, 3)[2];
+        seen.push(`${cls} third in a row vs 5: ${third.damage}`);
+        expect(third.damage === wantThird.damage && third.power === wantThird.power, `${name}: ${cls}'s third hit in a row at armor 5 gave ${third.damage} (power ${third.power}), expected ${wantThird.damage} (power ${wantThird.power})`);
+        const rolls = (await g.state()).fighters[0].roll.count;
+        await g.aimAt(-300, 0);
+        await g.waitTicks(3);
+        await g.page.keyboard.down('ShiftLeft');
+        await g.page.keyboard.up('ShiftLeft');
+        await g.waitTicks(KIT[cls].roll + 12);
+        expect((await g.state()).fighters[0].roll.count === rolls + 1, `${name}: Shift must roll once (${cls})`);
         await g.shot(`08-${name}-training-${cls}`);
         await g.click('btn-menu');
         await g.expectScreen('title', 'screen-title');

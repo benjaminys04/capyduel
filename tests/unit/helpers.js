@@ -14,11 +14,12 @@ export function tk(seconds, config = CONFIG) {
 }
 
 /** Tick counts of SPEC 2.6, 2.7 and 2.9 for a player fighter under `config`. */
-export function timing(config = CONFIG) {
-  const W = tk(config.swing.windup, config);
-  const A = tk(config.swing.active, config);
-  const C = tk(config.swing.cooldown, config);
-  const R = C - W - A;
+export function timing(config = CONFIG, classId = 'knight') {
+  const kit = config.kits[classId];
+  const W = tk(kit.swing.windup, config);
+  const A = tk(kit.swing.active, config);
+  const C = tk(kit.swing.cooldown, config);
+  const R = Math.max(0, C - W - A);
   return {
     W,
     A,
@@ -26,7 +27,10 @@ export function timing(config = CONFIG) {
     R,
     L: W + A + R,
     BUFFER: tk(config.swing.inputBuffer, config),
-    KNOCK: tk(config.hit.knockbackTime, config),
+    KNOCK: tk(kit.knockback.time, config),
+    PUSH: kit.knockback.distance,
+    ROLL: tk(kit.roll.time, config),
+    PAUSE: tk(kit.roll.cooldown, config),
     FLASH: tk(config.hit.flashTime, config),
     REACT: tk(config.hit.reactTime, config),
     RESET: tk(config.training.dummy.resetDelay, config),
@@ -43,7 +47,7 @@ export function altConfig(mutate) {
 
 /** A complete input frame; unspecified fields are neutral. */
 export function frame(over = {}) {
-  return { moveX: 0, moveY: 0, aim: 0, attack: false, ...over };
+  return { moveX: 0, moveY: 0, aim: 0, attack: false, roll: false, ...over };
 }
 
 /** A frame that holds attack while aiming at `aim`. */
@@ -105,7 +109,7 @@ export function trainingAt(classId, x, y, { armor, aim, config = CONFIG } = {}) 
 
 /**
  * A live duel (no countdown) with the fighters placed and facing each other.
- * Default: 80 wu apart on the x axis, well inside reach + radius and away from the fence.
+ * Default: 80 wu apart on the x axis, well inside reach + radius and away from the shore.
  * countdownLeft is forced to 0 so these tests do not depend on how `countdown: 0` is represented.
  */
 export function duelAt(classA, classB, { ax = -40, ay = 0, bx = 40, by = 0, config = CONFIG } = {}) {
@@ -299,6 +303,28 @@ export function makeWanderer(rng, id, targetOf) {
     const mx = seek ? Math.cos(toTarget) : move.x;
     const my = seek ? Math.sin(toTarget) : move.y;
     const flicker = rng() < 0.05;
-    return { moveX: mx, moveY: my, aim: toTarget + aimOffset, attack: flicker ? !attack : attack };
+    return { moveX: mx, moveY: my, aim: toTarget + aimOffset, attack: flicker ? !attack : attack, roll: rng() < 0.025 };
   };
+}
+
+export function powerAt(index, classId = 'barbarian', config = CONFIG) {
+  const { combo } = config.kits[classId];
+  return combo && index % combo.hits === 0 ? combo.damageFactor : 1;
+}
+
+// Expected uninterrupted sequence of hits, from the damage and combo rules.
+export function hitSeries(classId, armor = 0, config = CONFIG, health = config.training.dummy.maxHealth) {
+  const { W, L } = timing(config, classId);
+  const { combo } = config.kits[classId];
+  const hits = [];
+  let total = 0;
+  for (let i = 0; total < health; i++) {
+    const streak = combo ? (i + 1) % combo.hits : 0;
+    const power = powerAt(i + 1, classId, config);
+    const damage = Math.max(0, config.classes[classId].baseDamage * power - armor);
+    assert.ok(damage > 0, 'hitSeries expects damaging hits');
+    total += damage;
+    hits.push({ tick: 1 + W + i * L, damage, power, streak, total, targetHealth: Math.max(0, health - total) });
+  }
+  return hits;
 }

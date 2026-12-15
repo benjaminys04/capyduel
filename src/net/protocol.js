@@ -1,7 +1,7 @@
 // Shared by the game server and the client (SPEC.md section 9). No DOM and no Node APIs in here.
 import { CONFIG } from '../config.js';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 // Arena codes avoid the look-alikes I, L, O, 0 and 1.
 export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -60,11 +60,11 @@ export function inviteLink(origin, code) {
   return `${origin}${PATHS.invite}${code}`;
 }
 
-// Input frames travel as [moveX, moveY, aim, attack 0 | 1].
-export function packFrame({ moveX, moveY, aim, attack }) {
-  return [moveX, moveY, aim, attack ? 1 : 0];
+// Input frames travel as [moveX, moveY, aim, attack 0 | 1, roll 0 | 1].
+export function packFrame({ moveX, moveY, aim, attack, roll }) {
+  return [moveX, moveY, aim, attack === true ? 1 : 0, roll === true ? 1 : 0];
 }
 
 export function unpackFrame(packed) {
-  return { moveX: packed[0], moveY: packed[1], aim: packed[2], attack: packed[3] === 1 };
+  return { moveX: packed[0], moveY: packed[1], aim: packed[2], attack: packed[3] === 1, roll: packed[4] === 1 };
 }

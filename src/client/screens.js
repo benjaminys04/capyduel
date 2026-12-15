@@ -4,7 +4,7 @@ import { cleanName } from '../net/protocol.js';
 import { CONFIG } from '../config.js';
 import { drawFighter, demoPose, FIGHTER_METRICS } from '../render/capybara.js';
 
-const ANIMS = ['idle', 'walk', 'swing', 'hit', 'defeat'];
+const ANIMS = ['idle', 'walk', 'swing', 'hit', 'defeat', 'roll'];
 const DASH = '–';
 const BOUNDS = FIGHTER_METRICS.bounds;
 const SHARP = 2; // canvas pixels per CSS pixel, so previews stay crisp when the stage is scaled up
@@ -119,7 +119,7 @@ function titleFighter(cls, facing, timeOffset) {
   const width = 2 * half * TITLE_SCALE;
   const height = (BOUNDS.bottom - BOUNDS.top) * TITLE_SCALE;
   const aim = facing === 1 ? -0.45 : -Math.PI + 0.45;
-  const preview = createPreview(cls.id, (time) => demoPose('idle', time + timeOffset, { facing, aim }));
+  const preview = createPreview(cls.id, (time) => demoPose('idle', time + timeOffset, { facing, aim }, cls.id));
   placePreview(preview, width, height, TITLE_SCALE, width / 2, -BOUNDS.top * TITLE_SCALE);
   Object.assign(preview.canvas.style, { width: `${width}px`, height: `${height}px`, left: `${-width / 2}px`, top: `${BOUNDS.top * TITLE_SCALE}px` });
   const node = el('div', { class: `title-fighter title-fighter-${facing === 1 ? 'left' : 'right'}` }, [
@@ -152,23 +152,70 @@ function buildTitle(call) {
 
   const node = el('section', { class: 'screen screen-title', testid: 'screen-title', hidden: '' }, [
     ...fighters.map((fighter) => fighter.node),
-    el('div', { class: 'title-main' }, [wordmark(), el('p', { class: 'tagline' }, el('span', { text: 'A friendly duel between two capybaras' })), modeList]),
+    el('div', { class: 'title-main' }, [
+      wordmark(),
+      el('p', { class: 'tagline' }, el('span', { text: 'A free 1v1 capybara fight in your browser' })),
+      modeList,
+      el('a', { class: 'how-to', href: location.protocol === 'file:' ? 'https://capyduel.com/about' : '/about', text: 'How to play' }),
+    ]),
   ]);
   return { node, setModes, previews: fighters.map((fighter) => fighter.preview) };
 }
 
 // ---- class select
 
+function comboWord(hits) {
+  const words = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+  return words[hits - 1] ?? hits + 'th';
+}
+
+function kitDetails(id) {
+  const kit = CONFIG.kits[id];
+  const other = Object.values(CONFIG.kits).find(value => value !== kit);
+  const combo = kit.combo ?? other.combo;
+  const ordinal = combo ? comboWord(combo.hits) : null;
+  const movement = kit.swing.moveFactor === 1 ? ', swung on the run' : '';
+  const style = kit.combo
+    ? `Heavy mace${movement}. Every ${ordinal} hit in a row is a big one. Knocks you far.`
+    : `Fast sword${movement}. Quick roll. Wins by landing more hits and not getting hit.`;
+  const reach = kit.swing.reach;
+  const range = reach === other.swing.reach ? 'Medium' : reach > other.swing.reach ? 'Long' : 'Short';
+  const push = kit.knockback.distance > other.knockback.distance ? 'Far' : 'Short';
+  const speed = kit.roll.time < other.roll.time ? 'Quick' : 'Slow';
+  // The same value can be addressed within its card or directly by class.
+  const value = (name, text) => el('span', { testid: 'class-' + name },
+    el('span', { testid: `class-${name}-${id}`, text }));
+  const tile = (name, label, text) => el('div', { class: 'kit-tile' }, [
+    el('span', { class: 'stat-label', text: label }), value(name, text),
+  ]);
+  return [
+    el('p', { class: 'kit-style' }, value('style', style)),
+    el('div', { class: 'kit-tiles' }, [
+      tile('swing', 'Swing', kit.swing.cooldown + ' s'),
+      tile('reach', 'Reach', range + ' ' + reach),
+      tile('knockback', 'Knockback', push + ' ' + kit.knockback.distance),
+      tile('roll', 'Roll', speed + ' ' + kit.roll.time + ' s'),
+      tile('combo', ordinal ? ordinal[0].toUpperCase() + ordinal.slice(1) + ' hit' : 'Combo',
+        kit.combo ? '× ' + kit.combo.damageFactor : DASH),
+    ]),
+  ];
+}
+
 function classCard(cls, clock, onPick) {
-  const preview = createPreview(cls.id, (time) => demoPose(preview.anim, time - preview.since));
+  const preview = createPreview(cls.id, (time) => demoPose(preview.anim, time - preview.since, {}, cls.id));
   Object.assign(preview, { anim: 'idle', since: 0 });
   const chips = {};
   const chipRow = el('div', { class: 'chips' });
   for (const anim of ANIMS) {
-    chips[anim] = button({ class: 'chip', testid: `preview-${anim}`, 'aria-pressed': String(anim === 'idle'), text: anim[0].toUpperCase() + anim.slice(1) }, [], (event) => {
+    const label = anim[0].toUpperCase() + anim.slice(1);
+    const text = anim === 'roll'
+      ? el('span', { testid: 'preview-roll-' + cls.id, text: label, 'aria-pressed': 'false' })
+      : label;
+    chips[anim] = button({ class: 'chip', testid: `preview-${anim}`, 'aria-pressed': String(anim === 'idle') }, text, (event) => {
       event.stopPropagation(); // a chip changes the preview only, never the selection
       Object.assign(preview, { anim, since: clock.time });
       for (const [name, chip] of Object.entries(chips)) chip.setAttribute('aria-pressed', String(name === anim));
+      chips.roll.firstElementChild.setAttribute('aria-pressed', String(anim === 'roll'));
     });
     chipRow.append(chips[anim]);
   }
@@ -189,6 +236,7 @@ function classCard(cls, clock, onPick) {
       stat('burst', 'Base damage', 'class-damage', cls.baseDamage),
       stat('shield', 'Armor', 'class-armor', cls.armor),
     ]),
+    ...kitDetails(cls.id),
     chipRow,
   ]);
   node.addEventListener('click', () => {
@@ -253,7 +301,7 @@ function buildClassSelect(call, clock) {
     el('p', { class: 'rule' }, el('span', { class: 'rule-line' }, [
       el('span', { class: 'rule-part', text: 'Damage dealt' }),
       el('span', { class: 'rule-sign', text: '=' }),
-      el('span', { class: 'rule-part' }, [icon('burst'), 'the attacker’s base damage']),
+      el('span', { class: 'rule-part' }, [icon('burst'), 'base damage × hit power']),
       el('span', { class: 'rule-sign', text: 'minus' }),
       el('span', { class: 'rule-part' }, [icon('shield'), 'the defender’s armor']),
     ])),
@@ -309,11 +357,10 @@ function controlsHint(online = false) {
   const row = (action, keys) => el('div', { class: 'hint-row' }, [el('span', { class: 'hint-action', text: action }), el('span', { class: 'hint-keys' }, keys)]);
   return el('div', { class: 'panel hint', testid: online ? 'duel-controls' : 'controls-hint' }, [
     el('div', { class: 'panel-title', text: 'Controls' }),
-    row('Move', [key('W'), key('A'), key('S'), key('D'), el('span', { class: 'hint-more', text: 'or arrow keys' })]),
-    row('Aim', [icon('mouse'), 'Mouse']),
-    row('Swing', [icon('click'), 'Left click or', key('Space')]),
-    ...(online ? [] : [row('Dummy armor', [key('T')])]),
-    row(online ? 'Leave' : 'Back', [key('Esc')]),
+    row('Move', [key('W'), key('A'), key('S'), key('D')]),
+    row('Aim and swing', [icon('click'), 'Mouse', el('span', { class: 'hint-more' }, ['Hold left click or ', key('Space')])]),
+    row('Roll', [key('Shift'), 'or right click']),
+    el('p', { class: 'hint-goal', text: online ? 'Knock them out, or into the water.' : '' }),
   ]);
 }
 
@@ -322,6 +369,7 @@ function pop(node) {
 }
 
 function buildTraining(call) {
+  const hint = controlsHint();
   const player = healthBlock('hud-player-health');
   const dummy = healthBlock('hud-dummy-health');
   dummy.label.after(el('span', { class: 'broken-tag', text: 'Broken' }));
@@ -357,7 +405,7 @@ function buildTraining(call) {
         button({ class: 'btn btn-small', testid: 'btn-change-class', text: 'Change class' }, [], () => call('onChangeClass')),
         button({ class: 'btn btn-small', testid: 'btn-menu', text: 'Menu' }, [], () => call('onMenu')),
       ]),
-      controlsHint(),
+      hint,
     ]),
     el('div', { class: 'hud-column hud-right' }, [
       dummyBar,
@@ -388,6 +436,10 @@ function buildTraining(call) {
     if (changed(view, 'classId')) {
       const cls = CONFIG.classes[view.classId];
       className.textContent = cls.name;
+      const { combo } = CONFIG.kits[view.classId];
+      hint.querySelector('.hint-goal').textContent = combo
+        ? `Hit the dummy. Every ${comboWord(combo.hits)} Barbarian hit in a row is a big one.`
+        : 'Hit the dummy. The Knight swings fast.';
       playerBar.setAttribute('data-weapon', weaponIconName(cls)); // ui.css shows that icon in the badge
     }
     if (changed(view, 'playerName')) playerName.textContent = view.playerName;
@@ -399,10 +451,11 @@ function buildTraining(call) {
       dummyArmor.textContent = view.dummyArmor;
       for (const [armor, toggle] of Object.entries(toggles)) toggle.setAttribute('aria-pressed', String(Number(armor) === view.dummyArmor));
     }
-    if (changed(view, 'lastHit')) {
+    if (changed(view, 'lastHit', 'lastPower')) {
       const none = view.lastHit === null || view.lastHit === undefined;
+      lastHit.dataset.power = String(view.lastPower ?? 1);
       lastHit.textContent = none ? DASH : view.lastHit;
-      lastHit.setAttribute('data-tier', none ? 'none' : hitTier(view.lastHit));
+      lastHit.setAttribute('data-tier', none ? 'none' : view.lastPower > 1 ? 'big' : hitTier(view.lastHit));
     }
     if (changed(view, 'totalDamage')) totalDamage.textContent = view.totalDamage;
     if (changed(view, 'hitCount')) {
@@ -592,7 +645,7 @@ function buildOnline(call) {
     setText(ping, rtt === null ? DASH : `${rtt} ms`);
     setText(leave, view.confirm ? 'Leave and forfeit?' : 'Leave');
     setText(clock, `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
-    display(clock, phase === 'countdown' || phase === 'fight');
+    display(clock, !view.ended && (phase === 'countdown' || phase === 'fight'));
     display(countdown, view.countdown);
     setText(countdown, view.countdown);
     display(dialog, phase === 'waiting' || view.result);

@@ -96,7 +96,9 @@ test('16 the scripted duels are eventful: they contain the fight signal, swings,
   for (const seed of [11, 12, 13, 14]) {
     const { events, state } = recordDuel(seed, 2400);
     assert.equal(ofType(events, 'fight').length, 1);
-    assert.ok(ofType(events, 'swing').length >= 10);
+    const swings = ofType(events, 'swing').length;
+    assert.ok(swings >= 10 || (swings > 0 && state.result?.reason === 'ringout'),
+      `seed ${seed}: only ${swings} swings without an early ring-out`);
     hits += ofType(events, 'hit').length;
     if (state.result) results += 1;
   }

@@ -3,19 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<title>%TITLE%</title>
-<meta name="description" content="Capy Duel is a free 1v1 browser game. Pick a Knight or a Barbarian capybara, send a friend the link, and duel in the arena.">
-<meta name="theme-color" content="#7FBF5A">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="Capy Duel">
-<meta property="og:title" content="Capy Duel">
-<meta property="og:description" content="Pick a Knight or a Barbarian capybara, send a friend the link, and duel in the arena. Free, in your browser.">
-<meta property="og:url" content="https://capyduel.com/">
-<meta property="og:image" content="https://capyduel.com/og.jpg">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
 <!--%NOTICE%-->
+<!--%HEAD%-->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cellipse cx='16' cy='17' rx='13' ry='11' fill='%23B98455' stroke='%236B4226' stroke-width='2'/%3E%3Cellipse cx='9' cy='7.5' rx='3' ry='2.6' fill='%238A5A36'/%3E%3Cellipse cx='23' cy='7.5' rx='3' ry='2.6' fill='%238A5A36'/%3E%3Cellipse cx='16' cy='21' rx='5' ry='3.2' fill='%235B3A29'/%3E%3Cpath d='M8 14.5h4M20 14.5h4' stroke='%232E1E16' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
 /*%FONT%*/
@@ -44,9 +33,17 @@ html[data-input="touch"] body { position: relative; }
   <canvas id="world" data-testid="game-canvas" aria-label="Capy Duel arena"></canvas>
   <div id="ui"></div>
 </div>
-<noscript>Capy Duel needs JavaScript to run.</noscript>
+<noscript>Capy Duel is a free 1v1 capybara fight game in your browser. Enable JavaScript to duel a friend or find a match. <a href="/about">How to play</a></noscript>
 <div id="old-browser" data-testid="old-browser" hidden>Capy Duel needs a newer browser. Please update this one, or open capyduel.com on another phone or computer.</div>
 <script>
+// Keep the same HTML on disk. Only the hosted page has sibling icons and a manifest.
+if (location.protocol === 'file:') {
+  document.querySelector('link[href="/favicon.svg"]').remove();
+  document.querySelector('link[rel="apple-touch-icon"]').remove();
+} else {
+  // WebKit tries to load a static manifest even before the first script on a file URL.
+  document.head.appendChild(document.getElementById('hosted-manifest').content);
+}
 if (!Object.hasOwn || !window.structuredClone || !window.CanvasRenderingContext2D ||
     !window.CanvasRenderingContext2D.prototype.roundRect) {
   window.__capyOld = true;

@@ -93,9 +93,9 @@ test('6.2 a missing frame releases attack: the next attack frame is a new press'
 
 test('6.2 a missing frame does not start a swing even right after attack was held', () => {
   const state = createTraining({ classId: 'knight' });
-  runTicks(state, 36, { 0: frame({ attack: true }) });
+  runTicks(state, T.L, { 0: frame({ attack: true }) });
   const events = runTicks(state, 1, {});
-  assert.deepStrictEqual(events, [], 'tick 37 is the ready tick, but attack counts as released');
+  assert.deepStrictEqual(events, [], 'the next tick is the ready tick, but attack counts as released');
   assert.equal(state.fighters[0].swing.count, 1);
 });
 
@@ -346,20 +346,20 @@ for (const value of [false, 0, undefined, null, 'true', '1', 'yes', '', 2, -1, 0
   });
 }
 
-test('6.2 attack given as 1 on every tick is a hold, not a press per tick: swings stay 36 ticks apart and the buffer stays empty', () => {
+test('6.2 attack given as 1 on every tick is a hold, not a press per tick: swings stay L ticks apart and the buffer stays empty', () => {
   const state = createTraining({ classId: 'knight' });
   const events = [];
-  for (let tick = 1; tick <= 80; tick += 1) {
+  for (let tick = 1; tick <= 3 * T.L; tick += 1) {
     events.push(...runTicks(state, 1, { 0: { moveX: 0, moveY: 0, aim: 0, attack: tick % 2 ? 1 : true } }));
     assert.equal(state.fighters[0].bufferLeft, 0, `bufferLeft after tick ${tick}`);
     assert.strictEqual(state.fighters[0].attackHeld, true);
   }
-  assert.deepStrictEqual(ofType(events, 'swing').map((e) => e.tick), [1, 37, 73]);
+  assert.deepStrictEqual(ofType(events, 'swing').map((e) => e.tick), [1, 1 + T.L, 1 + 2 * T.L]);
 });
 
 // ---- hostile frames -----------------------------------------------------------------------------
 
-test('6.2 garbage frames never corrupt the state: it stays finite, plain JSON and inside the fence', () => {
+test('6.2 garbage frames never corrupt the state: it stays finite, plain JSON and inside the shore hold', () => {
   const garbage = [
     { moveX: NaN, moveY: NaN, aim: NaN, attack: NaN },
     { moveX: '5', moveY: [], aim: {}, attack: 'yes' },

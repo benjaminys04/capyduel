@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from '../src/config.js';
 import { STYLE } from '../src/render/style.js';
-import { drawArenaBase, drawArenaWater, drawArenaShore, drawFence } from '../src/render/arena.js';
+import { drawArenaBase, drawArenaWater, drawArenaShore } from '../src/render/arena.js';
 import { drawFighterShadow, drawFighter, demoPose } from '../src/render/capybara.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -46,16 +46,12 @@ export function renderOg() {
     drawFighterShadow(ctx, f.pose);
     ctx.restore();
   }
-  let from = -Infinity;
   for (const f of [...fighters].sort((a, b) => a.y - b.y)) {
-    drawFence(ctx, arena, from, f.y);
     ctx.save();
     ctx.translate(f.x, f.y);
     drawFighter(ctx, f.classId, f.pose, { shadow: false });
     ctx.restore();
-    from = f.y;
   }
-  drawFence(ctx, arena, from, Infinity);
 
   // Title and tag line.
   ctx.resetTransform();

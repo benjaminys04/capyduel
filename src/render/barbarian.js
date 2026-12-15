@@ -278,6 +278,46 @@ function cap(g) {
   }
 }
 
+// Work in the mace's own coordinates so the heat follows even a foreshortened swing.
+function heat(g, x) {
+  const { ctx, charge, time } = g;
+  const hot = Math.max(0, 2 * charge - 1);
+  const pulse = hot * (0.5 + 0.5 * Math.sin(time * 11));
+  const radius = 16 + hot + 1.7 * pulse;
+  const glow = ctx.createRadialGradient(x - 2, -2, 2, x, 0, radius);
+  glow.addColorStop(0, g.ink(C.flame, charge));
+  glow.addColorStop(0.55, g.ink(C.ember, 0.76 * charge));
+  glow.addColorStop(0.74, g.ink(C.ember, 0.85 * charge));
+  glow.addColorStop(1, g.ink(C.ember, 0));
+  g.oval(x, 0, radius, radius);
+  ctx.fillStyle = glow;
+  ctx.fill();
+  g.oval(x, 0, 10.6, 10.6);
+  g.stroke(C.coal, 2.6, Math.min(1, 2 * charge));
+  g.oval(x, 0, 8.7, 8.7);
+  g.stroke(C.ember, 3.3, Math.min(1, 2 * charge));
+  g.stroke(C.flame, 2.2 + pulse, hot);
+  g.fill(C.flame, (0.4 + 0.38 * pulse) * hot);
+  ctx.beginPath();
+  ctx.arc(x, 0, 7.5, -2.7, -1);
+  g.stroke(C.spark, 1.6, charge);
+  g.oval(x, 0, 3.4 + pulse, 3.4 + pulse);
+  g.fill(C.ember, Math.min(1, 2 * charge));
+  if (!hot) return;
+  g.fill(C.spark, hot);
+  g.sparkle(x, 0, 5.8 + pulse);
+  g.fill(C.spark, hot);
+  for (let i = 0; i < 3; i++) {
+    const phase = (time * 1.8 + i / 3) % 1;
+    const a = i * TAU / 3 + time * 1.4;
+    const r = 13 + 3 * phase;
+    const light = Math.sin(phase * Math.PI) * hot;
+    g.sparkle(x + Math.cos(a) * r, Math.sin(a) * r, 3.5 * light);
+    g.stroke(C.ember, 1.6, light);
+    g.fill(C.spark, light);
+  }
+}
+
 function mace(g, reach) {
   const { ctx } = g;
   const hx = reach - 14;
@@ -324,6 +364,7 @@ function mace(g, reach) {
   ctx.strokeStyle = g.ink(C.iron);
   ctx.lineWidth = 2.2;
   ctx.stroke();
+  if (g.charge) heat(g, hx);
 }
 
 export const BARBARIAN = {

@@ -1,3 +1,5 @@
+export const EPSILON = 1e-6; // Geometric tolerance in world units (SPEC 1).
+
 const fullTurn = 2 * Math.PI;
 
 export function wrap(angle) {

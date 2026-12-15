@@ -66,5 +66,5 @@ export function host({ config = CONFIG, kind = 'friend', openRoom } = {}) {
 export function walkAndSwing(h, id, attack = () => true) {
   const direction = id === 0 ? 1 : -1;
   const aim = id === 0 ? 0 : Math.PI;
-  return tick => h.input(id, tick, [direction, 0, aim, attack(tick) ? 1 : 0]);
+  return tick => h.input(id, tick, [direction, 0, aim, attack(tick) ? 1 : 0, 0]);
 }

@@ -6,8 +6,8 @@ import { CLOSE } from '../../src/net/protocol.js';
 import { host, queue, ready, versions } from './helpers.js';
 
 const join = { t: 'join', ...versions, name: 'Jo', classId: 'knight' };
-const still = [0, 0, 0, 0];
-const tap = [0, 0, 0, 1];
+const still = [0, 0, 0, 0, 0];
+const tap = [0, 0, 0, 1, 0];
 
 function checkError(h, id, code) {
   const error = h.last(id);
@@ -25,7 +25,7 @@ test('N7 malformed, binary, oversized UTF-8, missing and mistyped fields close o
   h.join(0);
   const invalid = [
     'not JSON', 'null', '42', '[]', 'true', '{}', new ArrayBuffer(4),
-    '{"t":"ping","c":1e400}', '{"t":"in","s":1,"f":[[0,0,1e400,0]]}',
+    '{"t":"ping","c":1e400}', '{"t":"in","s":1,"f":[[0,0,1e400,0,0]]}',
     ...[
       { ...join, name: 'é'.repeat(CONFIG.net.maxMessageBytes / 2) },
       { t: 'unknown' }, queue, { t: 'ping' }, { t: 'ping', c: '1' },
@@ -34,8 +34,11 @@ test('N7 malformed, binary, oversized UTF-8, missing and mistyped fields close o
       { t: 'class', classId: 'constructor' }, { t: 'class', classId: 'mage' },
       { t: 'in', s: 0, f: [still] }, { t: 'in', s: 1.5, f: [still] },
       { t: 'in', s: 1, f: [] }, { t: 'in', s: 1, f: Array(5).fill(still) },
-      { t: 'in', s: 1, f: [[0, 0, 0]] }, { t: 'in', s: 1, f: [[0, 0, 0, true]] },
-      { t: 'in', s: 1, f: [still, [0, 0, null, 1]] },
+      { t: 'in', s: 1, f: [[0, 0, 0]] }, { t: 'in', s: 1, f: [[0, 0, 0, true, 0]] },
+      { t: 'in', s: 1, f: [[0, 0, 0, 1]] },
+      { t: 'in', s: 1, f: [[0, 0, 0, 0, true]] },
+      { t: 'in', s: 1, f: [[...still, 0]] },
+      { t: 'in', s: 1, f: [still, [0, 0, null, 1, 0]] },
     ].map(m => JSON.stringify(m)),
   ];
   invalid.forEach((text, i) => {
@@ -51,6 +54,11 @@ test('N7 malformed, binary, oversized UTF-8, missing and mistyped fields close o
 test('N7 version checks, name cleaning, deterministic guest name and same-name seats', () => {
   const h = host();
   h.connect(0);
+  for (const old of [{ v: 1 }, { cv: 2 }]) {
+    h.connect('old');
+    h.message('old', { ...join, ...old });
+    checkError(h, 'old', 'badVersion');
+  }
   for (const field of ['v', 'cv']) {
     h.connect(field);
     h.message(field, { ...join, [field]: versions[field] + 1 });
@@ -187,12 +195,12 @@ function live() {
 
 test('N9 burst cap, post-consume trim, duplicate frames, per-seat ack and q', () => {
   const h = live();
-  const frames = Array.from({ length: 8 }, (_, i) => [0, 0, i + 1, 0]);
+  const frames = Array.from({ length: 8 }, (_, i) => [0, 0, i + 1, 0, 0]);
   h.input(0, 1, ...frames.slice(0, 4));
   h.input(0, 5, ...frames.slice(4));
   h.input(0, 1, tap);
   h.advance();
-  h.input(0, 8, tap, [0, 0, 9, 0]);
+  h.input(0, 8, tap, [0, 0, 9, 0, 0]);
   h.advance(3);
   const snaps = h.all(0, 'snap').slice(1);
   assert.deepEqual(snaps.map(s => [s.in[0][2], s.ack, s.q]), [[3, 6, 2], [7, 7, 2], [8, 8, 1], [9, 9, 0]]);
@@ -221,7 +229,7 @@ test('N9 repeat the last frame exactly repeatMax ticks, then stop until a fresh 
   const h = live();
   h.advance();
   assert.deepEqual(h.last(0).in, [null, null]);
-  const move = [1, 0, 1, 0];
+  const move = [1, 0, 1, 0, 0];
   h.input(0, 1, move);
   h.advance(1 + CONFIG.net.repeatMax);
   const before = h.last(0);
@@ -237,4 +245,30 @@ test('N9 repeat the last frame exactly repeatMax ticks, then stop until a fresh 
   h.input(0, 2, move);
   h.advance();
   assert.equal(h.last(0).f[0].moving, true);
+});
+
+for (const overflow of [true, false]) {
+  test('N9 discarded roll retained on ' + (overflow ? 'arrival overflow' : 'post-consume trim'), () => {
+    const h = live();
+    const roll = [0, 0, 0, 0, 1];
+    if (overflow) {
+      h.input(0, 1, roll, still, still, still);
+      h.input(0, 5, still, still, still);
+    } else {
+      h.input(0, 1, still, roll, still, still);
+    }
+    h.advance(3);
+    assert.deepEqual(h.all(0, 'snap').slice(1).map(s => s.in[0][4]), overflow ? [1, 0, 0] : [0, 1, 0]);
+    assert.deepEqual(h.events(), [{ type: 'roll', tick: overflow ? 1 : 2, id: 0, angle: 0 }]);
+  });
+}
+
+test('N9 consecutive consumed roll bits including a discarded tap do not create a second press', () => {
+  const h = live();
+  const roll = [0, 0, 0, 0, 1];
+  h.input(0, 1, roll, roll, still, still);
+  h.advance(2);
+  assert.equal(h.last(0).in[0][4], 1);
+  assert.equal(h.last(0).f[0].rollBufferLeft, 0);
+  assert.equal(h.last(0).f[0].roll.count, 1);
 });

@@ -1,7 +1,8 @@
 import { createTouchControls } from './touch.js';
+import { createRollLatch } from './roll.js';
 
 const controls = new Set([
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight',
 ]);
 
 export function isNameField(event) {
@@ -10,6 +11,7 @@ export function isNameField(event) {
 
 export function createInput(stage, canvas, playing = () => true) {
   const keys = new Set();
+  const roll = createRollLatch();
   let held = false;
   let pressed = false;
   let pointer = null;
@@ -17,8 +19,15 @@ export function createInput(stage, canvas, playing = () => true) {
   let resetAt = performance.now();
   let clientX, clientY;
 
-  function releaseKeys() {
+  function clearKeyboard() {
     keys.clear();
+    roll.end('ShiftLeft');
+    roll.end('ShiftRight');
+  }
+
+  function releaseKeys() {
+    clearKeyboard();
+    roll.clear();
     held = pressed = false;
   }
 
@@ -45,7 +54,7 @@ export function createInput(stage, canvas, playing = () => true) {
 
   function keydown(event) {
     if (isNameField(event)) return;
-    if (event.key === 'Meta' || event.key === 'OS') return keys.clear();
+    if (event.key === 'Meta' || event.key === 'OS') return clearKeyboard();
     const { code } = event;
     if (!controls.has(code)) return;
     if (!event.repeat && !event.metaKey) touch.useKeys();
@@ -53,13 +62,18 @@ export function createInput(stage, canvas, playing = () => true) {
     if (code === 'Space' && !playing() && event.target !== document.body) return;
     if (code === 'Space' || code.startsWith('Arrow')) event.preventDefault();
     if (event.repeat || event.metaKey) return;
+    if (code.startsWith('Shift')) {
+      if (playing()) roll.press(code);
+      return;
+    }
     keys.add(code);
     if (code === 'Space') pressed = true;
   }
 
   function keyup(event) {
     if (isNameField(event)) return;
-    if (event.key === 'Meta' || event.key === 'OS') return keys.clear();
+    if (event.key === 'Meta' || event.key === 'OS') return clearKeyboard();
+    roll.end(event.code);
     keys.delete(event.code);
   }
 
@@ -72,6 +86,7 @@ export function createInput(stage, canvas, playing = () => true) {
   function move(event) {
     if (touch.ghost(event) || touch.mode === 'touch') return;
     if (held && (event.buttons & 1) === 0) held = false;
+    if (!(event.buttons & 2)) roll.end('right');
     point(event);
   }
 
@@ -80,6 +95,11 @@ export function createInput(stage, canvas, playing = () => true) {
     if (target !== canvas && target !== document.body && target !== document.documentElement) return;
     if (touch.ghost(event)) return;
     touch.useKeys();
+    if (event.button === 2 && playing()) {
+      point(event);
+      roll.press('right');
+      return;
+    }
     if (event.button !== 0) return;
     // Always drop the first continuation, even after the double-click window.
     if (resetAt !== null && event.detail > 1 && (firstPress || performance.now() - resetAt < 500)) {
@@ -94,6 +114,7 @@ export function createInput(stage, canvas, playing = () => true) {
   function up(event) {
     if (touch.ghost(event) || touch.mode === 'touch') return;
     if (event.button === 0) held = false;
+    if (event.button === 2) roll.end('right');
   }
 
   function frame(originX, originY, fallbackAim, target) {
@@ -112,7 +133,7 @@ export function createInput(stage, canvas, playing = () => true) {
       if (Math.hypot(dx, dy) > 1e-6) aim = Math.atan2(dy, dx);
     }
     // The simulation normalises diagonals for every input source.
-    return { moveX: right - left, moveY: down - up, aim, attack };
+    return { moveX: right - left, moveY: down - up, aim, attack, roll: roll.frame() };
   }
 
   const listeners = new AbortController();

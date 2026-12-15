@@ -1,13 +1,10 @@
-// Arena art (SPEC.md 6.3 and 7.6): the bank, the water bed and the grass (static base), the animated
-// water, the shore details (static) and the banded wooden fence. World coordinates, origin at the
-// arena centre, +y down. Upright things (posts, reeds) rise toward -y from their base on the ground.
+// Arena art (SPEC 6.3 and 7.6). World origin at the island centre, +y down.
+// Only the moving reflections and ripples are drawn every frame.
 import { STYLE } from './style.js';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 const PAL = STYLE.palette.arena;
-// The fence posts carry the full outline; the small scenery (stones, pads, reeds, bushes, clumps) uses
-// 0.5 to 0.8 of it, so that it stays quieter than the fighters.
 const LINE = STYLE.outline;
 
 // Colours that only the arena uses. The shared ones come from STYLE.palette.arena.
@@ -28,12 +25,12 @@ const INK = {
   waterTint: '168,236,238',
   waterDark: '52,150,186',
   foam: '#F4FFFC',
-  footing: '#E6CC94',
-  footingLine: '#C8A86C',
-  footingFace: '#A8834E',
+  earthLight: '#E6BD79',
+  earth: '#C89355',
+  earthShade: '#A46D42',
   lawnCore: '#ACE07C',
   lawnMid: '#9BD56B',
-  grassEdge: '#78BC50',
+  grassEdge: '#609F42',
   grassRim: '66,138,50',
   grassPatchLight: '190,234,134',
   grassPatchDark: '104,176,70',
@@ -44,11 +41,6 @@ const INK = {
   petalYellow: '#FFE48E',
   heart: '#F2B33D',
   shadow: '48,72,26',
-  woodCrown: '#F2D49A',
-  woodLight: '#E6BC78',
-  woodFace: '#CC9A54',
-  woodShade: '#AE7A3E',
-  woodRail: '#DDB06A',
   padFill: '#6CB85A',
   padFillAlt: '#82C768',
   padLight: '#A2DB80',
@@ -87,12 +79,11 @@ function rand(index, salt = 0) {
 
 let ringsMemo = null;
 
-// The radii of the three zones, read from the arena (cached: the water asks for them every frame).
-function rings(arena) {
-  const memo = ringsMemo;
-  if (memo && memo.grass === arena.grassRadius && memo.fenceWidth === arena.fenceWidth && memo.waterWidth === arena.waterWidth) return memo;
-  const fenceOut = arena.grassRadius + arena.fenceWidth;
-  ringsMemo = { grass: arena.grassRadius, fenceWidth: arena.fenceWidth, fenceOut, waterWidth: arena.waterWidth, waterOut: fenceOut + arena.waterWidth };
+// Reuse the geometry between frames, including when passed a fresh arena object.
+function rings({ grassRadius: grass, waterWidth }) {
+  if (!ringsMemo || ringsMemo.grass !== grass || ringsMemo.waterWidth !== waterWidth) {
+    ringsMemo = { grass, waterWidth, waterOut: grass + waterWidth };
+  }
   return ringsMemo;
 }
 
@@ -406,7 +397,7 @@ function drawBank(ctx, g, view) {
     if (open(x, y, spread + 6)) flowerCluster(ctx, x, y, count, spread, PETALS[colour], 300 + i);
   });
   for (const [deg, beyond, size] of BANK.stones) {
-    const [x, y] = polar(g.waterOut + beyond, deg);
+    const [x, y] = polar(Math.max(g.waterOut + beyond, beyondFloat(g, deg, size * 1.3)), deg);
     if (open(x, y, size + 4)) stone(ctx, x, y, size, false);
   }
   BANK.bushes.forEach(([deg, beyond, size], i) => {
@@ -504,8 +495,9 @@ function drawBankScatter(ctx, view, edge, open, inView) {
 
 // ---------------------------------------------------------------- base: water bed
 
-// Seen from slightly above, a bank shows a sliver of its side: the far bank at the top of the water
-// ring, the island at the bottom. LIP is the height of that sliver in wu.
+// The island shows a thin cut of soil all round, a little deeper on the near side.
+// The far bank shows only its near-facing side. The grass itself stays centred.
+const EARTH = 2.6;
 const LIP = 3;
 
 // The foam where the water meets its two banks: a broken white line just off each waterline. It never
@@ -517,14 +509,39 @@ const WATERLINE = { gap: 1.6, width: 1.7, alpha: 0.66, repeat: 3, bankTurn: 0, i
 // A dashed line that follows a waterline, `out` wu further from the bank than the foam line.
 // Both banks show a sliver of their side (LIP), so the waterlines are circles centred LIP / 2 lower.
 function strokeWaterline(ctx, g, island, out, dash, repeat, turn) {
-  const r = island ? g.fenceOut + LIP / 2 + WATERLINE.gap + out : g.waterOut - LIP / 2 - WATERLINE.gap - out;
+  const inset = LIP / 2 + WATERLINE.gap + out;
+  const r = island ? g.grass + EARTH + inset : g.waterOut - inset;
   setDash(ctx, dash, (TAU * r) / repeat, turn);
   circle(ctx, 0, LIP / 2, r);
   ctx.stroke();
 }
 
+// Small flecks in the exposed soil and little beads of foam collected against it.
+// Vary the surface texture without changing the silhouette of the grass.
+function drawLipDetails(ctx, face) {
+  ctx.save();
+  ctx.translate(0, LIP / 2);
+  for (let i = 0; i < 72; i++) {
+    const a = (i + rand(i, 111)) * TAU / 72;
+    const r = face - (0.9 + rand(i, 112) * 1.8);
+    ctx.globalAlpha = 0.36;
+    ctx.fillStyle = i % 3 ? INK.earthLight : INK.earthShade;
+    oval(ctx, Math.cos(a) * r, Math.sin(a) * r, 0.8, 1 + rand(i, 113) * 2, a);
+    ctx.fill();
+    if (rand(i, 114) < 0.65) continue;
+    ctx.fillStyle = INK.foam;
+    ctx.globalAlpha = 0.72;
+    const foam = face + WATERLINE.gap;
+    oval(ctx, Math.cos(a) * foam, Math.sin(a) * foam, 1.5, 3 + rand(i, 115) * 4, a);
+    ctx.fill();
+    circle(ctx, Math.cos(a + 0.02) * (foam + 4), Math.sin(a + 0.02) * (foam + 4), 1.1);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawWaterBed(ctx, g) {
-  const depth = ctx.createRadialGradient(0, LIP, g.fenceOut, 0, LIP, g.waterOut);
+  const depth = ctx.createRadialGradient(0, LIP, g.grass, 0, LIP, g.waterOut);
   depth.addColorStop(0, INK.waterDeep);
   depth.addColorStop(0.28, PAL.water);
   depth.addColorStop(0.62, INK.waterSoft);
@@ -549,22 +566,28 @@ function drawWaterBed(ctx, g) {
   // Slow changes of tone along the channel.
   for (let i = 0; i < 16; i++) {
     const a = ((i + rand(i, 101)) / 16) * TAU;
-    const r = g.fenceOut + g.waterWidth * (0.3 + 0.45 * rand(i, 102));
+    const r = g.grass + g.waterWidth * (0.3 + 0.45 * rand(i, 102));
     const light = i % 2 === 0;
     softBlob(ctx, Math.cos(a) * r, Math.sin(a) * r, 44 + rand(i, 103) * 30, 11 + rand(i, 104) * 7, light ? INK.waterTint : INK.waterDark, light ? 0.3 : 0.26, a + Math.PI / 2);
   }
   ctx.restore();
 
-  // The island's near side: a shade on the water, then a sliver of earth under the fence.
-  ctx.fillStyle = `rgba(${INK.waterShade},0.2)`;
-  circle(ctx, 0, LIP + 7, g.fenceOut);
+  // A cool shadow on the water under the overhang.
+  const face = g.grass + EARTH + LIP / 2;
+  ctx.fillStyle = `rgba(${INK.waterShade},0.22)`;
+  circle(ctx, 0, LIP + 1, face + 4.5);
   ctx.fill();
-  ctx.fillStyle = INK.footingFace;
-  circle(ctx, 0, LIP, g.fenceOut);
+  const earth = ctx.createLinearGradient(-face * 0.3, -face, face * 0.3, face);
+  earth.addColorStop(0, INK.earthLight);
+  earth.addColorStop(0.55, INK.earth);
+  earth.addColorStop(1, INK.earthShade);
+  ctx.fillStyle = earth;
+  circle(ctx, 0, LIP / 2, face);
   ctx.fill();
 
   // Foam along both waterlines.
   if (g.waterWidth >= WATERLINE.narrowest) {
+    drawLipDetails(ctx, face);
     ctx.save();
     ctx.strokeStyle = INK.foam;
     ctx.lineWidth = WATERLINE.width;
@@ -575,11 +598,9 @@ function drawWaterBed(ctx, g) {
   }
 }
 
-// ---------------------------------------------------------------- base: island (fence footing and grass)
+// ---------------------------------------------------------------- base: island
 
-function drawIsland(ctx, g, arena) {
-  drawFooting(ctx, g);
-
+function drawIsland(ctx, g) {
   const lawn = ctx.createRadialGradient(0, -g.grass * 0.05, g.grass * 0.04, 0, 0, g.grass);
   lawn.addColorStop(0, INK.lawnCore);
   lawn.addColorStop(0.45, INK.lawnMid);
@@ -592,43 +613,17 @@ function drawIsland(ctx, g, arena) {
   ctx.clip();
   drawGrassPatches(ctx, g);
   drawGrassDetails(ctx, g);
-  // The lawn darkens toward the fence, which seats the fence and keeps the eye in the middle.
-  const rim = ctx.createRadialGradient(0, 0, Math.max(0, g.grass - 26), 0, 0, g.grass);
+  // Keep the whole green outline inside the playable circle.
+  const rim = ctx.createRadialGradient(0, 0, g.grass - 13, 0, 0, g.grass);
   rim.addColorStop(0, `rgba(${INK.grassRim},0)`);
-  rim.addColorStop(1, `rgba(${INK.grassRim},0.3)`);
+  rim.addColorStop(1, `rgba(${INK.grassRim},0.24)`);
   ctx.fillStyle = rim;
   circle(ctx, 0, 0, g.grass);
   ctx.fill();
-  ctx.restore();
-
-  ctx.lineWidth = LINE * 0.8;
+  ctx.lineWidth = 4;
   ctx.strokeStyle = INK.grassEdge;
-  circle(ctx, 0, 0, g.grass - 1);
   ctx.stroke();
-
-  drawFenceShadows(ctx, arena);
-}
-
-// The sandy strip the fence stands on: exactly the fence ring.
-function drawFooting(ctx, g) {
-  ctx.fillStyle = INK.footing;
-  circle(ctx, 0, 0, g.fenceOut);
-  ctx.fill();
-  ctx.lineWidth = 1.6;
-  ctx.strokeStyle = INK.footingLine;
-  circle(ctx, 0, 0, g.fenceOut - 0.8);
-  ctx.stroke();
-  ctx.fillStyle = INK.footingLine;
-  ctx.beginPath();
-  for (let i = 0; i < 90; i++) {
-    const a = rand(i, 111) * TAU;
-    const r = g.grass + 3 + rand(i, 112) * (g.fenceOut - g.grass - 6);
-    const x = Math.cos(a) * r;
-    const y = Math.sin(a) * r;
-    ctx.moveTo(x + 1, y);
-    ctx.arc(x, y, 0.6 + rand(i, 113) * 0.5, 0, TAU);
-  }
-  ctx.fill();
+  ctx.restore();
 }
 
 // Quiet variation in the lawn: large soft clouds and a few smaller sunlit patches, all close to the grass
@@ -663,17 +658,6 @@ function drawGrassDetails(ctx, g) {
     }
     ctx.stroke();
   }
-  // Longer grass where nobody treads, along the inside of the fence.
-  ctx.lineWidth = 1.8;
-  ctx.strokeStyle = INK.tuftDark;
-  ctx.globalAlpha = 0.85;
-  ctx.beginPath();
-  for (let i = 0; i < 26; i++) {
-    const a = ((i + 0.8 * rand(i, 71)) / 26) * TAU;
-    const r = g.grass - 5 - rand(i, 72) * 9;
-    tuftPath(ctx, Math.cos(a) * r, Math.sin(a) * r, 4.6 + rand(i, 73) * 2.2, (rand(i, 74) - 0.5) * 2.4);
-  }
-  ctx.stroke();
   ctx.globalAlpha = 1;
   // A few small flowers, kept to the outer part of the field.
   for (let i = 0; i < 8; i++) {
@@ -681,172 +665,6 @@ function drawGrassDetails(ctx, g) {
     const r = g.grass * (0.72 + 0.2 * rand(i, 62));
     flowerCluster(ctx, Math.cos(a) * r, Math.sin(a) * r, 2 + (i % 2), 8, PETALS[i % 3], 600 + i);
   }
-}
-
-// ---------------------------------------------------------------- fence
-
-const FENCE = {
-  spacing: 36.3, // wu between posts along the ring (the count is rounded to fit)
-  maxLevels: 24, // pairs of posts: 10 path operations each (see drawFenceLevel), 240 for the whole fence
-  postWidth: 13,
-  postHeight: 26,
-  unevenness: 4.6, // wu between the shortest and the tallest post
-  foot: 2.5, // the post's rounded base dips this far below its ground line
-  postCorners: [4.5, 4.5, 3.5, 3.5], // a log seen from slightly above: a nearly flat top edge
-  postLine: LINE,
-  // The sawn top of a post: an ellipse that fills the top of its outline. drop: its centre below the top.
-  cap: { drop: 4, rx: 4.6, ry: 2.6, line: 1.1 },
-  railHeights: [7.5, 17], // wu above the ground
-  railWidth: 4.6,
-  railLine: LINE * 0.6, // outline on each side of a rail
-};
-
-let fenceMemo = null;
-
-// One post of a level, at x on the level's ground line. `side` is 0 for the right post, 1 for its mirror.
-// grain: a short curved mark on the face, as x and y of its start, bend and end, relative to the level.
-function post(x, level, side) {
-  const height = FENCE.postHeight + (rand(level, 5 + side) - 0.5) * FENCE.unevenness;
-  const at = x + (rand(level, 7 + side) - 0.5) * 4.4;
-  const bow = rand(level, 9 + side) < 0.5 ? -1 : 1;
-  const from = 0.52 + 0.1 * rand(level, 11 + side);
-  return { x, height, grain: [at, -height * from, at + bow, -height * (from - 0.16), at + bow * 0.25, -height * (from - 0.32)] };
-}
-
-// Posts come in mirrored pairs that share one ground y (a "level"); levels are sorted from far to near.
-// Each level owns its two posts and the rails that climb from them to the level above (SPEC 6.3: a rail
-// belongs to the larger ground y of its two posts), plus the link across the top or the bottom of the
-// ring. `rails` is a flat list of x1, y1, x2, y2, relative to the level's ground y.
-function fenceLayout(arena) {
-  if (fenceMemo && fenceMemo.grassRadius === arena.grassRadius && fenceMemo.fenceWidth === arena.fenceWidth) return fenceMemo;
-  // The posts stand against the inner edge of the fence ring, where fighters are stopped (in a ring
-  // narrower than a post they stand in its middle).
-  const radius = arena.grassRadius + Math.min(arena.fenceWidth, FENCE.postWidth + 1) / 2;
-  const half = Math.min(FENCE.maxLevels, Math.max(3, Math.round((TAU * radius) / FENCE.spacing / 2)));
-  const levels = [];
-  for (let j = 0; j < half; j++) {
-    const a = -Math.PI / 2 + ((j + 0.5) * Math.PI) / half;
-    const level = { x: Math.cos(a) * radius, y: Math.sin(a) * radius, rails: [] };
-    // Every post has its own height and its own grain mark: nothing on a hand-built fence repeats.
-    level.posts = [post(level.x, j, 0), post(-level.x, j, 1)];
-    levels.push(level);
-  }
-  levels.forEach((level, j) => {
-    for (const h of FENCE.railHeights) {
-      if (j === 0) level.rails.push(-level.x, -h, level.x, -h);
-      else {
-        const up = levels[j - 1];
-        const [ex, ey] = railEnd(level.x, -h, up.x, up.y - level.y - h, up, level.y);
-        level.rails.push(level.x, -h, ex, ey, -level.x, -h, -ex, ey);
-      }
-      if (j === half - 1) level.rails.push(-level.x, -h, level.x, -h);
-    }
-  });
-  fenceMemo = { grassRadius: arena.grassRadius, fenceWidth: arena.fenceWidth, levels };
-  return fenceMemo;
-}
-
-// Where a rail that climbs from (x1, y1) toward the post `up` must stop so that it touches the post's
-// outline instead of lying across its face: that post belongs to an earlier level and is already drawn.
-// Coordinates are relative to `baseY`.
-function railEnd(x1, y1, x2, y2, up, baseY) {
-  const left = up.x - FENCE.postWidth / 2;
-  const right = up.x + FENCE.postWidth / 2;
-  const top = up.y - baseY - up.posts[0].height;
-  const bottom = up.y - baseY + FENCE.foot;
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  let enter = 0;
-  if (dx > 1e-9) enter = Math.max(enter, (left - x1) / dx);
-  if (dx < -1e-9) enter = Math.max(enter, (right - x1) / dx);
-  if (dy > 1e-9) enter = Math.max(enter, (top - y1) / dy);
-  if (dy < -1e-9) enter = Math.max(enter, (bottom - y1) / dy);
-  const t = Math.max(0.05, Math.min(1, enter) - (FENCE.railWidth / 2 + 0.3) / Math.hypot(dx, dy));
-  return [x1 + dx * t, y1 + dy * t];
-}
-
-const postPaints = new WeakMap();
-
-// The side of a post: a little light under the sawn top, then the wood colour, darker toward the ground.
-// It is defined in a level's own coordinates, so one gradient serves every post, and it is made once for
-// each canvas.
-function postPaint(ctx) {
-  let paint = postPaints.get(ctx);
-  if (!paint) {
-    paint = ctx.createLinearGradient(0, -FENCE.postHeight, 0, FENCE.foot);
-    paint.addColorStop(0, INK.woodLight);
-    paint.addColorStop(0.2, INK.woodFace);
-    paint.addColorStop(0.6, INK.woodFace);
-    paint.addColorStop(1, INK.woodShade);
-    postPaints.set(ctx, paint);
-  }
-  return paint;
-}
-
-// One level: its rails first, then its two posts on top of the rail ends, then the posts' sawn tops and
-// grain. Ten path operations (four beginPath, two fills, four strokes), the same whatever band the level
-// is drawn in; the last one empties the path, so that the fence leaves none behind for the next drawer.
-function drawFenceLevel(ctx, level, paint) {
-  const rails = level.rails;
-  const [right, left] = level.posts;
-  const w = FENCE.postWidth;
-  const cap = FENCE.cap;
-  ctx.save();
-  ctx.translate(0, level.y);
-
-  ctx.beginPath();
-  for (let i = 0; i < rails.length; i += 4) {
-    ctx.moveTo(rails[i], rails[i + 1]);
-    ctx.lineTo(rails[i + 2], rails[i + 3]);
-  }
-  ctx.lineWidth = FENCE.railWidth + FENCE.railLine * 2;
-  ctx.strokeStyle = PAL.woodDark;
-  ctx.stroke();
-  ctx.lineWidth = FENCE.railWidth;
-  ctx.strokeStyle = INK.woodRail;
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.roundRect(right.x - w / 2, -right.height, w, right.height + FENCE.foot, FENCE.postCorners);
-  ctx.roundRect(left.x - w / 2, -left.height, w, left.height + FENCE.foot, FENCE.postCorners);
-  ctx.fillStyle = paint;
-  ctx.fill();
-  ctx.lineWidth = FENCE.postLine;
-  ctx.strokeStyle = PAL.woodDark;
-  ctx.stroke();
-
-  // The sawn tops are filled first; the grain marks then join the same path, so that one thin stroke
-  // draws the rings round the tops and the grain.
-  ctx.beginPath();
-  ctx.ellipse(right.x, cap.drop - right.height, cap.rx, cap.ry, 0, 0, TAU);
-  ctx.moveTo(left.x + cap.rx, cap.drop - left.height);
-  ctx.ellipse(left.x, cap.drop - left.height, cap.rx, cap.ry, 0, 0, TAU);
-  ctx.fillStyle = INK.woodCrown;
-  ctx.fill();
-  for (let i = 0; i < 2; i++) {
-    const g = level.posts[i].grain;
-    ctx.moveTo(g[0], g[1]);
-    ctx.quadraticCurveTo(g[2], g[3], g[4], g[5]);
-  }
-  ctx.lineWidth = cap.line;
-  ctx.strokeStyle = INK.woodShade;
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.restore();
-}
-
-// The fence never moves, so the shadows at the foot of its posts live in the static base layer.
-function drawFenceShadows(ctx, arena) {
-  const { levels } = fenceLayout(arena);
-  ctx.fillStyle = `rgba(${INK.shadow},0.2)`;
-  ctx.beginPath();
-  for (const { x, y } of levels) {
-    for (const px of [x, -x]) {
-      ctx.moveTo(px + 3.5 + 9, y + 1.6);
-      ctx.ellipse(px + 3.5, y + 1.6, 9, 3.8, 0, 0, TAU);
-    }
-  }
-  ctx.fill();
 }
 
 // ---------------------------------------------------------------- water
@@ -859,7 +677,7 @@ const LOOP = 60; // s: every water motion repeats after this long, so the animat
 // hundredth of a pixel per frame makes its anti-aliased edge crawl.)
 
 // Ripple rings: dashed circles whose dashes drift round the channel, fastest in the middle of it.
-// at: position across the water (0 fence … 1 bank); repeat: dash patterns per turn; drift: patterns per
+// at: position across the water (0 grass … 1 bank); repeat: dash patterns per turn; drift: patterns per
 // LOOP; sway: times per LOOP that the ring eases, nearly pauses and moves on again (each ring in its own
 // time, so that the rings shift against each other and the water does not turn like a record); pulse: slow
 // swells of brightness per LOOP; dash: on and off lengths as fractions of one pattern; shade: draw a
@@ -872,6 +690,12 @@ const RIPPLES = [
   { at: 0.68, width: 2, alpha: 0.5, repeat: 5, drift: 1, sway: 4, pulse: 10, phase: 0.87, shade: false, dash: [0.05, 0.18, 0.1, 0.26, 0.03, 0.38] },
   { at: 0.83, width: 2.4, alpha: 0.6, repeat: 4, drift: 1, sway: 5, pulse: 14, phase: 0.45, shade: true, dash: [0.035, 0.135, 0.07, 0.21, 0.045, 0.165, 0.085, 0.255] },
 ];
+// Keep the same spacing on a wider moat without thickening the strokes.
+const WIDE_RIPPLES = [
+  ...RIPPLES,
+  { at: 0.12, width: 1.8, alpha: 0.46, repeat: 6, drift: 1, sway: 3, pulse: 9, phase: 0.57, dash: [0.08, 0.29, 0.04, 0.15, 0.05, 0.39] },
+  { at: 0.91, width: 1.8, alpha: 0.5, repeat: 5, drift: 1, sway: 4, pulse: 7, phase: 0.18, dash: [0.04, 0.28, 0.1, 0.22, 0.03, 0.33] },
+];
 // Wide, faint bands of light that slide the same way.
 const BANDS = [
   { at: 0.3, width: 10, alpha: 0.13, repeat: 3, drift: 1, sway: 3, pulse: 6, phase: 0.2, dash: [0.2, 0.16, 0.11, 0.22, 0.15, 0.16] },
@@ -881,7 +705,7 @@ const BANDS = [
 // per LOOP the speed swings between 0.37 and 1.63 times the steady one, so no dash ever runs backwards
 // (that needs SWAY * sway * TAU < drift).
 const SWAY = 0.02;
-const OFF_CENTRE = 1.8; // wu: every ring sits this far off the middle, so the ripples are not perfectly concentric
+const OFF_CENTRE = 3.2; // wu: move the ripple centres slightly apart
 // The wash: a second, sparser line of foam a little way out from each waterline (the foam on the
 // waterlines themselves never changes and is part of the base layer). The two fade in and out in turn,
 // as if the water rose against one bank while it fell back from the other. Neither line moves.
@@ -897,6 +721,10 @@ const GLINTS = [
   [247, 0.52, 4.4, 12, 5.6],
   [289, 0.72, 5.2, 15, 0.9],
   [334, 0.5, 4.6, 20, 2.9],
+  [47, 0.68, 4.8, 12, 1.9],
+  [225, 0.32, 4.4, 15, 4.1],
+  [134, 0.27, 5.2, 20, 0.5],
+  [312, 0.38, 5, 12, 3.2],
 ].map(([deg, across, size, rate, phase]) => ({ cos: Math.cos(deg * DEG), sin: Math.sin(deg * DEG), across, size, rate, phase }));
 // Rings that open and fade on the surface: [angle in degrees, position across the water].
 // Three groups of three take turns.
@@ -918,7 +746,7 @@ function fraction(v) {
 // One dashed circle. `width` is its line width, `grow` widens the circle (for the darker twin) and
 // `fade` scales the alpha. Only the dash offset and the alpha depend on the time.
 function strokeRing(ctx, g, ring, time, cycle, scale, width, grow, fade) {
-  const r = g.fenceOut + g.waterWidth * ring.at + grow;
+  const r = g.grass + EARTH + (g.waterWidth - EARTH) * ring.at + grow;
   const turn = (ring.drift * time) / LOOP + ring.phase + SWAY * Math.sin(ring.sway * cycle + ring.phase * 20);
   setDash(ctx, ring.dash, (TAU * r) / ring.repeat, fraction(turn));
   ctx.lineWidth = width;
@@ -956,13 +784,14 @@ function glintPath(ctx, x, y, s) {
 
 // Each glint fades in while it grows and fades out while it shrinks, so none of them pops.
 function fillGlints(ctx, g, cycle, scale) {
-  for (let i = 0; i < GLINTS.length; i++) {
+  const count = Math.min(GLINTS.length, Math.round(g.waterWidth / 9));
+  for (let i = 0; i < count; i++) {
     const glint = GLINTS[i];
     const wave = Math.sin(glint.rate * cycle + glint.phase);
     if (wave <= 0.45) continue;
     const e = (wave - 0.45) / 0.55;
     const ease = e * e * (3 - 2 * e);
-    const r = g.fenceOut + g.waterWidth * glint.across;
+    const r = g.grass + g.waterWidth * glint.across;
     ctx.globalAlpha = 0.95 * ease;
     ctx.beginPath();
     glintPath(ctx, glint.cos * r, glint.sin * r, glint.size * scale * (0.45 + 0.55 * ease));
@@ -980,7 +809,7 @@ function strokePlops(ctx, g, time, scale) {
     ctx.beginPath();
     for (let k = group * 3; k < group * 3 + 3; k++) {
       const plop = PLOPS[k];
-      const r = g.fenceOut + g.waterWidth * plop.across;
+      const r = g.grass + g.waterWidth * plop.across;
       ctx.moveTo(plop.cos * r + radius, plop.sin * r);
       ctx.ellipse(plop.cos * r, plop.sin * r, radius, radius * 0.62, 0, 0, TAU);
     }
@@ -988,25 +817,24 @@ function strokePlops(ctx, g, time, scale) {
   }
 }
 
-// 29 to 47 path operations a frame if beginPath, fill and stroke calls are counted, 58 to 117 if every
-// path call is (the count depends on how many glints are lit), and nothing allocated. No fill covers the
-// ring: the base layer shows through, and this only adds light on top.
+// Only animated highlights here. Keep the base layer visible and reuse paths' settings each frame.
 export function drawArenaWater(ctx, arena, time = 0) {
   const g = rings(arena);
   const t = Number.isFinite(time) ? time : 0;
   const cycle = fraction(t / LOOP) * TAU;
   const scale = Math.min(1, g.waterWidth / TUNED_WIDTH);
+  const ripples = g.waterWidth >= 96 ? WIDE_RIPPLES : RIPPLES;
   ctx.save();
   ctx.lineCap = 'round';
   ctx.strokeStyle = WATER_TINT;
   for (let i = 0; i < BANDS.length; i++) strokeRing(ctx, g, BANDS[i], t, cycle, scale, BANDS[i].width * scale, 0, 1);
   ctx.strokeStyle = WATER_SHADE;
-  for (let i = 0; i < RIPPLES.length; i++) {
-    if (RIPPLES[i].shade) strokeRing(ctx, g, RIPPLES[i], t, cycle, scale, RIPPLES[i].width, 2.6 * scale, 0.36);
+  for (let i = 0; i < ripples.length; i++) {
+    if (ripples[i].shade) strokeRing(ctx, g, ripples[i], t, cycle, scale, ripples[i].width, 2.6 * scale, 0.36);
   }
   ctx.strokeStyle = INK.foam;
   ctx.fillStyle = INK.foam;
-  for (let i = 0; i < RIPPLES.length; i++) strokeRing(ctx, g, RIPPLES[i], t, cycle, scale, RIPPLES[i].width, 0, 1);
+  for (let i = 0; i < ripples.length; i++) strokeRing(ctx, g, ripples[i], t, cycle, scale, ripples[i].width, 0, 1);
   strokeWash(ctx, g, cycle, scale);
   ctx.setLineDash(NO_DASH);
   strokePlops(ctx, g, t, scale);
@@ -1017,49 +845,32 @@ export function drawArenaWater(ctx, arena, time = 0) {
 
 // ---------------------------------------------------------------- shore
 
-// Lily pads: [angle in degrees, position across the water 0 … 1, radius, notch direction, flower]
+// A floating fighter extends 35 wu to either side, 45 up and 15 down. Project
+// that box onto the outward normal to find the first safe radius for scenery.
+// 'inset' includes the part of the detail that reaches back toward the water.
+function beyondFloat(g, deg, inset) {
+  const [x, y] = polar(1, deg);
+  const reach = 35 * Math.abs(x) + (y < 0 ? -45 : 15) * y;
+  return g.grass + g.waterWidth / 2 + reach + inset + 2;
+}
+
+// Side clusters appear only where the bank leaves space beyond a floating fighter.
+// [angle, radius, notch direction, flower]
 const PADS = [
-  [99, 0.5, 12.5, 0.6, 'pink'],
-  [106, 0.78, 8.5, 2.4, null],
-  [91, 0.8, 6.5, 4.1, null],
-  [57, 0.5, 11, 3.5, 'white'],
-  [63.5, 0.74, 7.5, 1.2, null],
-  [151, 0.56, 10.5, 5.2, null],
-  [144, 0.3, 7, 2.0, null],
-  [206, 0.62, 10, 0.9, 'pink'],
-  [262, 0.74, 9, 3.0, null],
-  [269, 0.56, 6, 5.5, null],
-  [318, 0.68, 11, 4.4, 'pink'],
-  [326, 0.46, 7, 1.5, null],
-  [14, 0.56, 9, 2.8, null],
+  [95, 8.5, 0.6, 'pink'],
+  [98.6, 5.5, 2.4, null],
+  [101.2, 4, 5.4, null],
+  [83, 7, 3.5, 'white'],
+  [16, 7, 1.7, 'pink'],
+  [18.6, 4, 4.2, null],
+  [170, 6.5, 3, 'white'],
+  [167.4, 5, 0.3, null],
 ];
-// Reed clumps on the outer bank: [angle in degrees, position across the water, stems, height]
-const REEDS = [
-  [124, 0.96, 5, 38],
-  [47, 0.97, 4, 34],
-  [171, 0.98, 3, 28],
-  [236, 1.0, 3, 24],
-  [298, 1.0, 3, 22],
-];
-// Stones at the waterline and in the water: [angle in degrees, position across the water, size]
-const SHORE_STONES = [
-  [78, 0.97, 8.5],
-  [84, 0.93, 5],
-  [140, 0.97, 7],
-  [30, 0.97, 6.5],
-  [196, 0.97, 6.5],
-  [252, 0.96, 7],
-  [288, 0.97, 5.5],
-  [338, 0.97, 7],
-  [113, 0.09, 5],
-  [70, 0.1, 4.5],
-  [232, 0.5, 8],
-  [228, 0.64, 4.5],
-  [27, 0.4, 7],
-  [178, 0.34, 6],
-];
-// Tufts of beach grass on the sand by the water: [angle in degrees, position across the water, size]
-const SHORE_GRASS = [[20, 1.08, 9], [113, 1.09, 9], [158, 1.08, 9], [246, 1.08, 8], [329, 1.09, 8], [208, 1.09, 8], [66, 1.08, 8]];
+// [angle, size] along the waterline
+const SHORE_STONES = [[68, 6], [71, 4], [109, 7], [113, 4.5], [38, 6], [150, 7]];
+const SHORE_GRASS = [[32, 9], [116, 9], [156, 9], [60, 8], [141, 8]];
+// [angle, stems, height] on the far bank, where the stems rise away from the water
+const REEDS = [[237.8, 4, 26], [314.5, 3, 23]];
 
 function lilyPad(ctx, x, y, r, turn, flower, alt) {
   ctx.save();
@@ -1094,7 +905,7 @@ function lilyPad(ctx, x, y, r, turn, flower, alt) {
   ctx.arc(0, 0, r * 0.68, 3.5 - turn, 5.1 - turn);
   ctx.stroke();
   ctx.restore();
-  if (flower) lotus(ctx, x - r * 0.12, y - r * 0.22, Math.max(4.2, r * 0.48), LOTUS[flower]);
+  if (flower && r >= 4.5) lotus(ctx, x - r * 0.12, y - r * 0.22, r * 0.54, LOTUS[flower]);
 }
 
 function lotus(ctx, x, y, r, tone) {
@@ -1126,10 +937,9 @@ function outlined(ctx, width, colour, line) {
 }
 
 function reedClump(ctx, x, y, stems, height, seed) {
-  ctx.strokeStyle = `rgba(${INK.waterShade},0.3)`;
-  ctx.lineWidth = 1.4;
-  oval(ctx, x, y + 1, stems * 2.8 + 4, 3.4);
-  ctx.stroke();
+  ctx.fillStyle = `rgba(${INK.shadow},0.18)`;
+  oval(ctx, x, y + 1, stems * 2.8 + 2, 2.6);
+  ctx.fill();
   const parts = [];
   for (let k = 0; k < stems; k++) {
     const off = (k - (stems - 1) / 2) * 4.8 + (rand(seed, k) - 0.5) * 2;
@@ -1160,37 +970,40 @@ function reedClump(ctx, x, y, stems, height, seed) {
   outlined(ctx, 3.8, INK.reedHead, INK.reedHeadLine);
 }
 
-const NARROW = 40; // wu: in a channel narrower than this the shore details are drawn smaller
-
-// Everything here stands in the water ring or on the bank beyond it: nothing reaches the grass.
 export function drawArenaShore(ctx, arena) {
   const g = rings(arena);
-  const shrink = Math.min(1, g.waterWidth / NARROW);
-  // Calls draw(x, y) for a detail at `across` the water (0 fence … 1 bank), shrunk in a narrow channel.
-  const put = (deg, across, draw) => {
-    const [x, y] = polar(g.fenceOut + g.waterWidth * across, deg);
-    if (shrink >= 1) {
-      draw(x, y);
-      return;
-    }
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(shrink, shrink);
-    draw(0, 0);
-    ctx.restore();
-  };
   ctx.save();
+  // Match the centre square of the renderer's cached layer even in larger arenas.
+  ctx.beginPath();
+  ctx.rect(-360, -360, 720, 720);
+  ctx.clip();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  PADS.forEach(([deg, across, r, turn, flower], i) => put(deg, across, (x, y) => lilyPad(ctx, x, y, r, turn, flower, i % 3 === 1)));
-  for (const [deg, across, size] of SHORE_STONES) put(deg, across, (x, y) => stone(ctx, x, y, size, true));
-  for (const [deg, across, size] of SHORE_GRASS) put(deg, across, (x, y) => grassClump(ctx, x, y, size, Math.round(deg) + 5));
-  REEDS.forEach(([deg, across, stems, height], i) => put(deg, across, (x, y) => reedClump(ctx, x, y, stems, height, i + 70)));
+  PADS.forEach(([deg, size, turn, flower], i) => {
+    const room = g.waterOut - beyondFloat(g, deg, 0);
+    const r = Math.min(size, (room - 1.5) / 1.9);
+    if (r < 3) return;
+    const [x, y] = polar(g.waterOut - r - 1.5, deg);
+    lilyPad(ctx, x, y, r, turn, flower, i % 2);
+  });
+  for (const [deg, size] of SHORE_STONES) {
+    const radius = Math.max(g.waterOut - 2, beyondFloat(g, deg, size + 1));
+    const [x, y] = polar(radius, deg);
+    stone(ctx, x, y, size, radius < g.waterOut + 1);
+  }
+  for (const [deg, size] of SHORE_GRASS) {
+    const [x, y] = polar(Math.max(g.waterOut + 6, beyondFloat(g, deg, size * 1.4)), deg);
+    grassClump(ctx, x, y, size, Math.round(deg) + 5);
+  }
+  REEDS.forEach(([deg, stems, height], i) => {
+    const [x, y] = polar(Math.max(g.waterOut + 6, beyondFloat(g, deg, 12)), deg);
+    reedClump(ctx, x, y, stems, height, i + 70);
+  });
   ctx.restore();
   ctx.beginPath();
 }
 
-// ---------------------------------------------------------------- base and fence entry points
+// ---------------------------------------------------------------- base entry point
 
 export function drawArenaBase(ctx, arena, view) {
   const g = rings(arena);
@@ -1202,27 +1015,7 @@ export function drawArenaBase(ctx, arena, view) {
   ctx.lineJoin = 'round';
   drawBank(ctx, g, view);
   drawWaterBed(ctx, g);
-  drawIsland(ctx, g, arena);
+  drawIsland(ctx, g);
   ctx.restore();
   ctx.beginPath();
-}
-
-// Draws the levels whose ground y lies in [yFrom, yTo), far to near. A level is drawn whole or not at
-// all, in the same way whatever the band, so consecutive bands add up to exactly one full fence.
-export function drawFence(ctx, arena, yFrom, yTo) {
-  const levels = fenceLayout(arena).levels;
-  let paint = null;
-  for (let i = 0; i < levels.length; i++) {
-    const level = levels[i];
-    if (level.y < yFrom) continue;
-    if (level.y >= yTo) break; // the levels are sorted by y
-    if (!paint) {
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      paint = postPaint(ctx);
-    }
-    drawFenceLevel(ctx, level, paint);
-  }
-  if (paint) ctx.restore();
 }

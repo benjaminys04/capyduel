@@ -47,17 +47,17 @@ test('2.7 item 7: two fighters on one point: hit.angle, lastHitAngle and the kno
   assert.ok(Math.abs(state.fighters[1].knockback.dirY - Math.sin(1)) < 1e-12, 'knockback y');
 });
 
-test('2.8 the first result stands: a later defeat is marked but does not change or repeat the result (health written by the test)', () => {
+test('2.8 the first result stands: no further defeats are checked (health written by the test)', () => {
   const state = duelAt('knight', 'barbarian');
   state.fighters[1].health = 0;
   const first = step(state, {});
   assert.deepStrictEqual(ofType(first, 'result').map((e) => [e.winnerId, e.reason]), [[0, 'ko']]);
   state.fighters[0].health = 0;
   const later = step(state, {});
-  assert.deepStrictEqual(ofType(later, 'defeat').map((e) => e.id), [0], 'the second fighter is still marked defeated');
+  assert.deepStrictEqual(ofType(later, 'defeat').map((e) => e.id), [], 'step 8 is skipped after the result');
   assert.equal(ofType(later, 'result').length, 0, 'no second result event');
   assert.deepStrictEqual(state.result, { winnerId: 0, reason: 'ko' });
-  assert.equal(state.fighters[0].alive, false);
+  assert.equal(state.fighters[0].alive, true);
 });
 
 test('2.4 step takes baseDamage and armor from the records in the state, not from config.classes (values written by the test)', () => {

@@ -58,7 +58,7 @@ export function installDebug(stage, tags, getOnline, touch) {
     screen: () => screen,
     state: () => game ? structuredClone(game.state) : null,
     events: () => structuredClone(history),
-    fx: () => game ? game.effects.snapshot() : { numbers: [] },
+    fx: () => game ? game.effects.snapshot() : { numbers: [], splashes: [], shake: 0, pips: [], meter: null },
     net: () => structuredClone(getOnline().inspect()),
     lag: ms => getOnline().lag(ms),
     tags: () => structuredClone(tags),

@@ -20,7 +20,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
   let room, you, paired, readySent, owed, friendLeft, lastError;
   let predictor, animation, result, effects = createEffects();
   let round, q, timeLeft, revealAt, confirmUntil, resuming;
-  let batch, lastAttack;
+  let batch, lastAttack, lastRoll;
   let latency = 0;
 
   function clearFight() {
@@ -28,7 +28,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     effects = createEffects();
     q = confirmUntil = 0;
     timeLeft = ticks(CONFIG.duel.timeLimit);
-    resuming = lastAttack = false;
+    resuming = lastAttack = lastRoll = false;
     batch = null;
     debug.clearEvents();
   }
@@ -202,7 +202,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
       predictor.snapshot(msg);
     }
     animation.reconcile(predictor.state, predictor.offsets, msg);
-    effects.emit(msg.ev);
+    effects.emit(msg.ev, msg.f);
     debug.record(msg.ev);
     if (visible() && predictor.wantsExtraTick()) sendInput(true);
   }
@@ -213,7 +213,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     const opponent = predictor.state.fighters[foe];
     const outcome = msg.winner == null ? 'draw' : msg.winner === you ? 'victory' : 'defeat';
     const explanations = {
-      ko: 'Knockout', time: 'Time is up', forfeit: 'Your opponent left',
+      ko: 'Knockout', ringout: 'Knocked into the water', time: 'Time is up', forfeit: 'Your opponent left',
       draw: opponent.alive ? 'Equal health when time ran out' : 'Both fell at once',
     };
     result = { outcome, reason: msg.reason, explanation: explanations[msg.reason],
@@ -241,16 +241,17 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
 
   function sendInput(flush = false, neutral = false) {
     const me = predictor.state.fighters[you];
-    const frame = neutral ? { moveX: 0, moveY: 0, aim: me.aim, attack: false }
+    const frame = neutral ? { moveX: 0, moveY: 0, aim: me.aim, attack: false, roll: false }
       : input.frame(me.x, me.y, me.aim, predictor.state.fighters[1 - you]);
     const { s, packed } = predictor.tick(frame);
     batch ??= { t: 'in', s, f: [] };
     batch.f.push(packed);
-    if (flush || batch.f.length === 2 || frame.attack !== lastAttack) {
+    if (flush || batch.f.length === 2 || frame.attack !== lastAttack || frame.roll !== lastRoll) {
       socket.send(batch);
       batch = null;
     }
     lastAttack = frame.attack;
+    lastRoll = frame.roll;
     animation.advance();
   }
 
@@ -301,7 +302,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     const current = phase();
     const fight = current === 'fight' && !result && predictor.state.tick < ticks(CONFIG.duel.countdown) + ticks(0.8);
     return {
-      kind, phase: current, me, foe, classId: profile?.classId, rtt: socket.rtt,
+      kind, phase: current, me, foe, classId: profile?.classId, rtt: socket.rtt, ended: Boolean(result),
       notice: kind === 'quick' && me && !foe ? (friendLeft ? 'Your opponent left.' : 'Waiting for your opponent…') : waiting,
       link: kind === 'friend' && me && !foe ? inviteLink(inviteOrigin, room.code) : null,
       countdown: result ? '' : cd ? String(Math.ceil(cd / CONFIG.tickRate)) : fight ? 'Fight!' : '',

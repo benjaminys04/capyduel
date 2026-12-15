@@ -4,6 +4,8 @@ import { CONFIG } from '../../src/config.js';
 import { createDuel, createTraining, setDummyArmor, step } from '../../src/core/sim.js';
 import { CONFIG as alternate } from '../fixtures/alt-config.js';
 
+import { hitSeries, timing, tk } from './helpers.js';
+
 const attack = { 0: { attack: true } };
 
 function run(state, until, inputs, config = CONFIG) {
@@ -20,23 +22,27 @@ function duel(left, right, countdown = 0) {
   return state;
 }
 
-test('held attack breaks the dummy, then hits on the reset tick', () => {
+test('held attack breaks the dummy, then a timed swing hits on the reset tick', () => {
   const state = createTraining({ classId: 'barbarian' });
+  const { W, RESET } = timing(CONFIG, 'barbarian');
+  const hits = hitSeries('barbarian');
+  const last = hits.at(-1);
   state.fighters[0].x = -80;
-  const events = run(state, 226, attack);
+  const events = run(state, last.tick, attack);
   const times = type => events.filter(e => e.type === type).map(e => e.tick);
-  assert.deepEqual(times('swing'), [1, 37, 73, 109, 145, 181, 217]);
-  assert.deepEqual(times('hit'), [10, 46, 82, 118, 154, 190, 226]);
-  assert.deepEqual(times('dummyBroken'), [226]);
-  assert.deepEqual(state.stats, { lastHit: 15, totalDamage: 105, hitCount: 7 });
-  assert.equal(state.dummy.resetLeft, 72);
-
+  assert.deepEqual(times('swing'), hits.map(h => h.tick - W));
+  assert.deepEqual(times('hit'), hits.map(h => h.tick));
+  assert.deepEqual(times('dummyBroken'), [last.tick]);
+  assert.deepEqual(state.stats, { lastHit: last.damage, totalDamage: last.total, hitCount: hits.length });
+  assert.equal(state.dummy.resetLeft, RESET);
   setDummyArmor(state, 5);
-  assert.deepEqual(run(state, 297, attack).map(e => e.type), ['swing', 'swing']);
+  run(state, last.tick + RESET - W - 1);
+  assert.deepEqual(run(state, last.tick + RESET - 1, attack).map(e => e.type), ['swing']);
   assert.equal(state.dummy.health, 0);
   assert.deepEqual(step(state, attack).map(e => e.type), ['dummyReset', 'hit']);
-  assert.equal(state.dummy.health, 90);
-  assert.deepEqual(state.stats, { lastHit: 10, totalDamage: 115, hitCount: 8 });
+  const damage = hitSeries('barbarian', 5, CONFIG, 1000)[hits.length].damage;
+  assert.equal(state.dummy.health, 100 - damage);
+  assert.deepEqual(state.stats, { lastHit: damage, totalDamage: last.total + damage, hitCount: hits.length + 1 });
 });
 
 test('all class pairs deal the same damage to a fighter and matching dummy', () => {
@@ -49,29 +55,30 @@ test('all class pairs deal the same damage to a fighter and matching dummy', () 
     const training = createTraining({ classId: left, dummyArmor: armor });
     training.fighters[0].x = -80;
     for (const state of [training, duel(left, right)]) {
-      const hits = run(state, 15, attack).filter(e => e.type === 'hit');
-      assert.deepEqual(hits.map(e => [e.tick, e.damage, e.targetHealth]), [[10, damage, 100 - damage]]);
+      const hits = run(state, state.fighters[0].swingTicks, attack).filter(e => e.type === 'hit');
+      assert.deepEqual(hits.map(e => [e.tick, e.damage, e.targetHealth]), [[1 + state.fighters[0].windupTicks, damage, 100 - damage]]);
     }
   }
 });
 
 test('the fight tick is live and both lethal hits precede both defeats', () => {
-  const state = duel('knight', 'barbarian', CONFIG.duel.countdown);
+  const state = duel('knight', 'knight', CONFIG.duel.countdown);
   for (const fighter of state.fighters) fighter.health = 1;
+  const impact = tk(CONFIG.duel.countdown) + timing().W;
   const both = { 0: { moveX: 1, attack: 1 }, 1: { moveX: -1, attack: true } };
   assert.deepEqual(run(state, 179, both), []);
   assert.deepEqual(state.fighters.map(f => [f.x, f.attackHeld, f.bufferLeft]), [
     [-40, true, 0], [40, true, 0],
   ]);
   assert.deepEqual(step(state, both).map(e => e.type), ['fight', 'swing', 'swing']);
-  const events = run(state, 189, both);
+  const events = run(state, impact, both);
   assert.deepEqual(events.map(e => [e.type, e.attackerId ?? e.id ?? null]), [
     ['hit', 0], ['hit', 1], ['defeat', 0], ['defeat', 1], ['result', null],
   ]);
   assert.deepEqual(state.result, { winnerId: null, reason: 'draw' });
   assert.deepEqual(run(state, 240, both), []);
   for (const fighter of state.fighters) {
-    assert.equal(fighter.defeatedAtTick, 189);
+    assert.equal(fighter.defeatedAtTick, impact);
     assert.equal(fighter.knockback, null);
     assert.equal(fighter.flashLeft + fighter.hitReactLeft, 0);
   }
@@ -79,15 +86,16 @@ test('the fight tick is live and both lethal hits precede both defeats', () => {
 
 test('JSON snapshots continue identically through knockback, KO and survivor movement', () => {
   const state = duel('barbarian', 'barbarian');
-  const chase = { 0: { moveX: 1, attack: true } };
-  while (state.tick < 300) {
+  // Leave room for knockback during the fight, then walk the survivor to shore.
+  while (state.tick < hitSeries('barbarian').at(-1).tick + CONFIG.tickRate * 3) {
+    const chase = { 0: { moveX: state.result ? 1 : 0.5, attack: true }, 1: { moveX: -1 } };
     const copy = JSON.parse(JSON.stringify(state));
     assert.deepEqual(copy, state);
     assert.deepEqual(step(copy, chase), step(state, chase));
     assert.deepEqual(copy, state);
   }
   assert.deepEqual(state.result, { winnerId: 0, reason: 'ko' });
-  assert.equal(state.fighters[0].swing.count, 7);
+  assert.equal(state.fighters[0].swing.count, hitSeries('barbarian').length);
   assert.equal(state.fighters[0].x, CONFIG.arena.grassRadius - CONFIG.fighter.radius);
 });
 
@@ -95,12 +103,12 @@ test('a stored windup and length override the player defaults under alternate co
   const state = createTraining({ classId: 'knight' }, alternate);
   const fighter = state.fighters[0];
   fighter.x = -110;
-  assert.equal(fighter.swingTicks, 54);
+  assert.equal(fighter.swingTicks, timing(alternate).L);
   fighter.windupTicks += 8;
   fighter.swingTicks += 8;
   assert.throws(() => setDummyArmor(state, 0, alternate), RangeError);
-  assert.deepEqual(run(state, 63, attack, alternate).map(e => [e.type, e.tick]), [
-    ['swing', 1], ['hit', 18], ['swing', 63],
+  assert.deepEqual(run(state, 1 + fighter.swingTicks, attack, alternate).map(e => [e.type, e.tick]), [
+    ['swing', 1], ['hit', 1 + fighter.windupTicks], ['swing', 1 + fighter.swingTicks],
   ]);
   assert.equal(state.dummy.health, 64);
 });
@@ -127,6 +135,6 @@ test('signed zero in armor, aim and knockback round-trips through JSON', () => {
 
   const match = duel('knight', 'knight');
   step(match, { ...attack, 1: { moveY: -Number.MIN_VALUE } });
-  run(match, 10);
+  run(match, 1 + timing().W);
   assert.deepEqual(JSON.parse(JSON.stringify(match)), match);
 });

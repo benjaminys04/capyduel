@@ -3,8 +3,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { CONFIG } from '../../src/config.js';
 import { createDuel, step } from '../../src/core/sim.js';
 import {
+  hitSeries,
   assertAngle,
   assertClose,
   assertEvents,
@@ -22,7 +24,11 @@ import {
 } from './helpers.js';
 
 const T = timing();
-const HIT_TICK = 1 + T.W; // 10
+const HIT_TICK = 1 + T.W;
+const B = timing(undefined, 'barbarian');
+const sequence = hitSeries('barbarian');
+const last = sequence.at(-1);
+const reset = last.tick + T.RESET;
 
 function keys(event) {
   return Object.keys(event).sort();
@@ -43,9 +49,9 @@ test('6.2 hit event on the dummy: exactly type, tick, attackerId, targetId, dama
   const events = runTicks(state, HIT_TICK, only(0, tapOn([1], aim)));
   const hits = ofType(events, 'hit');
   assert.equal(hits.length, 1);
-  assert.deepStrictEqual(keys(hits[0]), ['angle', 'attackerId', 'damage', 'targetHealth', 'targetId', 'tick', 'type', 'x', 'y']);
+  assert.deepStrictEqual(keys(hits[0]), ['angle', 'attackerId', 'damage', 'power', 'streak', 'targetHealth', 'targetId', 'tick', 'type', 'x', 'y']);
   assertEvents(hits, [
-    { type: 'hit', tick: HIT_TICK, attackerId: 0, targetId: 'dummy', damage: 5, targetHealth: 95, x: 0, y: 0, angle: -Math.PI / 4 },
+    { type: 'hit', power: 1, streak: 0, tick: HIT_TICK, attackerId: 0, targetId: 'dummy', damage: 5, targetHealth: 95, x: 0, y: 0, angle: -Math.PI / 4 },
   ]);
 });
 
@@ -55,9 +61,9 @@ test('6.2 hit event on a fighter: targetId is the numeric id, x and y are the ta
   const events = runTicks(state, HIT_TICK, only(0, tapOn([1], aim)));
   const hits = ofType(events, 'hit');
   assert.equal(hits.length, 1);
-  assert.deepStrictEqual(keys(hits[0]), ['angle', 'attackerId', 'damage', 'targetHealth', 'targetId', 'tick', 'type', 'x', 'y']);
+  assert.deepStrictEqual(keys(hits[0]), ['angle', 'attackerId', 'damage', 'power', 'streak', 'targetHealth', 'targetId', 'tick', 'type', 'x', 'y']);
   assertEvents(hits, [
-    { type: 'hit', tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 10, targetHealth: 90, x: 30, y: 40, angle: aim },
+    { type: 'hit', power: 1, streak: 0, tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 10, targetHealth: 90, x: 30, y: 40, angle: aim },
   ]);
   assert.strictEqual(hits[0].targetId, 1);
   assert.strictEqual(hits[0].attackerId, 0);
@@ -70,13 +76,14 @@ test('6.2 hit event x, y and angle use the positions of the hit tick (a target t
     1: frame({ aim: Math.PI, moveY: 1 }),
   }));
   const hit = ofType(events, 'hit')[0];
-  assert.ok(hit, 'the walking target is still inside the arc on tick 10');
+  assert.ok(hit, 'the walking target is still inside the arc at impact');
   const target = state.fighters[1];
-  assertClose(target.y, 35, 1e-9, 'the target walked ten full steps');
+  const y = HIT_TICK * target.moveSpeed / CONFIG.tickRate;
+  assertClose(target.y, y, 1e-9, 'the target walked until impact');
   assertClose(hit.x, 40, 1e-9, 'hit.x');
-  assertClose(hit.y, 35, 1e-9, 'hit.y');
-  assertAngle(hit.angle, Math.atan2(35, 80), 'hit.angle');
-  assertAngle(target.lastHitAngle, Math.atan2(35, 80), 'lastHitAngle');
+  assertClose(hit.y, y, 1e-9, 'hit.y');
+  assertAngle(hit.angle, Math.atan2(y, 80), 'hit.angle');
+  assertAngle(target.lastHitAngle, Math.atan2(y, 80), 'lastHitAngle');
   assert.equal(hit.targetHealth, target.health);
 });
 
@@ -91,20 +98,20 @@ test('6.2 hit event angle is wrapped: a blow from the right has angle π (not �
 test('6.2 defeat and result events: exactly type, tick, id and type, tick, winnerId, reason', () => {
   const state = duelAt('barbarian', 'barbarian');
   state.fighters[1].health = 10;
-  const events = runTicks(state, HIT_TICK, only(0, tapOn([1], 0)));
+  const events = runTicks(state, 1 + B.W, only(0, tapOn([1], 0)));
   const defeat = ofType(events, 'defeat')[0];
   const result = ofType(events, 'result')[0];
   assert.deepStrictEqual(keys(defeat), ['id', 'tick', 'type']);
   assert.deepStrictEqual(keys(result), ['reason', 'tick', 'type', 'winnerId']);
-  assert.deepStrictEqual(defeat, { type: 'defeat', tick: HIT_TICK, id: 1 });
-  assert.deepStrictEqual(result, { type: 'result', tick: HIT_TICK, winnerId: 0, reason: 'ko' });
+  assert.deepStrictEqual(defeat, { type: 'defeat', tick: 1 + B.W, id: 1 });
+  assert.deepStrictEqual(result, { type: 'result', tick: 1 + B.W, winnerId: 0, reason: 'ko' });
 });
 
 test('6.2 dummyBroken and dummyReset events carry only type and tick', () => {
   const state = trainingAt('barbarian', -80, 0);
-  const events = runToTick(state, 300, only(0, (tick) => frame({ aim: 0, attack: tick <= 226 })));
-  assert.deepStrictEqual(ofType(events, 'dummyBroken'), [{ type: 'dummyBroken', tick: 226 }]);
-  assert.deepStrictEqual(ofType(events, 'dummyReset'), [{ type: 'dummyReset', tick: 298 }]);
+  const events = runToTick(state, reset, only(0, (tick) => frame({ aim: 0, attack: tick <= last.tick })));
+  assert.deepStrictEqual(ofType(events, 'dummyBroken'), [{ type: 'dummyBroken', tick: last.tick }]);
+  assert.deepStrictEqual(ofType(events, 'dummyReset'), [{ type: 'dummyReset', tick: reset }]);
 });
 
 test('6.2 fight event carries only type and tick', () => {
@@ -117,8 +124,8 @@ test('6.2 step returns only the events of its own tick, each stamped with that t
   const state = trainingAt('barbarian', -80, 0);
   const seen = new Set();
   let total = 0;
-  for (let tick = 1; tick <= 320; tick += 1) {
-    const events = step(state, { 0: holdAttack(0) });
+  for (let tick = 1; tick <= reset; tick += 1) {
+    const events = step(state, { 0: { attack: tick <= last.tick } });
     assert.ok(Array.isArray(events));
     assert.ok(!seen.has(events), 'a new array every tick');
     seen.add(events);
@@ -129,12 +136,12 @@ test('6.2 step returns only the events of its own tick, each stamped with that t
     }
     total += events.length;
   }
-  // 9 swings (1 … 289), 8 hits (10 … 226 and 298), one break, one reset.
-  assert.equal(total, 9 + 8 + 1 + 1);
+  // 9 swings (1 … 289), 8 hits (10 … last.tick and reset), one break, one reset.
+  assert.equal(total, 2 * sequence.length + 2);
 });
 
-test('6.2 only the seven documented event types are ever emitted', () => {
-  const known = new Set(['swing', 'hit', 'defeat', 'dummyBroken', 'dummyReset', 'fight', 'result']);
+test('6.2 only the nine documented event types are ever emitted', () => {
+  const known = new Set(['roll', 'splash', 'swing', 'hit', 'defeat', 'dummyBroken', 'dummyReset', 'fight', 'result']);
   const training = trainingAt('barbarian', -80, 0);
   for (const e of runTicks(training, 400, only(0, holdAttack(0, { moveX: 1 })))) assert.ok(known.has(e.type), `unknown event ${e.type}`);
   const duel = createDuel({ fighters: [{ classId: 'knight' }, { classId: 'barbarian' }], countdown: 0.2 });
@@ -162,32 +169,34 @@ test('6.2 only the seven documented event types are ever emitted', () => {
 
 test('6.2 order: hit before dummyBroken on the break tick', () => {
   const state = trainingAt('barbarian', -80, 0);
-  runToTick(state, 225, only(0, holdAttack(0)));
+  runToTick(state, last.tick - 1, only(0, holdAttack(0)));
   const events = runTicks(state, 1, only(0, holdAttack(0)));
   assertEvents(events, [
-    { type: 'hit', tick: 226, attackerId: 0, targetId: 'dummy', damage: 15, targetHealth: 0, x: 0, y: 0, angle: 0 },
-    { type: 'dummyBroken', tick: 226 },
+    { type: 'hit', power: last.power, streak: last.streak, tick: last.tick, attackerId: 0, targetId: 'dummy', damage: last.damage, targetHealth: 0, x: 0, y: 0, angle: 0 },
+    { type: 'dummyBroken', tick: last.tick },
   ]);
 });
 
 test('6.2 order: dummyReset before hit on the reset tick', () => {
-  const state = trainingAt('barbarian', -80, 0);
-  runToTick(state, 297, only(0, holdAttack(0)));
-  const events = runTicks(state, 1, only(0, holdAttack(0)));
-  assertEvents(events, [
-    { type: 'dummyReset', tick: 298 },
-    { type: 'hit', tick: 298, attackerId: 0, targetId: 'dummy', damage: 15, targetHealth: 85, x: 0, y: 0, angle: 0 },
+  const state = trainingAt('knight', -80, 0);
+  const end = hitSeries('knight').at(-1).tick;
+  const tick = end + T.RESET;
+  runToTick(state, end, only(0, holdAttack()));
+  runToTick(state, tick - 1, only(0, tapOn([tick - T.W])));
+  assertEvents(runTicks(state, 1), [
+    { type: 'dummyReset', tick },
+    { type: 'hit', power: 1, streak: 0, tick, attackerId: 0, targetId: 'dummy', damage: 10, targetHealth: 90, x: 0, y: 0, angle: 0 },
   ]);
 });
 
 test('6.2 order: dummyReset before swing when a swing starts on the reset tick', () => {
   const state = trainingAt('barbarian', -80, 0);
-  const inputs = only(0, (tick) => frame({ aim: 0, attack: tick <= 226 || tick === 298 }));
-  runToTick(state, 297, inputs);
+  const inputs = only(0, (tick) => frame({ aim: 0, attack: tick <= last.tick || tick === reset }));
+  runToTick(state, reset - 1, inputs);
   const events = runTicks(state, 1, inputs);
   assertEvents(events, [
-    { type: 'dummyReset', tick: 298 },
-    { type: 'swing', tick: 298, id: 0, angle: 0 },
+    { type: 'dummyReset', tick: reset },
+    { type: 'swing', tick: reset, id: 0, angle: 0 },
   ]);
 });
 
@@ -214,40 +223,41 @@ test('6.2 order: swings in ascending fighter id when both start on the same tick
 
 test('6.2 order: hits in ascending attacker id when both land on the same tick', () => {
   const state = duelAt('knight', 'barbarian');
-  const events = runTicks(state, HIT_TICK, (tick) => ({
-    0: frame({ aim: 0, attack: tick === 1 }),
-    1: frame({ aim: Math.PI, attack: tick === 1 }),
+  const impact = 1 + Math.max(T.W, B.W);
+  const events = runTicks(state, impact, (tick) => ({
+    0: frame({ aim: 0, attack: tick === impact - T.W }),
+    1: frame({ aim: Math.PI, attack: tick === impact - B.W }),
   }));
-  assertEvents(events.filter((e) => e.tick === HIT_TICK), [
-    { type: 'hit', tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 10, targetHealth: 90, x: 40, y: 0, angle: 0 },
-    { type: 'hit', tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 10, targetHealth: 90, x: -40, y: 0, angle: Math.PI },
+  assertEvents(events.filter((e) => e.tick === impact), [
+    { type: 'hit', power: 1, streak: 0, tick: impact, attackerId: 0, targetId: 1, damage: 10, targetHealth: 90, x: 40, y: 0, angle: 0 },
+    { type: 'hit', power: 1, streak: 1, tick: impact, attackerId: 1, targetId: 0, damage: 10, targetHealth: 90, x: -40, y: 0, angle: Math.PI },
   ]);
 });
 
 test('6.2 order: a swing start comes before a hit of the same tick (fighter 0 starts while fighter 1 lands)', () => {
   const state = duelAt('barbarian', 'barbarian');
-  const events = runTicks(state, HIT_TICK, (tick) => ({
-    0: frame({ aim: 0, attack: tick === HIT_TICK }),
+  const events = runTicks(state, 1 + B.W, (tick) => ({
+    0: frame({ aim: 0, attack: tick === 1 + B.W }),
     1: frame({ aim: Math.PI, attack: tick === 1 }),
   }));
-  assertEvents(events.filter((e) => e.tick === HIT_TICK), [
-    { type: 'swing', tick: HIT_TICK, id: 0, angle: 0 },
-    { type: 'hit', tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 15, targetHealth: 85, x: -40, y: 0, angle: Math.PI },
+  assertEvents(events.filter((e) => e.tick === 1 + B.W), [
+    { type: 'swing', tick: 1 + B.W, id: 0, angle: 0 },
+    { type: 'hit', power: 1, streak: 1, tick: 1 + B.W, attackerId: 1, targetId: 0, damage: 15, targetHealth: 85, x: -40, y: 0, angle: Math.PI },
   ]);
 });
 
 test('6.2 order: swing, hit, defeat, result on one tick (the victim starts a swing on the tick it falls)', () => {
   const state = duelAt('barbarian', 'barbarian');
   state.fighters[1].health = 10;
-  const events = runTicks(state, HIT_TICK, (tick) => ({
+  const events = runTicks(state, 1 + B.W, (tick) => ({
     0: frame({ aim: 0, attack: tick === 1 }),
-    1: frame({ aim: Math.PI, attack: tick === HIT_TICK }),
+    1: frame({ aim: Math.PI, attack: tick === 1 + B.W }),
   }));
-  assertEvents(events.filter((e) => e.tick === HIT_TICK), [
-    { type: 'swing', tick: HIT_TICK, id: 1, angle: Math.PI },
-    { type: 'hit', tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 15, targetHealth: 0, x: 40, y: 0, angle: 0 },
-    { type: 'defeat', tick: HIT_TICK, id: 1 },
-    { type: 'result', tick: HIT_TICK, winnerId: 0, reason: 'ko' },
+  assertEvents(events.filter((e) => e.tick === 1 + B.W), [
+    { type: 'swing', tick: 1 + B.W, id: 1, angle: Math.PI },
+    { type: 'hit', power: 1, streak: 1, tick: 1 + B.W, attackerId: 0, targetId: 1, damage: 15, targetHealth: 0, x: 40, y: 0, angle: 0 },
+    { type: 'defeat', tick: 1 + B.W, id: 1 },
+    { type: 'result', tick: 1 + B.W, winnerId: 0, reason: 'ko' },
   ]);
   assert.equal(state.fighters[1].swing.phase, 'ready', 'the swing it had just started is cancelled');
   assert.equal(state.fighters[1].swing.count, 1, 'count still records the swing that was started');
@@ -262,21 +272,23 @@ test('6.2 order: hit, hit, defeat 0, defeat 1, result on a double knockout', () 
     1: frame({ aim: Math.PI, attack: tick === 1 }),
   }));
   assertEvents(events.filter((e) => e.tick === HIT_TICK), [
-    { type: 'hit', tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 5, targetHealth: 0, x: 40, y: 0, angle: 0 },
-    { type: 'hit', tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 5, targetHealth: 0, x: -40, y: 0, angle: Math.PI },
+    { type: 'hit', power: 1, streak: 0, tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 5, targetHealth: 0, x: 40, y: 0, angle: 0 },
+    { type: 'hit', power: 1, streak: 0, tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 5, targetHealth: 0, x: -40, y: 0, angle: Math.PI },
     { type: 'defeat', tick: HIT_TICK, id: 0 },
     { type: 'defeat', tick: HIT_TICK, id: 1 },
     { type: 'result', tick: HIT_TICK, winnerId: null, reason: 'draw' },
   ]);
 });
 
-test('6.2 the events of a whole training session, in order (taps on ticks 1 and 40 against armor 5)', () => {
+test('6.2 the events of a whole training session, in order (two taps against armor 5)', () => {
   const state = trainingAt('barbarian', -80, 0, { armor: 5 });
-  const events = runToTick(state, 90, only(0, tapOn([1, 40], 0)));
+  const second = hitSeries('barbarian', 5)[1];
+  const events = runToTick(state, 2 * B.L, only(0, tapOn([1, 1 + B.L], 0)));
   assertEvents(events, [
     { type: 'swing', tick: 1, id: 0, angle: 0 },
-    { type: 'hit', tick: 10, attackerId: 0, targetId: 'dummy', damage: 10, targetHealth: 90, x: 0, y: 0, angle: 0 },
-    { type: 'swing', tick: 40, id: 0, angle: 0 },
-    { type: 'hit', tick: 49, attackerId: 0, targetId: 'dummy', damage: 10, targetHealth: 80, x: 0, y: 0, angle: 0 },
+    { type: 'hit', power: 1, streak: 1, tick: 1 + B.W, attackerId: 0, targetId: 'dummy', damage: 10, targetHealth: 90, x: 0, y: 0, angle: 0 },
+    { type: 'swing', tick: 1 + B.L, id: 0, angle: 0 },
+    { type: 'hit', power: second.power, streak: second.streak, tick: 1 + B.L + B.W, attackerId: 0,
+      targetId: 'dummy', damage: second.damage, targetHealth: second.targetHealth, x: 0, y: 0, angle: 0 },
   ]);
 });

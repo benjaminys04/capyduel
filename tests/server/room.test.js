@@ -119,36 +119,62 @@ test('N2 clock catches up, caps a late call, and preserves partial ticks', () =>
   assert.deepEqual(h.all(0, 'snap').map(s => s.k), [0, 2, 4, 6, 8, 10, 12, 14, 16, 18]);
 });
 
-test('N3 authority: 240 oversized move vectors per second cannot alter speed or swing timing', () => {
-  const h = host();
-  h.start();
-  h.advance(countdown);
-  h.advance(2 * tickRate, i => {
-    if (i % tickRate === 0) h.ping(1);
-    for (let j = 1; j <= 4; j++) {
-      h.message(0, { t: 'in', s: (i - 1) * 4 + j, f: [[1000, 1000, 0, 1]],
-        health: 9000, x: 0, damage: 1000, result: { winnerId: 0 } });
+for (const id of Object.keys(CONFIG.kits)) {
+  test('N3 authority: 240 frames/s with oversized vectors and held attack and roll, ' + id, () => {
+    const config = structuredClone(CONFIG);
+    config.net.snapshotRate = tickRate; // Observe every step, including the largest roll step.
+    const h = host({ config });
+    h.start(id);
+    h.advance(countdown);
+    const initial = h.last(0).f[0];
+    const kit = config.kits[id];
+    const interval = initial.rollTicks + ticks(kit.roll.cooldown);
+    h.advance(2 * tickRate, i => {
+      if (i % tickRate === 0) h.ping(1);
+      for (let j = 1; j <= 4; j++) {
+        h.message(0, { t: 'in', s: (i - 1) * 4 + j, f: [[1000, 1000, 0, 1, 1]],
+          health: 9000, x: 0, damage: 1000, result: { winnerId: 0 } });
+      }
+    });
+    assert.deepEqual(h.closed, []);
+    const snaps = h.all(0, 'snap').filter(s => s.k >= countdown);
+    assert.equal(snaps.length, 1 + 2 * tickRate);
+    for (let i = 1; i < snaps.length; i++) {
+      const a = snaps[i - 1].f[0], b = snaps[i].f[0];
+      const max = b.roll.active ? 2 * kit.roll.distance / (initial.rollTicks + 1) : config.fighter.moveSpeed / tickRate;
+      assert.ok(Math.hypot(b.x - a.x, b.y - a.y) <= max + 1e-6);
+      assert.equal(b.health, config.classes[id].maxHealth);
+    }
+    assert.equal(h.events().filter(e => e.type === 'roll').length, 1, 'holding does not repeat');
+    assert.ok(h.events().filter(e => e.type === 'swing').length >= 2);
+    // Alternate fresh presses so the roll spacing check also exercises repeated starts.
+    h.advance(interval * 3, i => {
+      h.input(0, 8 * tickRate + i, [1000, 1000, 0, 1, i % 2]);
+      if (i % tickRate === 0) h.ping(1);
+    });
+    for (const [type, min] of [['swing', initial.swingTicks], ['roll', interval]]) {
+      const starts = h.events().filter(e => e.type === type);
+      assert.ok(starts.length >= 2);
+      for (let i = 1; i < starts.length; i++) assert.ok(starts[i].tick - starts[i - 1].tick >= min);
     }
   });
-  assert.deepEqual(h.closed, []);
-  const snaps = h.all(0, 'snap').filter(s => s.k >= countdown);
-  assert.equal(snaps.length, 1 + 2 * net.snapshotRate);
-  for (let i = 1; i < snaps.length; i++) {
-    const a = snaps[i - 1].f[0], b = snaps[i].f[0];
-    assert.ok(Math.hypot(b.x - a.x, b.y - a.y) <= 2 * CONFIG.fighter.moveSpeed / tickRate + 1e-6);
-    assert.equal(b.health, CONFIG.classes.knight.maxHealth);
-  }
-  const swings = h.events().filter(e => e.type === 'swing');
-  assert.ok(swings.length >= 3);
-  for (let i = 1; i < swings.length; i++) assert.ok(swings[i].tick - swings[i - 1].tick >= 36);
-});
+}
 
-function playRound(h, secondAttacks = tick => tick <= countdown + tickRate) {
-  const a = walkAndSwing(h, 0);
-  const b = walkAndSwing(h, 1, secondAttacks);
+// Walk back to centre between blows. Seat 1 lands a full combo (one hit without
+// a combo), then yields the attack to seat 0. Mirror draw scripts both attack.
+function playRound(h, draw = false) {
+  const [a, b] = h.last(0).f;
+  const quota = CONFIG.kits[b.classId].combo?.hits ?? 1;
+  let landed = 0;
   for (let tick = 1; tick <= countdown + limit && h.game.fighting; tick++) {
-    a(tick);
-    b(tick);
+    const snap = h.last(0, 'snap');
+    if (snap.k === tick - 1) landed += snap.ev.filter(e => e.type === 'hit' && e.attackerId === 1).length;
+    const [left, right] = snap.f;
+    const gap = right.x - left.x;
+    const leftInRange = gap <= CONFIG.kits[a.classId].swing.reach + b.radius;
+    const rightInRange = gap <= CONFIG.kits[b.classId].swing.reach + a.radius;
+    h.input(0, tick, [left.x < -a.radius ? 1 : 0, 0, 0, leftInRange && (draw || landed >= quota) ? 1 : 0, 0]);
+    h.input(1, tick, [right.x > b.radius ? -1 : 0, 0, Math.PI, rightInRange && (draw || landed < quota) ? 1 : 0, 0]);
     h.advance();
   }
   assert.equal(h.game.fighting, false);
@@ -158,7 +184,7 @@ for (const [a, b, damage] of [
   ['knight', 'barbarian', 10], ['barbarian', 'knight', 10],
   ['knight', 'knight', 5], ['barbarian', 'barbarian', 15],
 ]) {
-  test(`N4 full fight: ${a} vs ${b}, every hit does ${damage}, final snapshot precedes end`, () => {
+  test(`N4 full fight: ${a} vs ${b}, ordinary hits do ${damage}, final snapshot precedes end`, () => {
     const h = host();
     h.start(a, b);
     const initial = h.last(0);
@@ -168,8 +194,17 @@ for (const [a, b, damage] of [
     assert.deepEqual(h.events(0), h.events(1));
     const hits = h.events().filter(e => e.type === 'hit');
     assert.ok(hits.some(e => e.attackerId === 1));
-    assert.equal(hits.filter(e => e.attackerId === 0).length, Math.ceil(100 / damage));
-    for (const hit of hits) assert.equal(hit.damage, damage);
+    for (const [seat, classId] of [a, b].entries()) {
+      const target = CONFIG.classes[[b, a][seat]];
+      const combo = CONFIG.kits[classId].combo;
+      const blows = hits.filter(e => e.attackerId === seat);
+      assert.ok(blows.some(hit => hit.damage === damage));
+      if (combo) assert.ok(blows.some(hit => hit.power === combo.damageFactor));
+      for (const hit of blows) {
+        assert.ok(hit.power === 1 || hit.power === combo?.damageFactor);
+        assert.equal(hit.damage, CONFIG.classes[classId].baseDamage * hit.power - target.armor);
+      }
+    }
     for (const id of [0, 1]) {
       const [snap, end, room] = h.all(id).slice(-3);
       assert.equal(snap.t, 'snap');
@@ -200,7 +235,7 @@ for (const [a, b, damage] of [
 test('N4 simultaneous knockouts preserve both defeats, draw and unchanged scores', () => {
   const h = host();
   h.start('barbarian', 'barbarian');
-  playRound(h, () => true);
+  playRound(h, true);
   assert.deepEqual(h.events().slice(-5).map(e => e.type), ['hit', 'hit', 'defeat', 'defeat', 'result']);
   assert.deepEqual(h.last(0, 'end'), { t: 'end', winner: null, reason: 'draw', wins: [0, 0] });
   assert.deepEqual(h.last(1, 'end'), h.last(0, 'end'));
@@ -210,7 +245,7 @@ test('N5 a forfeit between ordinary snapshots flushes the pending swing once', (
   const h = host();
   h.start();
   h.advance(countdown);
-  h.input(0, 1, [1, 0, 0, 1]);
+  h.input(0, 1, [1, 0, 0, 1, 0]);
   h.advance();
   h.disconnect(1);
   const snap = h.last(0, 'snap');
@@ -316,3 +351,41 @@ for (const hurt of [false, true]) {
     });
   });
 }
+
+test('N4 N21 a ring-out sends both clients the plunge and events before end and updates wins', () => {
+  const h = host();
+  h.start('barbarian', 'knight');
+  const hold = CONFIG.arena.grassRadius - CONFIG.fighter.radius;
+  // Build the streak at centre, then follow the Knight to the shore for the powered blow.
+  const { combo, swing } = CONFIG.kits.barbarian;
+  for (let i = 1; i <= countdown + limit && h.game.fighting; i++) {
+    const [a, b] = h.last(0, 'snap').f;
+    const charged = a.streak === combo.hits - 1;
+    const close = b.x - a.x <= swing.reach + b.radius;
+    const goal = charged ? hold - swing.reach : -a.radius;
+    h.input(0, i, [a.x < goal ? 1 : 0, 0, 0, close && (!charged || b.x === hold) ? 1 : 0, 0]);
+    h.input(1, i, [charged ? 1 : b.x > b.radius ? -1 : 0, 0, Math.PI, 0, 0]);
+    h.advance();
+  }
+  for (const id of [0, 1]) {
+    const [snap, end, room] = h.all(id).slice(-3);
+    assert.equal(snap.t, 'snap');
+    const loser = snap.f[1];
+    assert.equal(loser.alive, false);
+    assert.equal(loser.inWater, true);
+    assert.ok(loser.health > 0);
+    const lastHit = h.events(id).filter(e => e.type === 'hit').at(-1);
+    assert.equal(lastHit.x, hold);
+    assert.equal(lastHit.power, combo.damageFactor);
+    assert.equal(lastHit.damage, CONFIG.classes.barbarian.baseDamage * combo.damageFactor - CONFIG.classes.knight.armor);
+    assert.deepEqual(snap.ev.slice(-3), [
+      { type: 'splash', tick: snap.k, id: 1, x: loser.x, y: loser.y },
+      { type: 'defeat', tick: snap.k, id: 1 },
+      { type: 'result', tick: snap.k, winnerId: 0, reason: 'ringout' },
+    ]);
+    assert.deepEqual(loser.knockback, { dirX: 1, dirY: 0, k: 0, total: ticks(CONFIG.water.plungeTime),
+      distance: CONFIG.arena.grassRadius + CONFIG.arena.waterWidth / 2 - loser.x });
+    assert.deepEqual(end, { t: 'end', winner: 0, reason: 'ringout', wins: [1, 0] });
+    assert.deepEqual(room.seats.map(s => s.wins), [1, 0]);
+  }
+});

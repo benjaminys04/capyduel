@@ -307,6 +307,7 @@ export const KNIGHT = {
     g.ctx.save();
     g.ctx.translate(0, -50 * 0.79 * rig.lying);
     g.ctx.scale(1, 1 - 0.79 * rig.lying);
+    if (rig.tuck) g.ctx.scale(1 - 0.28 * rig.tuck, 1);
     tabard(g, rig);
     g.ctx.restore();
     cape(g, rig);

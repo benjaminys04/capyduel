@@ -1,18 +1,10 @@
 import { DurableObject } from 'cloudflare:workers';
 import { CONFIG } from '../src/config.js';
-import { CLOSE, PATHS, PROTOCOL_VERSION, makeCode, normalizeCode } from '../src/net/protocol.js';
+import { CLOSE, PATHS, makeCode, normalizeCode } from '../src/net/protocol.js';
 import { createRoom } from './room.js';
 import { createLobby } from './lobby.js';
-
-// `wrangler dev` rewrites the origin of its own address to the first route's host with the scheme
-// http, so the site's two hosts are accepted under both schemes.
-function allowedOrigin(origin) {
-  if (origin === null || origin === 'null' || origin.startsWith('file://')) return true;
-  const site = /^https?:\/\/(?:www\.)?(.+)$/.exec(origin);
-  if (site && site[1] === CONFIG.net.host) return true;
-  const local = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::(\d+))?$/.exec(origin);
-  return !!local && (local[1] === undefined || Number(local[1]) <= 65535);
-}
+import { createSite } from './site.js';
+import hashes from '../dist/site.json';
 
 function noRoom() {
   const [client, server] = Object.values(new WebSocketPair());
@@ -40,32 +32,18 @@ async function freshRoom(env, request) {
   return request ? new Response('No arena available', { status: 503 }) : null;
 }
 
-export default {
-  async fetch(request, env) {
-    const { pathname } = new URL(request.url);
-    if (request.method === 'GET' && pathname === PATHS.health) {
-      return Response.json({ ok: true, v: PROTOCOL_VERSION, cv: CONFIG.version });
-    }
-    if (request.method === 'GET' && pathname.startsWith(PATHS.invite)) {
-      return env.ASSETS.fetch(new Request(new URL('/', request.url), { method: 'GET', headers: request.headers }));
-    }
-    if (pathname !== PATHS.queue && !pathname.startsWith(PATHS.room)) return env.ASSETS.fetch(request);
-    if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
-      return new Response('WebSocket required', { status: 426 });
-    }
-    if (!allowedOrigin(request.headers.get('Origin'))) return new Response('Forbidden', { status: 403 });
-    if (pathname === PATHS.queue) return env.LOBBY.get(env.LOBBY.idFromName('lobby')).fetch(request);
-    if (pathname === PATHS.newRoom) return freshRoom(env, request);
-    let code;
-    try {
-      code = normalizeCode(decodeURIComponent(pathname.slice(PATHS.room.length)));
-    } catch {
-      return noRoom();
-    }
-    if (!code) return noRoom();
-    return roomStub(env, code).fetch(new Request(new URL('/join/' + code, request.url), request));
-  },
-};
+export default createSite(hashes, (request, env, pathname) => {
+  if (pathname === PATHS.queue) return env.LOBBY.get(env.LOBBY.idFromName('lobby')).fetch(request);
+  if (pathname === PATHS.newRoom) return freshRoom(env, request);
+  let code;
+  try {
+    code = normalizeCode(decodeURIComponent(pathname.slice(PATHS.room.length)));
+  } catch {
+    return noRoom();
+  }
+  if (!code) return noRoom();
+  return roomStub(env, code).fetch(new Request(new URL('/join/' + code, request.url), request));
+});
 
 // The socket map also guards against late close/error events after a server close.
 class SocketHost extends DurableObject {

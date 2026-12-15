@@ -16,10 +16,12 @@ export const STYLE = {
       goldLight: '#FAE098', goldLine: '#A7761D', grip: '#7A4A2B', gripLine: '#51301B',
     },
     barbarian: {
+      coal: '#BA3A1C', ember: '#FF792E', flame: '#FFD450', spark: '#FFFBC6',
       leather: '#5E3021', bone: '#F1E3C6', pelt: '#AF9386', peltShadow: '#75554C', paint: '#1AABA1', iron: '#7C8794',
       leatherLight: '#994B2A', leatherLine: '#40211B', boneShade: '#D2BE97', boneLine: '#A48E68', hornLine: '#8C7650', peltLight: '#D9BCA1', peltLine: '#5C4038',
       paintLight: '#79D2C9', paintLine: '#177773', ironLight: '#B3BDC6', ironDark: '#545E6A', ironLine: '#343D4C', wood: '#9C6C40', woodLine: '#5D3B20', cord: '#5A3A22',
     },
+    pool: { deep: '#287F91', foam: '#E5FFFF' },
     arena: { grass: '#8CCB5E', grassLight: '#A6DB74', grassDark: '#6FB04A', wood: '#B7814A', woodDark: '#8C5A2F', water: '#5EC2D6', waterLight: '#8FDCE8', sand: '#E9D29A', meadow: '#7FBF5A' },
     ui: { panel: '#FFF6E3', ink: '#5A3A22', accent: '#F08A3C', good: '#6CC24A', warn: '#F2B33D', bad: '#E5533D' },
     damage: { big: '#FF6B4A', mid: '#FFB23E', small: '#FFE27A' },

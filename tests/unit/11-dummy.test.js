@@ -7,6 +7,7 @@ import { createTraining, setDummyArmor } from '../../src/core/sim.js';
 import {
   assertAngle,
   frame,
+  hitSeries, powerAt,
   holdAttack,
   jsonCopy,
   makeWanderer,
@@ -21,11 +22,13 @@ import {
   trainingAt,
 } from './helpers.js';
 
-const T = timing();
-const BREAK_TICK = 226; // Barbarian on armor 0, attack held from tick 1 (SPEC 2.10 worked example)
-const RESET_TICK = BREAK_TICK + T.RESET; // 298
+const T = timing(CONFIG, 'barbarian');
+const series = hitSeries('barbarian');
+const last = series.at(-1);
+const BREAK_TICK = last.tick; // Barbarian on armor 0, attack held from tick 1 (SPEC 2.10 worked example)
+const RESET_TICK = BREAK_TICK + T.RESET;
 
-/** A Barbarian in range holding attack until the dummy breaks on tick 226. */
+/** A Barbarian in range holding attack until the dummy breaks. */
 function brokenDummy() {
   const state = trainingAt('barbarian', -80, 0);
   const events = runToTick(state, BREAK_TICK, only(0, holdAttack(0)));
@@ -44,10 +47,10 @@ test('2.9 the dummy starts at 100 health at the arena centre with the default ar
   assert.equal(T.RESET, 72);
 });
 
-test('2.9 the dummy breaks on the tick its health reaches 0 (tick 226): broken, resetLeft 72, breakCount 1', () => {
+test('2.9 the dummy breaks on the tick its health reaches 0: broken, resetLeft 72, breakCount 1', () => {
   const state = trainingAt('barbarian', -80, 0);
   runToTick(state, BREAK_TICK - 1, only(0, holdAttack(0)));
-  assert.equal(state.dummy.health, 10);
+  assert.equal(state.dummy.health, series.at(-2).targetHealth);
   assert.equal(state.dummy.broken, false);
   assert.equal(state.dummy.breakCount, 0);
   const events = runTicks(state, 1, only(0, holdAttack(0)));
@@ -59,7 +62,7 @@ test('2.9 the dummy breaks on the tick its health reaches 0 (tick 226): broken, 
   assert.equal(state.dummy.lastHitTick, BREAK_TICK);
 });
 
-test('2.9 the dummy cannot be hit while broken: swings start on ticks 253 and 289 without a hit before reset', () => {
+test('2.9 the dummy cannot be hit while broken: swings start without a hit before reset', () => {
   const state = brokenDummy();
   const statsAtBreak = jsonCopy(state.stats);
   const events = [];
@@ -67,9 +70,11 @@ test('2.9 the dummy cannot be hit while broken: swings start on ticks 253 and 28
     events.push(...runTicks(state, 1, only(0, holdAttack(0))));
     assert.equal(state.dummy.health, 0, `health on tick ${tick}`);
     assert.equal(state.dummy.broken, true, `broken on tick ${tick}`);
-    assert.ok(!state.fighters[0].swing.hitIds.includes('dummy') || tick <= 252, `a new swing recorded the broken dummy on tick ${tick}`);
+    assert.ok(!state.fighters[0].swing.hitIds.includes('dummy') || tick < BREAK_TICK - T.W + T.L, `a new swing recorded the broken dummy on tick ${tick}`);
   }
-  assert.deepStrictEqual(ticksOf(events, 'swing'), [253, 289], 'the fighter keeps swinging');
+  const starts = [];
+  for (let t = BREAK_TICK - T.W + T.L; t < RESET_TICK; t += T.L) starts.push(t);
+  assert.deepStrictEqual(ticksOf(events, 'swing'), starts, 'the fighter keeps swinging');
   assert.equal(ofType(events, 'hit').length, 0, 'no hit while broken');
   assert.deepStrictEqual(state.stats, statsAtBreak, 'the statistics do not change while broken');
   assert.equal(state.dummy.lastHitTick, BREAK_TICK);
@@ -82,7 +87,7 @@ test('2.9 it breaks once: no second dummyBroken and breakCount stays 1 for the 7
   assert.equal(state.dummy.breakCount, 1);
 });
 
-test('2.9 the dummy is back at full health exactly ticks(resetDelay) = 72 ticks after the break tick (tick 298), not earlier', () => {
+test('2.9 the dummy is back at full health exactly ticks(resetDelay) = 72 ticks after the break tick, not earlier', () => {
   const state = brokenDummy();
   const before = runToTick(state, RESET_TICK - 1, {});
   assert.deepStrictEqual(before, [], 'nothing happens while it lies broken');
@@ -116,7 +121,7 @@ test('2.9 a reset changes nothing but health, broken and lastResetTick', () => {
   assert.equal(state.dummy.breakCount, 1);
   assert.equal(state.dummy.armor, 5);
   assert.equal(state.dummy.lastHitTick, BREAK_TICK);
-  assert.deepStrictEqual(state.stats, { lastHit: 15, totalDamage: 105, hitCount: 7 });
+  assert.deepStrictEqual(state.stats, { lastHit: last.damage, totalDamage: last.total, hitCount: series.length });
 });
 
 test('2.9 a reset keeps the record of the last blow: lastHitAngle and lastHitTick are untouched (attacker off the axes)', () => {
@@ -135,63 +140,60 @@ test('2.9 a reset keeps the record of the last blow: lastHitAngle and lastHitTic
   assert.equal(state.dummy.breakCount, 1);
 });
 
-test('2.9 dummyBroken and dummyReset are each emitted once per break (ticks 226 and 298)', () => {
+test('2.9 dummyBroken and dummyReset are each emitted once per break', () => {
   const state = trainingAt('barbarian', -80, 0);
   const events = runToTick(state, 400, only(0, (tick) => frame({ aim: 0, attack: tick <= BREAK_TICK })));
   assert.deepStrictEqual(ofType(events, 'dummyBroken'), [{ type: 'dummyBroken', tick: BREAK_TICK }]);
   assert.deepStrictEqual(ofType(events, 'dummyReset'), [{ type: 'dummyReset', tick: RESET_TICK }]);
 });
 
-test('2.9 with attack held the cycle repeats: breaks on ticks 226 and 514, resets on 298 and 586, breakCount 2', () => {
-  const state = trainingAt('barbarian', -80, 0);
-  const events = runToTick(state, 600, only(0, holdAttack(0)));
-  assert.deepStrictEqual(ticksOf(events, 'dummyBroken'), [226, 514]);
-  assert.deepStrictEqual(ticksOf(events, 'dummyReset'), [298, 586]);
+test('2.9 with attack held the break and reset cycle repeats', () => {
+  const state = trainingAt('knight', -80, 0);
+  const { W, L, A, RESET } = timing();
+  const hits = hitSeries('knight');
+  const firstBreak = hits.at(-1).tick;
+  const firstReset = firstBreak + RESET;
+  const nextWindow = firstBreak + L * Math.ceil((RESET - A + 1) / L);
+  const secondBreak = nextWindow + (hits.length - 1) * L;
+  const events = runToTick(state, secondBreak + RESET, only(0, holdAttack()));
+  assert.deepEqual(ticksOf(events, 'dummyBroken'), [firstBreak, secondBreak]);
+  assert.deepEqual(ticksOf(events, 'dummyReset'), [firstReset, secondBreak + RESET]);
+  const second = hits.map(h => Math.max(firstReset, nextWindow + h.tick - W - 1));
+  assert.deepEqual(ticksOf(events, 'hit').filter(t => t <= secondBreak), [...hits.map(h => h.tick), ...second]);
   assert.equal(state.dummy.breakCount, 2);
-  assert.deepStrictEqual(
-    ticksOf(events, 'hit'),
-    [10, 46, 82, 118, 154, 190, 226, 298, 334, 370, 406, 442, 478, 514, 586],
-  );
 });
 
 test('2.9 the dummy can be hit again on the reset tick by a swing whose hit window began while it was broken', () => {
-  // Swing started on tick 286: active on ticks 295 to 300. The dummy is whole again on tick 298.
+  const start = RESET_TICK - T.W - 1;
   const state = brokenDummy();
-  const events = runToTick(state, 330, only(0, tapOn([286], 0)));
-  assert.deepStrictEqual(ticksOf(events, 'swing'), [286]);
+  const events = runToTick(state, RESET_TICK + T.A, only(0, tapOn([start], 0)));
+  assert.deepStrictEqual(ticksOf(events, 'swing'), [start]);
   assert.deepStrictEqual(ticksOf(events, 'dummyReset'), [RESET_TICK]);
   assert.deepStrictEqual(ticksOf(events, 'hit'), [RESET_TICK]);
-  assert.equal(state.dummy.health, 85);
+  assert.equal(state.dummy.health, 100 - 15 * powerAt(series.length + 1));
 });
 
 test('2.9 a swing whose hit window ends just before the reset tick does not hit', () => {
-  // Swing started on tick 283: active on ticks 292 to 297, one tick too early.
+  const start = RESET_TICK - T.W - T.A;
   const state = brokenDummy();
-  const events = runToTick(state, 330, only(0, tapOn([283], 0)));
-  assert.deepStrictEqual(ticksOf(events, 'swing'), [283]);
+  const events = runToTick(state, RESET_TICK + T.A, only(0, tapOn([start], 0)));
+  assert.deepStrictEqual(ticksOf(events, 'swing'), [start]);
   assert.deepStrictEqual(ticksOf(events, 'hit'), []);
   assert.equal(state.dummy.health, 100);
 });
 
-test('2.9 Barbarian on the armor 5 dummy: ten hits of 10, break on tick 334, reset on tick 406', () => {
-  const state = trainingAt('barbarian', -80, 0, { armor: 5 });
-  const events = runToTick(state, 406, only(0, holdAttack(0)));
-  assert.deepStrictEqual(ticksOf(events, 'dummyBroken'), [334]);
-  assert.deepStrictEqual(ticksOf(events, 'dummyReset'), [406]);
-  assert.equal(ofType(events, 'hit').filter((h) => h.tick <= 334).length, 10);
-});
-
-test('2.9 Knight on the armor 5 dummy: twenty hits of 5, break on tick 694, reset on tick 766', () => {
-  const state = trainingAt('knight', -80, 0, { armor: 5 });
-  const events = runToTick(state, 765, only(0, holdAttack(0)));
-  const hits = ofType(events, 'hit');
-  assert.equal(hits.length, 20);
-  assert.ok(hits.every((h) => h.damage === 5));
-  assert.deepStrictEqual(ticksOf(events, 'dummyBroken'), [694]);
-  assert.deepStrictEqual(ticksOf(events, 'dummyReset'), []);
-  const last = runTicks(state, 1, only(0, holdAttack(0)));
-  assert.deepStrictEqual(ticksOf(last, 'dummyReset'), [766]);
-});
+for (const classId of Object.keys(CONFIG.kits)) {
+  test('2.9 ' + classId + ' on the armor 5 dummy, hits through break and reset', () => {
+    const state = trainingAt(classId, -80, 0, { armor: 5 });
+    const expected = hitSeries(classId, 5);
+    const end = expected.at(-1).tick;
+    const events = runToTick(state, end + T.RESET - 1, only(0, holdAttack()));
+    assert.deepEqual(ofType(events, 'hit').map(h => h.damage), expected.map(h => h.damage));
+    assert.deepEqual(ticksOf(events, 'dummyBroken'), [end]);
+    assert.deepEqual(ticksOf(events, 'dummyReset'), []);
+    assert.deepEqual(ticksOf(runTicks(state, 1, only(0, holdAttack())), 'dummyReset'), [end + T.RESET]);
+  });
+}
 
 test('2.9 the dummy never moves in a 3000-tick pseudo-random run (walking, pushing, hitting, armor toggles)', () => {
   const state = createTraining({ classId: 'knight' });
@@ -211,19 +213,19 @@ test('2.9 the dummy never moves in a 3000-tick pseudo-random run (walking, pushi
 
 // ---- armor toggle -----------------------------------------------------------------------------
 
-test('2.9 setDummyArmor changes later hits only: a Barbarian deals 15, then 10 after switching to 5, then 15 again', () => {
+test('2.9 setDummyArmor changes later hits only: a Barbarian switches armor from zero to five and back', () => {
   const state = trainingAt('barbarian', -80, 0);
-  const first = runToTick(state, 10, only(0, holdAttack(0)));
+  const first = runToTick(state, series[0].tick, only(0, holdAttack(0)));
   assert.equal(ofType(first, 'hit')[0].damage, 15);
   setDummyArmor(state, 5);
   assert.equal(state.dummy.armor, 5);
   assert.equal(state.dummy.health, 85, 'the earlier hit is not re-priced');
-  const second = runToTick(state, 46, only(0, holdAttack(0)));
-  assert.equal(ofType(second, 'hit')[0].damage, 10);
+  const second = runToTick(state, series[1].tick, only(0, holdAttack(0)));
+  assert.equal(ofType(second, 'hit')[0].damage, series[1].damage - 5);
   setDummyArmor(state, 0);
-  const third = runToTick(state, 82, only(0, holdAttack(0)));
-  assert.equal(ofType(third, 'hit')[0].damage, 15);
-  assert.equal(state.dummy.health, 60);
+  const third = runToTick(state, series[2].tick, only(0, holdAttack(0)));
+  assert.equal(ofType(third, 'hit')[0].damage, series[2].damage);
+  assert.equal(state.dummy.health, Math.max(0, 105 - series[2].total));
 });
 
 test('2.9 an armor change takes effect on the next hit, even for a swing already in its windup', () => {
@@ -239,14 +241,14 @@ test('2.9 an armor change takes effect on the next hit, even for a swing already
 
 test('2.9 setDummyArmor keeps the dummy health, the statistics and everything else', () => {
   const state = trainingAt('barbarian', -80, 0);
-  runToTick(state, 50, only(0, holdAttack(0)));
+  runToTick(state, series[1].tick, only(0, holdAttack(0)));
   const before = jsonCopy(state);
   setDummyArmor(state, 5);
   const expected = jsonCopy(before);
   expected.dummy.armor = 5;
   assert.deepStrictEqual(jsonCopy(state), expected);
-  assert.equal(state.dummy.health, 70);
-  assert.deepStrictEqual(state.stats, { lastHit: 15, totalDamage: 30, hitCount: 2 });
+  assert.equal(state.dummy.health, series[1].targetHealth);
+  assert.deepStrictEqual(state.stats, { lastHit: series[1].damage, totalDamage: series[1].total, hitCount: 2 });
   assert.equal(state.fighters[0].swing.count, 2);
 });
 
@@ -260,19 +262,19 @@ test('2.9 setting the armor to the value it already has changes nothing', () => 
 
 test('2.9 setDummyArmor works while the dummy is broken and does not disturb the reset', () => {
   const state = brokenDummy();
-  runToTick(state, 250, {});
+  runToTick(state, BREAK_TICK + 1, {});
   const left = state.dummy.resetLeft;
   setDummyArmor(state, 5);
   assert.equal(state.dummy.armor, 5);
   assert.equal(state.dummy.broken, true);
   assert.equal(state.dummy.health, 0);
   assert.equal(state.dummy.resetLeft, left);
-  assert.deepStrictEqual(state.stats, { lastHit: 15, totalDamage: 105, hitCount: 7 });
-  const events = runToTick(state, 320, only(0, (tick) => frame({ aim: 0, attack: tick >= 300 })));
+  assert.deepStrictEqual(state.stats, { lastHit: last.damage, totalDamage: last.total, hitCount: series.length });
+  const events = runToTick(state, RESET_TICK + T.W, only(0, (tick) => frame({ aim: 0, attack: tick >= RESET_TICK })));
   assert.deepStrictEqual(ticksOf(events, 'dummyReset'), [RESET_TICK]);
   const hits = ofType(events, 'hit');
-  assert.deepStrictEqual(hits.map((h) => [h.tick, h.damage]), [[309, 10]]);
-  assert.equal(state.dummy.health, 90);
+  assert.deepStrictEqual(hits.map((h) => [h.tick, h.damage]), [[RESET_TICK + T.W, 15 * powerAt(series.length + 1) - 5]]);
+  assert.equal(state.dummy.health, 100 - hits[0].damage);
 });
 
 for (const bad of [1, 3, 4.5, -5, 10, 50, NaN, Infinity, undefined]) {

@@ -9,6 +9,7 @@ import {
   assertDeepClose,
   assertEvents,
   assertPlainJson,
+  hitSeries,
   chase,
   duelAt,
   frame,
@@ -23,11 +24,11 @@ import {
   trainingAt,
 } from './helpers.js';
 
-const T = timing();
-const HIT_TICK = 1 + T.W; // 10
+const T = timing(CONFIG, 'barbarian');
+const HIT_TICK = 1 + T.W;
 const STEP = CONFIG.fighter.moveSpeed / CONFIG.tickRate;
 
-/** Barbarian (fighter 0) taps on tick 1 and lands the blow on tick 10 on a Barbarian with `health` left. */
+/** Barbarian (fighter 0) taps on tick 1 and lands the blow on the first active tick on a Barbarian with `health` left. */
 function knockOut(health = 10) {
   const state = duelAt('barbarian', 'barbarian');
   state.fighters[1].health = health;
@@ -36,7 +37,7 @@ function knockOut(health = 10) {
 }
 
 /**
- * Both Barbarians swing on tick 1 and trade blows on tick 10. The victim (fighter 1, 10 health) is also walking,
+ * Both Barbarians swing on tick 1 and trade blows on the first active tick. The victim (fighter 1, 10 health) is also walking,
  * holding attack, and has a fresh buffered press, so every field that defeat must reset is set.
  */
 function busyVictim() {
@@ -44,7 +45,7 @@ function busyVictim() {
   state.fighters[1].health = 10;
   const inputs = (tick) => ({
     0: frame({ aim: 0, attack: tick === 1 }),
-    1: frame({ aim: Math.PI, attack: tick !== 7, moveY: 1 }),
+    1: frame({ aim: Math.PI, attack: tick !== HIT_TICK - 3, roll: tick >= HIT_TICK - 2, moveY: 1 }),
   });
   const before = runToTick(state, HIT_TICK - 1, inputs);
   const snapshot = jsonCopy(state.fighters[1]);
@@ -81,9 +82,9 @@ test('2.8 health reaching exactly 0 defeats (15 health, 15 damage); 1 health lef
 test('2.8 the scenario for the reset fields: just before the blow the victim is swinging, walking, holding attack and has a buffered press', () => {
   const { snapshot } = busyVictim();
   assert.equal(snapshot.swing.phase, 'windup');
-  assert.equal(snapshot.swing.elapsed, 8);
+  assert.equal(snapshot.swing.elapsed, T.W - 1);
   assert.strictEqual(snapshot.attackHeld, true);
-  assert.equal(snapshot.bufferLeft, T.BUFFER - 1, 'pressed again on tick 8');
+  assert.equal(snapshot.bufferLeft, T.BUFFER - 1, 'pressed again before the hit');
   assert.strictEqual(snapshot.moving, true);
   assert.ok(Math.abs(snapshot.vy) > 1);
 });
@@ -100,18 +101,20 @@ test('2.8 defeat cancels the swing and resets knockback, vx, vy, bufferLeft, att
   assertClose(loser.vx, 0, 0, 'vx');
   assertClose(loser.vy, 0, 0, 'vy');
   assert.equal(loser.bufferLeft, 0);
+  assert.equal(loser.rollBufferLeft, 0);
+  assert.equal(loser.rollHeld, false);
   assert.strictEqual(loser.attackHeld, false);
   assert.strictEqual(loser.moving, false);
   assert.equal(loser.health, 0);
 });
 
 test('2.8 defeat changes only what the rule lists: position, aim, class numbers, swing angle and count stay as they were', () => {
-  // The record of the victim one tick before the blow, with exactly the changes that tick 10 must make:
-  // its own movement of that tick (still alive in step 5: 1.75 wu, it is swinging), the blow (2.7) and the defeat (2.8).
+  // The record of the victim one tick before the blow, with the changes on the impact tick:
+  // its own movement of that tick (alive and swinging in step 5), the blow (2.7) and the defeat (2.8).
   const { state, snapshot } = busyVictim();
   const attacker = state.fighters[0];
   const expected = jsonCopy(snapshot);
-  expected.y += (STEP * CONFIG.fighter.swingMoveFactor);
+  expected.y += (STEP * CONFIG.kits[snapshot.classId].swing.moveFactor);
   expected.health = 0;
   expected.alive = false;
   expected.defeatedAtTick = HIT_TICK;
@@ -121,6 +124,9 @@ test('2.8 defeat changes only what the rule lists: position, aim, class numbers,
   expected.vy = 0;
   expected.bufferLeft = 0;
   expected.attackHeld = false;
+  expected.streak = 1;
+  expected.rollBufferLeft = 0;
+  expected.rollHeld = false;
   expected.moving = false;
   expected.flashLeft = T.FLASH;
   expected.hitReactLeft = T.REACT;
@@ -181,7 +187,7 @@ test('2.8 a defeated fighter cannot hit: its swing in windup when it fell never 
   const events = runToTick(state, 80, inputs);
   assert.deepStrictEqual(ticksOf(events, 'swing'), [1, 5]);
   assert.deepStrictEqual(ofType(events, 'hit').map((h) => [h.tick, h.attackerId, h.targetId]), [[HIT_TICK, 0, 1]]);
-  assert.equal(state.fighters[0].health, 100, 'the fallen fighter would have struck on tick 14');
+  assert.equal(state.fighters[0].health, 100, 'the fallen fighter would have struck later');
   assert.equal(state.fighters[1].swing.phase, 'ready');
   assert.equal(state.fighters[1].swing.elapsed, 0);
 });
@@ -214,7 +220,7 @@ test('2.8 a win: state.result is { winnerId: 0, reason: "ko" } and a result even
   const { state, events, last } = knockOut(10);
   assert.deepStrictEqual(state.result, { winnerId: 0, reason: 'ko' });
   assertEvents(last, [
-    { type: 'hit', tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 15, targetHealth: 0, x: 40, y: 0, angle: 0 },
+    { type: 'hit', power: 1, streak: 1, tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 15, targetHealth: 0, x: 40, y: 0, angle: 0 },
     { type: 'defeat', tick: HIT_TICK, id: 1 },
     { type: 'result', tick: HIT_TICK, winnerId: 0, reason: 'ko' },
   ]);
@@ -235,7 +241,7 @@ test('2.8 the other fighter wins: when fighter 0 falls the winner is fighter 1',
   const events = runTicks(state, HIT_TICK, only(1, tapOn([1], Math.PI)));
   assert.deepStrictEqual(state.result, { winnerId: 1, reason: 'ko' });
   assertEvents(events.filter((e) => e.tick === HIT_TICK), [
-    { type: 'hit', tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 10, targetHealth: 0, x: -40, y: 0, angle: Math.PI },
+    { type: 'hit', power: 1, streak: 1, tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 10, targetHealth: 0, x: -40, y: 0, angle: Math.PI },
     { type: 'defeat', tick: HIT_TICK, id: 0 },
     { type: 'result', tick: HIT_TICK, winnerId: 1, reason: 'ko' },
   ]);
@@ -268,7 +274,7 @@ test('2.7 simultaneous hits with the roles swapped: fighter 0 falls and its blow
 });
 
 test('2.8 after a result the knockback of the survivor still runs its course (steps 5 and 6 are not switched off)', () => {
-  // Both Barbarians strike on tick 10. Fighter 1 falls; fighter 0 survives with a knockback that starts on tick 11.
+  // Both Barbarians strike on the first active tick. Fighter 1 falls; fighter 0 survives with a knockback that starts on the next tick.
   const state = duelAt('barbarian', 'barbarian');
   state.fighters[1].health = 10;
   runTicks(state, HIT_TICK, (tick) => ({
@@ -277,22 +283,21 @@ test('2.8 after a result the knockback of the survivor still runs its course (st
   }));
   assert.deepStrictEqual(state.result, { winnerId: 0, reason: 'ko' });
   const survivor = state.fighters[0];
-  assertDeepClose(survivor.knockback, { dirX: -1, dirY: 0, k: 0, total: T.KNOCK, distance: CONFIG.hit.knockbackDistance }, 1e-9, 'knockback');
+  assertDeepClose(survivor.knockback, { dirX: -1, dirY: 0, k: 0, total: T.KNOCK, distance: T.PUSH }, 1e-9, 'knockback');
   assertClose(survivor.x, -40, 1e-9, 'x on the hit tick');
   for (let k = 0; k < T.KNOCK; k += 1) {
     const before = survivor.x;
     runTicks(state, 1, {});
-    const expected = (CONFIG.hit.knockbackDistance * 2 * (T.KNOCK - k)) / (T.KNOCK * (T.KNOCK + 1));
+    const expected = (T.PUSH * 2 * (T.KNOCK - k)) / (T.KNOCK * (T.KNOCK + 1));
     assertClose(before - survivor.x, expected, 1e-9, `displacement ${k} after the result`);
   }
   assert.equal(survivor.knockback, null);
-  assertClose(survivor.x, -40 - CONFIG.hit.knockbackDistance, 1e-6, 'x after the knockback');
+  assertClose(survivor.x, -40 - T.PUSH, 1e-6, 'x after the knockback');
   assert.equal(survivor.health, 85);
 });
 
-test('2.8 after a result the survivor still turns with its input (only swing starts and hits are switched off)', () => {
+test('2.8 after a result the survivor still turns with its input (roll starts, swing starts and hits are switched off)', () => {
   const { state } = knockOut(10);
-  // Its winning swing is in the active phase on tick 10, so the aim is locked through tick 15 and free from tick 16.
   for (let tick = HIT_TICK + 1; tick <= 60; tick += 1) {
     const aim = 2 + tick * 0.01;
     runTicks(state, 1, only(0, frame({ aim })));
@@ -310,8 +315,8 @@ test('2.8 a draw: both fighters fall on the same tick, winnerId null and reason 
     1: frame({ aim: Math.PI, attack: tick === 1 }),
   }));
   assertEvents(events.filter((e) => e.tick === HIT_TICK), [
-    { type: 'hit', tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 15, targetHealth: 0, x: 40, y: 0, angle: 0 },
-    { type: 'hit', tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 15, targetHealth: 0, x: -40, y: 0, angle: Math.PI },
+    { type: 'hit', power: 1, streak: 1, tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 15, targetHealth: 0, x: 40, y: 0, angle: 0 },
+    { type: 'hit', power: 1, streak: 1, tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 15, targetHealth: 0, x: -40, y: 0, angle: Math.PI },
     { type: 'defeat', tick: HIT_TICK, id: 0 },
     { type: 'defeat', tick: HIT_TICK, id: 1 },
     { type: 'result', tick: HIT_TICK, winnerId: null, reason: 'draw' },
@@ -330,11 +335,12 @@ test('2.8 a draw between a Knight and a Barbarian (10 damage each way)', () => {
   const state = duelAt('knight', 'barbarian');
   state.fighters[0].health = 10;
   state.fighters[1].health = 10;
-  const events = runTicks(state, HIT_TICK, (tick) => ({
-    0: frame({ aim: 0, attack: tick === 1 }),
-    1: frame({ aim: Math.PI, attack: tick === 1 }),
+  const impact = 1 + Math.max(...state.fighters.map(f => f.windupTicks));
+  const events = runTicks(state, impact, (tick) => ({
+    0: frame({ aim: 0, attack: tick === impact - state.fighters[0].windupTicks }),
+    1: frame({ aim: Math.PI, attack: tick === impact - state.fighters[1].windupTicks }),
   }));
-  assert.deepStrictEqual(events.filter((e) => e.tick === HIT_TICK).map((e) => e.type), ['hit', 'hit', 'defeat', 'defeat', 'result']);
+  assert.deepStrictEqual(events.filter((e) => e.tick === impact).map((e) => e.type), ['hit', 'hit', 'defeat', 'defeat', 'result']);
   assert.deepStrictEqual(state.result, { winnerId: null, reason: 'draw' });
 });
 
@@ -360,7 +366,7 @@ test('2.8 after a result the survivor can still move, at full speed once its las
   const start = { x: state.fighters[0].x, y: state.fighters[0].y };
   runTicks(state, 5, only(0, frame({ aim: 0, moveY: -1 })));
   assert.ok(state.fighters[0].y < start.y - 1, 'the survivor moved right after the result');
-  runToTick(state, 60, only(0, frame({ aim: 0, moveY: -1 })));
+  runToTick(state, T.L + 1, only(0, frame({ aim: 0, moveY: -1 })));
   const before = state.fighters[0].y;
   runTicks(state, 10, only(0, frame({ aim: 0, moveY: -1 })));
   assertClose(state.fighters[0].y - before, -10 * STEP, 1e-9, 'ten ticks at full speed');
@@ -396,15 +402,16 @@ test('2.8 with a result set both living fighters can still walk', () => {
   assertClose(state.fighters[1].y, -10 * STEP, 1e-9, 'fighter 1 y');
 });
 
-test('2.8 a full fight without touching the state: a Barbarian chasing a passive Barbarian wins by ko with the seventh hit', () => {
-  const state = duelAt('barbarian', 'barbarian', { ax: -150, bx: 150 });
+test('2.8 a full fight without touching the state: a Barbarian chasing a non-attacking Barbarian wins by KO', () => {
+  // Approach at a walk so the opponent has room to return after each push.
+  const state = duelAt('barbarian', 'barbarian', { ax: CONFIG.duel.spawns[0].x, bx: CONFIG.duel.spawns[1].x });
   const events = [];
   for (let n = 0; n < 3000 && !state.result; n += 1) {
-    events.push(...runTicks(state, 1, (tick, s) => ({ 0: chase(s, 0, 1) })));
+    events.push(...runTicks(state, 1, (tick, s) => ({ 0: chase(s, 0, 1, { moveX: 0.5 }), 1: { moveX: -1 } })));
   }
   const hits = ofType(events, 'hit');
-  assert.deepStrictEqual(hits.map((h) => h.damage), [15, 15, 15, 15, 15, 15, 15]);
-  assert.deepStrictEqual(hits.map((h) => h.targetHealth), [85, 70, 55, 40, 25, 10, 0]);
+  assert.deepStrictEqual(hits.map((h) => h.damage), hitSeries('barbarian').map(h => h.damage));
+  assert.deepStrictEqual(hits.map((h) => h.targetHealth), hitSeries('barbarian').map(h => h.targetHealth));
   const endTick = state.tick;
   assert.deepStrictEqual(
     events.filter((e) => e.tick === endTick).map((e) => e.type),
@@ -422,7 +429,7 @@ test('2.8 a full fight between two chasing Barbarians started on the same tick e
     events.push(...runTicks(state, 1, (tick, s) => ({ 0: chase(s, 0, 1), 1: chase(s, 1, 0) })));
   }
   assert.deepStrictEqual(state.result, { winnerId: null, reason: 'draw' });
-  assert.equal(ofType(events, 'hit').length, 14);
+  assert.equal(ofType(events, 'hit').length, 2 * hitSeries('barbarian').length);
   assert.equal(state.fighters[0].health, 0);
   assert.equal(state.fighters[1].health, 0);
 });

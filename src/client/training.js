@@ -9,12 +9,14 @@ export function startTraining(classId, input, debug, name) {
   const { dummy, stats } = state;
   const animation = createAnimation(state, { name });
   const effects = createEffects();
+  let lastPower = 1;
 
   function advance() {
     const frame = input.frame(player.x, player.y, player.aim, dummy);
     const events = step(state, { 0: frame });
     animation.advance();
-    effects.advance(events, dummy);
+    for (const event of events) if (event.type === 'hit') lastPower = event.power;
+    effects.advance(events, state.fighters, dummy);
     debug.record(events);
   }
 
@@ -32,7 +34,7 @@ export function startTraining(classId, input, debug, name) {
       classId, playerName: player.name, playerHealth: player.health, playerMaxHealth: player.maxHealth,
       dummyName: 'Training Dummy', dummyHealth: dummy.health, dummyMaxHealth: dummy.maxHealth,
       dummyArmor: dummy.armor, dummyBroken: dummy.broken,
-      lastHit: stats.lastHit, totalDamage: stats.totalDamage, hitCount: stats.hitCount,
+      lastHit: stats.lastHit, lastPower, totalDamage: stats.totalDamage, hitCount: stats.hitCount,
     };
   }
 

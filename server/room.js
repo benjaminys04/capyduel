@@ -14,8 +14,9 @@ export function timedOut(now, since, timeoutMs) {
 }
 
 function validInputs({ s, f }) {
-  return Number.isInteger(s) && s >= 1 && Array.isArray(f) && f.length >= 1 && f.length <= 4 &&
-    f.every(frame => Array.isArray(frame) && frame.length === 4 && frame.every(Number.isFinite));
+  return Number.isSafeInteger(s) && s >= 1 && Array.isArray(f) && f.length >= 1 && f.length <= 4 &&
+    Number.isSafeInteger(s + (f.length - 1)) &&
+    f.every(frame => Array.isArray(frame) && frame.length === 5 && frame.every(Number.isFinite));
 }
 
 function validate(msg, config, channel) {
@@ -64,6 +65,7 @@ function createInputQueue(net) {
   let highest = 0;
   let ack = 0;
   let attackPending = false;
+  let rollPending = false;
   let previous = null;
   let repeats = 0;
 
@@ -72,6 +74,7 @@ function createInputQueue(net) {
       const { number, frame } = frames.shift();
       ack = number;
       if (frame.attack) attackPending = true;
+      if (frame.roll) rollPending = true;
     }
   }
 
@@ -94,7 +97,8 @@ function createInputQueue(net) {
     const { number, frame } = frames.shift();
     ack = number;
     if (attackPending) frame.attack = true;
-    attackPending = false;
+    if (rollPending) frame.roll = true;
+    attackPending = rollPending = false;
     previous = frame;
     repeats = 0;
     // Trimming after consumption carries a discarded tap into the *next* tick.

@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../../src/config.js';
-import { createDuel, ticks } from '../../src/core/sim.js';
+import { createDuel, step, ticks } from '../../src/core/sim.js';
 import { PATHS, PROTOCOL_VERSION } from '../../src/net/protocol.js';
 import { addresses, connect } from '../../src/client/net.js';
 import { createOnline } from '../../src/client/online.js';
 import { startTraining } from '../../src/client/training.js';
+import { createRollLatch } from '../../src/client/roll.js';
 import { createAnimation } from '../../src/client/anim.js';
 
 const profile = { classId: 'knight', name: 'Hazel' };
@@ -24,7 +25,7 @@ function snap(k = 0) {
 function setup() {
   const sockets = [];
   const events = [];
-  const page = { visible: true, blocked: false, blockedCalls: 0, time: 0, attack: false };
+  const page = { visible: true, blocked: false, blockedCalls: 0, time: 0, attack: false, roll: false };
   function openSocket(path, handlers) {
     const sent = [];
     const socket = {
@@ -39,7 +40,7 @@ function setup() {
     return socket;
   }
   const input = {
-    frame: (x, y, aim) => ({ moveX: 1, moveY: 0, attack: page.attack, aim }),
+    frame: (x, y, aim) => ({ moveX: 1, moveY: 0, attack: page.attack, roll: page.roll, aim }),
     reset() {}, release() {},
   };
   const debug = { record(list) { events.push(...list); }, clearEvents() { events.length = 0; } };
@@ -288,7 +289,7 @@ test('batches pairs, flushes attack edges and neutral input on hide, resumes on 
   assert.deepEqual(packets().map(msg => [msg.s, msg.f.length]), [[1, 2], [3, 1], [4, 1]]);
   page.visible = false;
   game.visibility();
-  assert.deepEqual(packets().at(-1).f, [[0, 0, 0, 0]]);
+  assert.deepEqual(packets().at(-1).f, [[0, 0, 0, 0, 0]]);
   socket.receive(snap(6));
   page.visible = true;
   game.visibility();
@@ -452,4 +453,137 @@ test('connection preserves packet order across lag changes and measures the last
   net.close();
   assert.equal(ping, null);
   assert.equal(net.status, 'closed');
+});
+
+test('roll latch separates rapid presses, including two before one frame, and combines held bindings', () => {
+  const latch = createRollLatch();
+  const sample = count => Array.from({ length: count }, latch.frame);
+  latch.press('ShiftLeft');
+  latch.end('ShiftLeft');
+  latch.press('right');
+  assert.deepEqual(sample(4), [true, false, true, true]);
+  latch.press('ShiftRight');
+  latch.end('right');
+  assert.equal(latch.frame(), true);
+  latch.end('ShiftRight');
+  latch.press('right');
+  latch.end('right');
+  assert.deepEqual(sample(3), [false, true, false]);
+  latch.press('ShiftLeft');
+  latch.clear();
+  assert.deepEqual(sample(2), [false, false]);
+});
+
+test('both roll edges flush immediately and the predicted frame matches the five sent fields', () => {
+  const { game, page, socket } = fight();
+  socket.receive(snap(ticks(CONFIG.duel.countdown)));
+  const packets = () => socket.sent.filter(msg => msg.t === 'in');
+  page.roll = true;
+  game.advance();
+  assert.equal(game.state.fighters[0].roll.active, true);
+  assert.deepEqual(packets(), [{ t: 'in', s: 1, f: [[1, 0, 0, 0, 1]] }]);
+  page.roll = false;
+  game.advance();
+  assert.deepEqual(packets()[1], { t: 'in', s: 2, f: [[1, 0, 0, 0, 0]] });
+  game.advance();
+  assert.equal(packets().length, 2);
+  page.roll = page.attack = true;
+  game.advance();
+  assert.deepEqual(packets()[2], { t: 'in', s: 3, f: [[1, 0, 0, 0, 0], [1, 0, 0, 1, 1]] });
+  page.visible = false;
+  game.visibility();
+  assert.deepEqual(packets()[3].f, [[0, 0, 0, 0, 0]]);
+});
+
+test('both poses use fighter timing, roll angle, render interpolation and kit charge', () => {
+  const state = createDuel({ fighters: room.seats, countdown: 0 });
+  const animation = createAnimation(state);
+  const alpha = 0.37;
+  for (const body of state.fighters) {
+    const sample = () => animation.sample(1, alpha)[body.id].pose;
+    assert.equal(sample().roll, null);
+    assert.equal(sample().water, 0);
+    assert.equal(sample().charge, 0);
+    const { combo } = CONFIG.kits[body.classId];
+    for (let i = 1; i <= (combo?.hits ?? 1); i++) {
+      body.streak = i;
+      assert.equal(sample().charge, combo ? Math.min(1, i / (combo.hits - 1)) : 0);
+    }
+    const elapsed = Math.floor(body.rollTicks / 2);
+    Object.assign(body.roll, { active: true, elapsed, angle: -1.25 });
+    assert.deepEqual(sample().roll, { t: (elapsed + alpha) / body.rollTicks, angle: -1.25 });
+    body.roll.active = false;
+    Object.assign(body.swing, { phase: 'active', elapsed: body.windupTicks });
+    assert.equal(sample().swing.t, alpha / body.activeTicks);
+    const recover = body.windupTicks + body.activeTicks;
+    if (body.swingTicks > recover) {
+      Object.assign(body.swing, { phase: 'recover', elapsed: recover });
+      assert.equal(sample().swing.t, alpha / (body.swingTicks - recover));
+    }
+  }
+});
+
+test('a shore crossing centres the splash at the float position before the delayed ringout result', () => {
+  const { game, page, socket } = fight();
+  const msg = snap(ticks(CONFIG.duel.countdown));
+  const state = createDuel({ fighters: room.seats, countdown: 0 });
+  state.tick = msg.k;
+  const foe = state.fighters[1];
+  // Use a diagonal well beyond snapDistance from spawn to isolate the plunge from smoothing.
+  const dirX = -0.6, dirY = 0.8;
+  foe.x = dirX * CONFIG.arena.grassRadius;
+  foe.y = dirY * CONFIG.arena.grassRadius;
+  foe.knockback = { dirX, dirY, k: 0, total: 1, distance: 1 };
+  const ev = step(state, {});
+  socket.receive({ ...msg, k: state.tick, f: state.fighters, ev });
+  socket.receive({ t: 'end', winner: 0, reason: state.result.reason, wins: [1, 0] });
+  const sample = () => game.sample(0, 0.5)[1];
+  const n = ticks(CONFIG.water.plungeTime);
+  assert.equal(sample().pose.water, 0.5 / n);
+  for (let i = 1; i <= n; i++) {
+    game.advance();
+    assert.equal(sample().pose.defeat, 0);
+    assert.equal(sample().pose.water, Math.min(1, (i + 0.5) / n));
+  }
+  const splashes = game.effects.snapshot().splashes;
+  assert.equal(splashes.length, 1);
+  const middle = CONFIG.arena.grassRadius + CONFIG.arena.waterWidth / 2;
+  game.advance();
+  for (const { x, y } of [splashes[0], sample()]) {
+    assert.ok(Math.abs(x - dirX * middle) < 1e-6);
+    assert.ok(Math.abs(y - dirY * middle) < 1e-6);
+  }
+  assert.equal(sample().tag, guest.name);
+  assert.equal(game.view().result, null);
+  page.time += CONFIG.duel.resultDelay * 1000;
+  assert.equal(game.view().result.reason, 'ringout');
+  assert.equal(game.view().result.explanation, 'Knocked into the water');
+});
+
+test('Training keeps the last hit power on the panel, emits it on the number and shakes only for a combo', () => {
+  const { debug } = setup();
+  const input = { frame: () => ({ moveX: 0, moveY: 0, aim: 0, attack: true, roll: false }) };
+  const game = startTraining('barbarian', input, debug);
+  const { dummy, fighters, stats } = game.state;
+  const [player] = fighters;
+  const { combo } = CONFIG.kits[player.classId];
+  player.x = dummy.x - player.radius - dummy.radius;
+  player.y = dummy.y;
+  assert.equal(game.view().lastPower, 1);
+  for (let n = 1; n <= combo.hits; n++) {
+    for (let i = 0; i < player.swingTicks && stats.hitCount < n; i++) game.advance();
+    assert.equal(stats.hitCount, n);
+    const power = n === combo.hits ? combo.damageFactor : 1;
+    assert.equal(game.view().lastPower, power);
+    game.effects.begin(0);
+    const fx = game.effects.snapshot();
+    assert.equal(fx.shake > 0, power > 1);
+    assert.equal(fx.numbers.at(-1).power, power);
+    assert.equal(fx.numbers.at(-1).value, stats.lastHit);
+  }
+  input.frame = () => ({});
+  for (let i = 0; i < CONFIG.tickRate; i++) game.advance();
+  game.effects.begin(0);
+  assert.equal(game.effects.snapshot().shake, 0);
+  assert.equal(game.view().lastPower, combo.damageFactor);
 });

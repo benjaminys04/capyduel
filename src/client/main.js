@@ -36,6 +36,7 @@ function dropInvitation() {
 }
 
 async function boot() {
+  const pageTitle = document.title;
   await Promise.race([
     document.fonts.load('600 16px Fredoka').catch(() => {}),
     new Promise(resolve => setTimeout(resolve, 1000)),
@@ -63,7 +64,7 @@ async function boot() {
     blocked: () => { stage.checkSize(); return input.touch.rotate; },
     show(id) { if (id === 'title') title(); else show(id); },
     banner(status, host) { ui.setBanner(status, host); },
-    notify(waiting) { document.title = waiting ? 'Your friend is here! · Capy Duel' : 'Capy Duel'; },
+    notify(waiting) { document.title = waiting ? 'Your friend is here! · Capy Duel' : pageTitle; },
   });
 
   function choose(id) {
@@ -166,6 +167,7 @@ async function boot() {
     time += elapsed;
 
     let localClass = classId;
+    let rollReady = false;
     if (game) {
       accumulator += elapsed;
       for (let i = 0; i < 5 && accumulator >= dt; i++) {
@@ -174,12 +176,16 @@ async function boot() {
       }
       if (accumulator >= dt) accumulator = dt / 4;
       const alpha = accumulator / dt;
-      renderer.draw(time, game.sample(time, alpha), game.effects, alpha);
+      const items = game.sample(time, alpha);
+      const me = items.find(item => item.local)?.body;
+      rollReady = Boolean(me?.alive && game.state && !game.state.countdownLeft && !game.state.result &&
+        !me.roll.active && !me.rollCooldownLeft && (game !== online || online.playing));
+      renderer.draw(time, items, game.effects, alpha);
       localClass = updateView();
     } else {
       renderer.draw(time);
     }
-    input.touch.update({ weapon: CONFIG.classes[localClass].weapon.toLowerCase() });
+    input.touch.update({ weapon: CONFIG.classes[localClass].weapon.toLowerCase(), rollReady });
     ui.tick(time);
     debug.frame(interval, performance.now() - start);
   }

@@ -8,6 +8,7 @@ import {
   altConfig,
   duelAt,
   frame,
+  hitSeries,
   holdAttack,
   only,
   runTicks,
@@ -19,7 +20,9 @@ import {
 } from './helpers.js';
 
 const T = timing();
-const HIT_TICK = 1 + T.W; // 10
+const B = timing(undefined, 'barbarian');
+const BREAK = hitSeries('barbarian').at(-1).tick;
+const HIT_TICK = 1 + T.W;
 
 function hitDuel() {
   const state = duelAt('knight', 'knight');
@@ -95,13 +98,13 @@ test('2.10 timers never go below 0', () => {
   assert.equal(training.dummy.resetLeft, 0);
 });
 
-test('2.7 each new hit sets the timers back to their full values (hits on ticks 10 and 46)', () => {
-  const state = duelAt('knight', 'barbarian');
-  runToTick(state, 45, only(0, holdAttack(0)));
+test('2.7 each new hit sets the timers back to their full values', () => {
+  const state = duelAt('knight', 'barbarian', { ax: -26, bx: 26 });
+  runToTick(state, T.W + T.L, only(0, holdAttack(0)));
   assert.equal(state.fighters[1].flashLeft, 0);
   assert.equal(state.fighters[1].hitReactLeft, 0);
   const events = runTicks(state, 1, only(0, holdAttack(0)));
-  assert.deepStrictEqual(ticksOf(events, 'hit'), [46]);
+  assert.deepStrictEqual(ticksOf(events, 'hit'), [HIT_TICK + T.L]);
   assert.equal(state.fighters[1].flashLeft, 7);
   assert.equal(state.fighters[1].hitReactLeft, 15);
 });
@@ -111,10 +114,10 @@ test('2.7 a hit while the timers are still running restarts them from the full v
     c.hit.flashTime = 1.0;
     c.hit.reactTime = 1.5;
   });
-  const state = duelAt('knight', 'barbarian', { config });
-  runToTick(state, 45, only(0, holdAttack(0)), config);
-  assert.equal(state.fighters[1].flashLeft, 60 - 35);
-  assert.equal(state.fighters[1].hitReactLeft, 90 - 35);
+  const state = duelAt('knight', 'barbarian', { ax: -26, bx: 26, config });
+  runToTick(state, T.W + T.L, only(0, holdAttack(0)), config);
+  assert.equal(state.fighters[1].flashLeft, 60 - (T.L - 1));
+  assert.equal(state.fighters[1].hitReactLeft, 90 - (T.L - 1));
   runTicks(state, 1, only(0, holdAttack(0)), config);
   assert.equal(state.fighters[1].flashLeft, 60);
   assert.equal(state.fighters[1].hitReactLeft, 90);
@@ -126,13 +129,12 @@ test('2.7 two fighters hit on different ticks count down independently', () => {
     0: frame({ aim: 0, attack: tick === 1 }),
     1: frame({ aim: Math.PI, attack: tick === 4 }),
   });
-  runToTick(state, 13, inputs);
-  // Fighter 1 was hit on tick 10, fighter 0 on tick 13.
+  runToTick(state, HIT_TICK + 3, inputs);
   assert.equal(state.fighters[1].flashLeft, 7 - 3);
   assert.equal(state.fighters[1].hitReactLeft, 15 - 3);
   assert.equal(state.fighters[0].flashLeft, 7);
   assert.equal(state.fighters[0].hitReactLeft, 15);
-  runToTick(state, 20, inputs);
+  runToTick(state, HIT_TICK + 10, inputs);
   assert.equal(state.fighters[1].flashLeft, 0);
   assert.equal(state.fighters[1].hitReactLeft, 5);
   assert.equal(state.fighters[0].flashLeft, 0);
@@ -141,7 +143,7 @@ test('2.7 two fighters hit on different ticks count down independently', () => {
 
 test('2.9 / 2.10 resetLeft reads 72 after the break tick, 71 after the next tick, 1 after tick B + 71 and 0 after tick B + 72', () => {
   const state = trainingAt('barbarian', -80, 0);
-  runToTick(state, 225, only(0, holdAttack(0)));
+  runToTick(state, BREAK - 1, only(0, holdAttack(0)));
   assert.equal(state.dummy.resetLeft, 0, 'before the break');
   runTicks(state, 1, only(0, holdAttack(0)));
   assert.equal(state.dummy.broken, true);
@@ -151,12 +153,12 @@ test('2.9 / 2.10 resetLeft reads 72 after the break tick, 71 after the next tick
     assert.equal(state.dummy.resetLeft, T.RESET - n, `resetLeft after tick B + ${n}`);
     assert.equal(state.dummy.broken, n < T.RESET, `broken after tick B + ${n}`);
   }
-  assert.equal(state.tick, 226 + 72);
+  assert.equal(state.tick, BREAK + 72);
 });
 
 test('2.10 the dummy flash keeps counting down while the dummy is broken', () => {
   const state = trainingAt('barbarian', -80, 0);
-  runToTick(state, 226, only(0, holdAttack(0)));
+  runToTick(state, BREAK, only(0, holdAttack(0)));
   assert.equal(state.dummy.broken, true);
   assert.equal(state.dummy.flashLeft, 7, 'the breaking blow flashes too');
   for (let n = 1; n <= 9; n += 1) {
@@ -171,11 +173,15 @@ test('2.10 timers are step 2 of every tick: they also run down during a duel cou
   state.fighters[0].flashLeft = 5;
   state.fighters[1].hitReactLeft = 3;
   state.fighters[1].bufferLeft = 4;
+  state.fighters[1].rollBufferLeft = 4;
+  state.fighters[1].rollCooldownLeft = 4;
   const events = runTicks(state, 2, {});
   assert.ok(state.countdownLeft > 0);
   assert.equal(state.fighters[0].flashLeft, 3);
   assert.equal(state.fighters[1].hitReactLeft, 1);
-  assert.equal(state.fighters[1].bufferLeft, 2, 'bufferLeft is one of the three timers of step 2');
+  assert.equal(state.fighters[1].rollBufferLeft, 2);
+  assert.equal(state.fighters[1].rollCooldownLeft, 2);
+  assert.equal(state.fighters[1].bufferLeft, 2, 'bufferLeft is one of the timers of step 2');
   events.push(...runTicks(state, 5, {}));
   assert.equal(state.fighters[0].flashLeft, 0);
   assert.equal(state.fighters[1].hitReactLeft, 0);
@@ -190,19 +196,20 @@ test('2.7 / 2.9 a flashing dummy can still be hit, and the hit restarts its flas
     c.hit.flashTime = 1.0;
   });
   const state = trainingAt('barbarian', -80, 0, { config });
-  const events = runToTick(state, 45, only(0, holdAttack(0)), config);
-  assert.equal(state.dummy.flashLeft, 60 - 35, 'still flashing from the hit of tick 10');
+  const events = runToTick(state, B.W + B.L, only(0, holdAttack(0)), config);
+  assert.equal(state.dummy.flashLeft, 60 - (B.L - 1), 'still flashing from the first hit');
   events.push(...runTicks(state, 1, only(0, holdAttack(0)), config));
-  assert.deepStrictEqual(ticksOf(events, 'hit'), [10, 46]);
+  assert.deepStrictEqual(ticksOf(events, 'hit'), [1 + B.W, 1 + B.W + B.L]);
   assert.equal(state.dummy.flashLeft, 60);
-  assert.equal(state.dummy.health, 70);
-  assert.deepStrictEqual(state.stats, { lastHit: 15, totalDamage: 30, hitCount: 2 });
+  const second = hitSeries('barbarian')[1];
+  assert.equal(state.dummy.health, second.targetHealth);
+  assert.deepStrictEqual(state.stats, { lastHit: second.damage, totalDamage: second.total, hitCount: 2 });
 });
 
 test('2.8 / 2.10 timers keep running after a result: the winner\'s flash from a traded blow still counts down', () => {
   const state = duelAt('barbarian', 'barbarian');
   state.fighters[1].health = 10;
-  runTicks(state, HIT_TICK, (tick) => ({
+  runTicks(state, 1 + B.W, (tick) => ({
     0: frame({ aim: 0, attack: tick === 1 }),
     1: frame({ aim: Math.PI, attack: tick === 1 }),
   }));
@@ -221,13 +228,13 @@ test('2.9 a reset changes nothing else: a dummy flash that is still running goes
     c.hit.flashTime = 2.0;
   });
   const state = trainingAt('barbarian', -80, 0, { config });
-  const events = runToTick(state, 226, only(0, holdAttack(0)), config);
-  assert.deepStrictEqual(ticksOf(events, 'dummyBroken'), [226]);
+  const events = runToTick(state, BREAK, only(0, holdAttack(0)), config);
+  assert.deepStrictEqual(ticksOf(events, 'dummyBroken'), [BREAK]);
   assert.equal(state.dummy.flashLeft, 120, 'after the breaking blow');
   for (let n = 1; n <= T.RESET + 3; n += 1) {
     const later = runTicks(state, 1, {}, config);
     assert.equal(state.dummy.flashLeft, 120 - n, `flashLeft after tick B + ${n}`);
-    assert.deepStrictEqual(ticksOf(later, 'dummyReset'), n === T.RESET ? [226 + T.RESET] : [], `dummyReset on tick B + ${n}`);
+    assert.deepStrictEqual(ticksOf(later, 'dummyReset'), n === T.RESET ? [BREAK + T.RESET] : [], `dummyReset on tick B + ${n}`);
   }
   assert.equal(state.dummy.broken, false);
   assert.equal(state.dummy.health, 100);

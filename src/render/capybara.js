@@ -15,26 +15,29 @@ const DEG = Math.PI / 180;
 const OUT = STYLE.outline;
 const FUR = STYLE.palette.fur;
 const LOOKS = { knight: KNIGHT, barbarian: BARBARIAN };
-const NEUTRAL = { time: 0, facing: 1, aim: 0, move: 0, walkCycle: 0, swing: null, hit: 0, hitAngle: 0, flash: 0, defeat: 0, telegraph: 0 };
+const NEUTRAL = { time: 0, facing: 1, aim: 0, move: 0, walkCycle: 0, swing: null, hit: 0, hitAngle: 0, flash: 0, defeat: 0, roll: null, water: 0, charge: 0, telegraph: 0 };
 const PHASES = { windup: true, active: true, recover: true };
 
 const PIVOT = { x: -5, y: -34 }; // the barrel turns about its middle
 const SHOULDER = { x: 17, y: -26 }; // body space
 const NECK = { x: -12, y: 8 }; // head space: the head turns about this point
 const HEAD_SCALE = 0.9;
-const TIP_RADIUS = CONFIG.swing.reach;
-const SWEEP = CONFIG.swing.arcDegrees * DEG;
 const COCK = 110 * DEG; // how far the weapon is drawn back during the windup
 const TELL = 0.45; // extra cock (radians) of a fully telegraphed windup
 const ARM_MIN = 4;
 const ARM_MAX = 27;
-const REACH_BOX = { x: 87, top: -99, bottom: 56.5 }; // no part of the weapon leaves this box (local space)
+const REACH_BOX = { x: 87, top: -99, bottom: 56.5 }; // resting hold in local space
 const FAR_GROUND = -7.5; // the far feet stand this much higher on screen: the ground is seen from above
 const STEP_LIFT = 6; // how high a stepping foot is lifted
 const IDLE = TAU / 2.4; // every idle motion is a harmonic of the 2.4 s breathing loop
 
 // Tight preview box including the outer studs during a lunging cut and the plume on a rear.
-export const FIGHTER_METRICS = { barY: -107, bounds: { left: -93, top: -107, right: 93, bottom: 60 } };
+const maxReach = Math.max(...Object.values(CONFIG.kits).map(kit => kit.swing.reach));
+const halfWidth = Math.max(REACH_BOX.x, maxReach + 1) + 6;
+const top = Math.min(REACH_BOX.top, -maxReach - 1) - 8;
+export const FIGHTER_METRICS = {
+  barY: -107, bounds: { left: -halfWidth, top, right: halfWidth, bottom: 60 },
+};
 
 // ---------------------------------------------------------------------------------------------
 // small maths
@@ -211,8 +214,8 @@ function toFigure(group, x, y) {
 
 // During the sweep the weapon tip follows the hit arc on the ground; the paw reaches toward it.
 // The arc is fixed in local space, whatever lean or squash the figure has at that moment.
-function reachGrip(S, theta, length, group) {
-  const radius = sweepRadius(theta);
+function reachGrip(S, theta, length, group, reach) {
+  const radius = sweepRadius(theta, reach);
   const tip = toFigure(group, radius * Math.cos(theta), radius * Math.sin(theta));
   const dx = tip.x - S.x;
   const dy = tip.y - S.y;
@@ -222,14 +225,14 @@ function reachGrip(S, theta, length, group) {
 }
 
 // Foreshorten only as the path approaches the bottom of the preview (SPEC 6.3).
-function sweepRadius(theta) {
+function sweepRadius(theta, reach) {
   const forward = Math.min(wrap(theta), Math.PI / 2);
-  return Math.min(TIP_RADIUS, 51.5 / Math.max(0.1, Math.sin(forward)));
+  return Math.min(reach, 51.5 / Math.max(0.1, Math.sin(forward)));
 }
 
-function trailOf(theta, t, alpha = 1) {
+function trailOf(theta, t, { reach, sweep }, alpha = 1) {
   const early = 1 - smooth(ramp(0.33, 0.7, t));
-  return { theta, alpha, early, start: theta - SWEEP * t, span: Math.min(72 * DEG, 36 * DEG + SWEEP * t) };
+  return { theta, reach, sweep, alpha, early, start: theta - sweep * t, span: Math.min(72 * DEG, 36 * DEG + sweep * t) };
 }
 
 // Draw the weapon up beside the snout, then over the crown to the nape.
@@ -269,34 +272,34 @@ function windupGrip(S, rest, m, look) {
 // a small overshoot that settles.
 function recoverGrip(S, rest, length, group, m) {
   const t = clamp(m.swing.t || 0);
-  const endTheta = m.swingAngle + SWEEP / 2;
-  const end = reachGrip(S, endTheta, length, group);
+  const endTheta = m.swingAngle + m.sweep / 2;
+  const end = reachGrip(S, endTheta, length, group, m.reach);
   const back = smooth(clamp(t / 0.72));
   const settle = Math.sin(Math.PI * ramp(0.5, 1, t));
   const turn = back + 0.12 * settle * settle;
   const follow = 0.2 * Math.sin(Math.PI * Math.min(1, t / 0.5)) * (1 - t);
   return {
     grip: { hx: lerp(end.hx, rest.hx, back), hy: lerp(end.hy, rest.hy, back), phi: end.phi + wrap(rest.phi - end.phi) * turn + follow, len: lerp(end.len, rest.len, back) },
-    trail: t < 0.3 ? trailOf(endTheta, 1, 1 - t / 0.3) : null,
+    trail: t < 0.3 ? trailOf(endTheta, 1, m, 1 - t / 0.3) : null,
   };
 }
 
 // Keep every part of the weapon inside the fighter's box whatever the body is doing: shorten it
 // at the sides and below, lower the paw at the top. `head` is the weapon's widest part: how far
 // back from the tip it sits and its radius.
-function boxedReach(grip, reach, length, group, head) {
+function boxedReach(grip, reach, length, group, head, extent) {
   const paw = toLocal(group, grip.hx, grip.hy);
   const one = toLocal(group, grip.hx + Math.cos(grip.phi), grip.hy + Math.sin(grip.phi));
   const vx = one.x - paw.x; // how the weapon's head moves in local space per unit of reach
   const vy = one.y - paw.y;
-  const side = REACH_BOX.x - head.r;
+  const side = Math.max(REACH_BOX.x, extent) - head.r;
   const floor = REACH_BOX.bottom - head.r;
   let r = reach - head.back;
   if (paw.x + vx * r > side) r = (side - paw.x) / vx;
   if (paw.x + vx * r < -side) r = (-side - paw.x) / vx;
   if (paw.y + vy * r > floor) r = (floor - paw.y) / vy;
   r = Math.max(r, length * 0.6 - head.back);
-  const over = REACH_BOX.top + head.r - (paw.y + vy * r);
+  const over = Math.min(REACH_BOX.top, -extent) + head.r - (paw.y + vy * r);
   return { reach: r + head.back, lower: over > 0 ? over / group.sy : 0 };
 }
 
@@ -314,9 +317,9 @@ function weaponPose(look, S, group, m) {
     group.sy *= 1 - (look === KNIGHT ? 0.14 : 0.22 + 0.1 * m.telegraph) * grip.duck;
     glint = m.telegraph;
   } else if (swing && swing.phase === 'active') {
-    const theta = m.swingAngle + SWEEP * (clamp(swing.t || 0) - 0.5);
-    grip = reachGrip(S, theta, length, group);
-    trail = trailOf(theta, swing.t);
+    const theta = m.swingAngle + m.sweep * (clamp(swing.t || 0) - 0.5);
+    grip = reachGrip(S, theta, length, group, m.reach);
+    trail = trailOf(theta, swing.t, m);
   } else if (swing) {
     ({ grip, trail } = recoverGrip(S, rest, length, group, m));
   }
@@ -325,13 +328,15 @@ function weaponPose(look, S, group, m) {
   grip.phi += Math.sin(m.time * IDLE + 2) * 0.03 * m.calm + Math.sin(m.cyc + 1) * 0.05 * m.move - 0.45 * m.jolt * Math.cos(grip.phi);
   grip.hx += Math.cos(m.cyc + Math.PI) * 3.2 * m.move - 2 * m.jolt;
   grip.hy += Math.sin(m.time * IDLE + 0.9) * 0.8 * m.calm + Math.sin(m.cyc * 2 + 2.2) * 2.2 * m.move - 3 * m.jolt;
-  const boxed = boxedReach(grip, grip.len * length, length, group, look.weaponHead);
+  // Leave room for the follow-through without changing either resting hold.
+  const extent = swing?.phase === 'recover' ? (m.reach + 1) * (1 - smooth(swing.t)) : 0;
+  const boxed = boxedReach(grip, grip.len * length, length, group, look.weaponHead, extent);
   grip.hy += boxed.lower;
   // During a strong recoil even the shortest hold can reach beyond the side of the box.
   const h = look.weaponHead;
   const end = toLocal(group, grip.hx + Math.cos(grip.phi) * (boxed.reach - h.back),
     grip.hy + Math.sin(grip.phi) * (boxed.reach - h.back));
-  const side = REACH_BOX.x - h.r;
+  const side = Math.max(REACH_BOX.x, extent) - h.r;
   const tuck = clamp(end.x, -side, side) - end.x;
   const lift = Math.max(0, end.y + h.r - REACH_BOX.bottom);
   grip.hx += (tuck * Math.cos(group.rot) - lift * Math.sin(group.rot)) / group.sx;
@@ -339,7 +344,59 @@ function weaponPose(look, S, group, m) {
   return { ...grip, reach: boxed.reach, trail, glint };
 }
 
-function buildRig(look, p) {
+// Gather the legs and pull the chin down before most of the turn.
+function tuckAt(t) {
+  return smooth(clamp(Math.min(t, 1 - t) / 0.23));
+}
+
+function curlRig(rig, look, tuck, t) {
+  const heavy = look === BARBARIAN;
+  const { legs, arm, weapon, cloth } = rig;
+  rig.tuck = tuck;
+  for (const [leg, x, y] of [[legs.nearHind, -14, -6], [legs.farHind, -5, -5], [legs.farFront, 8, -7]]) {
+    leg.bx = lerp(leg.bx, x, tuck);
+    leg.by = lerp(leg.by, y, tuck);
+  }
+  arm.ax = lerp(arm.ax, 9, tuck);
+  arm.ay = lerp(arm.ay, -24, tuck);
+  arm.bx = weapon.hx = lerp(arm.bx, 12, tuck);
+  arm.by = weapon.hy = lerp(arm.by, -16, tuck);
+  // Fold through depth: the tip comes toward the camera and then back
+  // across the belly. Only the grip turns through a wide angle.
+  const turn = wrap(3.05 - weapon.phi);
+  const short = Math.sin(Math.abs(turn) * 0.5) * Math.sin(Math.PI * tuck);
+  weapon.phi += turn * tuck;
+  weapon.reach = lerp(weapon.reach, heavy ? 45 : 49, tuck);
+  weapon.scale = 1 - 0.32 * tuck;
+  weapon.shorten = 1 - 0.77 * short;
+  cloth.drift = lerp(cloth.drift, 5 + 3 * Math.sin(TAU * t), tuck);
+  cloth.lift = lerp(cloth.lift, -4 + 2 * Math.cos(TAU * t), tuck);
+  cloth.swing = lerp(cloth.swing, -0.46 * Math.sin(TAU * t), tuck);
+  rig.earFlick *= 1 - tuck;
+  if (tuck > 0.4) rig.eye = 'closed';
+}
+
+// Mirror the wheel with the animal. Bank the tuck toward the direction of
+// travel and foreshorten the turn across the screen for up/down rolls.
+function tumble(ctx, roll, look, tuck) {
+  const { t, angle } = roll;
+  const heavy = look === BARBARIAN;
+  const depth = Math.sin(angle);
+  const spin = TAU * t - 0.58 * Math.sin(TAU * t);
+  const bank = depth * 0.86 * Math.sin(Math.PI * t) ** 2;
+  const near = depth * Math.sin(spin + bank) * tuck;
+  const squash = (heavy ? 0.17 : 0.1) * Math.sin(tuck * Math.PI);
+  const size = heavy ? 0.91 : 0.83;
+  const radius = heavy ? 34 : 30;
+  const bounce = (heavy ? 2 : 3) * Math.sin(spin) ** 2 * tuck;
+  ctx.translate(0, -lerp(34, radius, tuck) * (1 - squash) - bounce + 3 * near);
+  ctx.scale(1 + squash * 0.5 - 0.1 * depth * depth * tuck, 1 - squash);
+  ctx.rotate(spin + bank);
+  ctx.scale(lerp(1, size - 0.08, tuck) + 0.07 * near, lerp(1, size + 0.025, tuck) + 0.05 * near);
+  ctx.translate(4 * tuck, 34);
+}
+
+function buildRig(look, p, tuck, kit) {
   const B = look.build;
   const facing = p.facing < 0 ? -1 : 1;
   const time = p.time || 0;
@@ -353,7 +410,7 @@ function buildRig(look, p) {
   const swing = p.swing && PHASES[p.swing.phase] === true && fall.any === 0 ? p.swing : null;
   const swingAngle = swing ? localAngle(swing.angle ?? p.aim ?? 0) : aim;
   const breath = Math.sin(time * IDLE);
-  const calm = (1 - move) * (1 - fall.any);
+  const calm = (1 - move) * (1 - fall.any) * (1 - tuck);
   const jolt = hit * (2 - hit);
   const blowX = Math.cos(p.hitAngle || 0) * facing;
   const blowY = Math.sin(p.hitAngle || 0);
@@ -385,6 +442,10 @@ function buildRig(look, p) {
     y: B.rise + move * (0.7 - 2.6 * Math.abs(Math.sin(cyc))) - breath * 1.1 * calm + (15 - B.rise) * fall.k - 6 * fall.bounce,
     rot: B.pitch * (1 - fall.k) + sb.pitch * dirX + move * Math.sin(cyc + 0.8) * 0.04,
   };
+  if (tuck) {
+    body.rot *= 1 - tuck;
+    body.y *= 1 - tuck;
+  }
   const bc = Math.cos(body.rot);
   const bs = Math.sin(body.rot);
   const toGroup = (x, y) => {
@@ -400,6 +461,16 @@ function buildRig(look, p) {
     y: B.headY - Math.sin(time * IDLE - 0.6) * 1.3 * calm + move * Math.sin(cyc * 2 + 1.4) * 0.8 + Math.sin(aim) * 1.5 * up + (B.headDrop - 11) * fall.k,
     rot: B.headRot * up + Math.sin(aim) * (aim < 0 ? 0.14 : 0.2) * up - Math.sin(time * IDLE - 0.6) * 0.018 * calm + sb.nod * dirX + blowX * 0.22 * jolt + 0.54 * fall.k + fall.wobble * 0.6,
   };
+  if (tuck) {
+    head.x = lerp(head.x, 9, tuck);
+    head.y = lerp(head.y, -43, tuck);
+    head.rot = lerp(head.rot, 0.56, tuck);
+  }
+  if (p.water) {
+    const lift = smooth(ramp(0.35, 1, p.water));
+    head.rot = lerp(head.rot, -0.16 + breath * 0.03, lift);
+    head.y -= lift * (look === KNIGHT ? 0 : 6);
+  }
   const hc = Math.cos(head.rot);
   const hs = Math.sin(head.rot);
   const headPoint = (x, y) => {
@@ -433,7 +504,10 @@ function buildRig(look, p) {
   };
 
   const S = toGroup(SHOULDER.x, SHOULDER.y);
-  const weapon = weaponPose(look, S, group, { swing, aim, swingAngle, telegraph, time, calm, move, cyc, jolt });
+  const weapon = weaponPose(look, S, group, {
+    swing, aim, swingAngle, telegraph, time, calm, move, cyc, jolt,
+    reach: kit.swing.reach, sweep: kit.swing.arcDegrees * DEG,
+  });
 
   // once the weapon is dropped the near front leg comes down like the others
   const limp = smooth(fall.drop);
@@ -906,12 +980,12 @@ function drawDizzy(g, rig) {
 // Concentric sweeps in ground space, independent of the lunging and breathing transforms.
 function drawSmear(g, trail, tone) {
   const { ctx } = g;
-  const { theta, span, alpha, early, start } = trail;
+  const { theta, reach, sweep, span, alpha, early, start } = trail;
   const tail = theta - span;
   // For a rearward cut the trailing end can be lower than the tip.
   const crossesBottom = wrap(theta - Math.PI / 2);
   const low = crossesBottom >= 0 && crossesBottom <= span ? 1 : Math.max(0.1, Math.sin(tail));
-  const r = Math.min(sweepRadius(theta), 55 / low);
+  const r = Math.min(sweepRadius(theta, reach), 55 / low);
   const inner = r * 0.55;
   const wash = (color, opacity) => g.grad(
     r * Math.cos(tail), r * Math.sin(tail), r * Math.cos(theta), r * Math.sin(theta),
@@ -933,7 +1007,7 @@ function drawSmear(g, trail, tone) {
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.arc(0, 0, r + 2, start, start + SWEEP);
+    ctx.arc(0, 0, r + 2, start, start + sweep);
     ctx.closePath();
     ctx.clip();
   }
@@ -957,13 +1031,15 @@ function drawSmear(g, trail, tone) {
   ctx.restore();
 }
 
-function drawWeapon(g, look, x, y, phi, reach) {
+function drawWeapon(g, look, x, y, phi, reach, scale, shorten) {
   const { ctx } = g;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(phi);
+  if (scale) ctx.scale(scale, scale);
   if (Math.cos(phi) < 0) ctx.scale(1, -1); // keep the lit edge on top
-  look.weapon(g, reach);
+  if (shorten && look === KNIGHT) ctx.scale(shorten, 1);
+  look.weapon(g, shorten && look === BARBARIAN ? 14 + (reach - 14) * shorten : reach);
   ctx.restore();
 }
 
@@ -992,7 +1068,7 @@ function drawArmAndWeapon(g, rig, look, bare) {
     ctx.restore();
   }
   if (limp > 0) drawDroppedWeapon(g, rig, look);
-  else drawWeapon(g, look, weapon.hx, weapon.hy, weapon.phi, weapon.reach);
+  else drawWeapon(g, look, weapon.hx, weapon.hy, weapon.phi, weapon.reach, weapon.scale, weapon.shorten);
   // Uncurl the paw over the handle while the foreleg unfolds underneath.
   const grip = 1 - smooth(ramp(0.06, 0.68, fall.drop));
   if (grip > 0) {
@@ -1100,6 +1176,85 @@ function drawFigure(g, rig, look, bare) {
   if (!bare) inBody(ctx, rig, () => look.front(g, rig));
 }
 
+// Water stays level in local space while the animal tips in. The meniscus
+// in front traces the same curve that hides the submerged part of the rig.
+function waterEdge(ctx, y) {
+  ctx.beginPath();
+  ctx.moveTo(-40, y - 2);
+  ctx.bezierCurveTo(-29, y + 6, 21, y + 8, 40, y - 2);
+}
+
+function ripples(g, water) {
+  const { ctx, time } = g;
+  const { foam, deep } = STYLE.palette.pool;
+  const fade = smooth(ramp(0.23, 0.83, water));
+  g.oval(0, 1, 35, 8);
+  g.fill(deep, 0.5 * fade);
+  for (const offset of [0, 0.5]) {
+    const t = (time / 2.8 + offset) % 1;
+    const a = Math.sin(t * Math.PI) * fade;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 31 + 8 * t, 7 + 9 * t, 0, -0.9, 0.55 + t);
+    g.stroke(foam, 1.6, a * 0.7);
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 31 + 8 * t, 7 + 9 * t, 0, 1.33 + t, 2.9 + t * 0.6);
+    g.stroke(foam, 1.6, a * 0.8);
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 31 + 8 * t, 7 + 9 * t, 0, 3.65, 4.7);
+    g.stroke(foam, 1.4, a * 0.7);
+  }
+}
+
+function drawSwimmer(g, rig, look, bare, water) {
+  const { ctx, time } = g;
+  const sink = smooth(ramp(0.05, 0.76, water));
+  const float = smooth(ramp(0.7, 1, water));
+  const tip = Math.sin(Math.PI * water);
+  // A downward aim can start well below the feet. Bring the surface
+  // up to meet it, without cutting off its tip on the first frame.
+  const { group, weapon, arm } = rig;
+  const down = smooth(ramp(0, 0.82, Math.sin(weapon.phi)));
+  const surface = (6 + 55 * down) * (1 - smooth(ramp(0, 0.44, water)));
+  const spread = 1.25 - 0.31 * float;
+  const bob = Math.sin(time * IDLE + 0.6);
+  rig.eye = water > 0.15 ? 'closed' : rig.eye;
+  // The hand lets go as it dips below the surface. The loose weapon
+  // continues downward, even if it was pointing straight up on entry.
+  const dip = 34 * smooth(ramp(0.04, 0.56, water));
+  const release = smooth(ramp(0.46, 0.91, water));
+  arm.by += dip;
+  weapon.hy += dip + release * 68;
+  ctx.scale(1 - 0.085 * float, 1 - 0.06 * float);
+  ripples(g, water);
+  ctx.save();
+  ctx.scale(spread, 1);
+  waterEdge(ctx, surface);
+  ctx.lineTo(100, surface - 2);
+  ctx.lineTo(100, -110);
+  ctx.lineTo(-100, -110);
+  ctx.lineTo(-100, surface - 2);
+  ctx.closePath();
+  ctx.clip();
+  ctx.scale(1 / spread, 1);
+  ctx.translate(-12 * tip, (look === KNIGHT ? 48 : 42) * sink - 6 * float + bob * float);
+  ctx.rotate(0.38 * tip);
+  ctx.scale(1 - 0.19 * sink, group.sy * (1 - 0.05 * tip));
+  drawFigure(g, rig, look, bare);
+  ctx.restore();
+  const alpha = smooth(ramp(0.07 + 0.17 * down, 0.5, water));
+  ctx.save();
+  ctx.translate(0, surface);
+  ctx.scale(spread, 1);
+  waterEdge(ctx, 0);
+  g.stroke(STYLE.palette.arena.waterLight, 5, 0.7 * alpha);
+  g.stroke(STYLE.palette.pool.foam, 1.65, alpha);
+  for (const [x, y, rx] of [[-29, 2, 4.6], [-21, 4.1, 1.7], [17, 4.8, 3.4], [30, 2, 2.3]]) {
+    g.oval(x, y + 0.6 * bob, rx, 1.3, -x * 0.006);
+    g.fill(STYLE.palette.pool.foam, 0.9 * alpha);
+  }
+  ctx.restore();
+}
+
 // ---------------------------------------------------------------------------------------------
 // contract
 
@@ -1121,13 +1276,22 @@ function readPose(pose) {
     hitAngle: num(q.hitAngle),
     flash: clamp(num(q.flash)),
     defeat: clamp(num(q.defeat)),
+    roll: q.roll ? { t: clamp(num(q.roll.t)), angle: num(q.roll.angle, aim) } : null,
+    water: clamp(num(q.water)),
+    charge: clamp(num(q.charge)),
     telegraph: clamp(num(q.telegraph)),
   };
 }
 
 export function drawFighterShadow(ctx, pose) {
-  const k = fallCurve(clamp(num(pose && pose.defeat))).k;
+  const water = clamp(num(pose?.water));
+  if (water >= 0.5) return;
+  const defeat = water ? 0 : clamp(num(pose?.defeat));
+  const k = fallCurve(defeat).k;
+  const tuck = !water && !defeat && pose?.roll ? tuckAt(clamp(num(pose.roll.t))) : 0;
   ctx.save();
+  if (water) ctx.globalAlpha *= 1 - 2 * water;
+  if (tuck) ctx.scale(1 - 0.24 * tuck, 1 - 0.17 * tuck);
   ctx.fillStyle = 'rgba(52,70,28,0.14)';
   ctx.beginPath();
   ctx.ellipse(0, 1.5 + 3 * k, 32 + 12 * k, 13 + 3 * k, 0, 0, TAU);
@@ -1141,16 +1305,31 @@ export function drawFighterShadow(ctx, pose) {
 
 export function drawFighter(ctx, classId, pose, opts) {
   const p = readPose(pose);
-  const look = classId === 'barbarian' ? LOOKS.barbarian : LOOKS.knight; // an unknown class is drawn as the knight
+  const id = classId === 'barbarian' ? classId : 'knight'; // an unknown class is drawn as the knight
+  const look = LOOKS[id];
   const shadow = !opts || opts.shadow !== false;
   const bare = !!opts && opts.bare === true; // the animal alone, for art checks
   if (shadow) drawFighterShadow(ctx, p);
   const g = makeBrush(ctx, p.flash);
-  const rig = buildRig(look, p);
+  g.charge = p.charge * (1 - smooth(ramp(0, 0.35, p.water)));
+  g.time = p.time;
+  const roll = p.water || p.defeat ? null : p.roll;
+  const tuck = roll ? tuckAt(roll.t) : 0;
+  const motion = p.water || roll
+    ? { ...NEUTRAL, facing: p.facing, aim: roll ? roll.angle : p.aim, time: p.time, water: p.water }
+    : p;
+  const rig = buildRig(look, motion, tuck, CONFIG.kits[id]);
+  if (tuck) curlRig(rig, look, tuck, roll.t);
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   ctx.scale(p.facing < 0 ? -1 : 1, 1);
+  if (p.water) {
+    drawSwimmer(g, rig, look, bare, p.water);
+    ctx.restore();
+    return;
+  }
+  if (tuck) tumble(ctx, roll, look, tuck);
   if (rig.weapon.trail && !bare) drawSmear(g, rig.weapon.trail, look.smear);
   ctx.save();
   ctx.translate(rig.group.x, rig.group.y);
@@ -1163,19 +1342,28 @@ export function drawFighter(ctx, classId, pose, opts) {
   ctx.restore();
 }
 
-export function demoPose(anim, time, overrides) {
+export function demoPose(anim, time, overrides = {}, classId = 'knight') {
   const over = overrides || {};
+  time = num(time);
   const pose = { ...NEUTRAL, time };
-  const { windup, active, cooldown } = CONFIG.swing;
-  const angle = over.aim ?? 0;
+  const kit = classId === 'barbarian' ? CONFIG.kits.barbarian : CONFIG.kits.knight;
+  const { windup, active, cooldown } = kit.swing;
+  const angle = num(over.aim);
   if (anim === 'walk') {
     pose.move = 1;
     pose.walkCycle = ((time * CONFIG.fighter.moveSpeed) / STYLE.anim.walkCycleDistance) % 1;
   } else if (anim === 'swing') {
-    const t = time % (cooldown + 0.7);
+    const t = time % (Math.max(cooldown, windup + active) + 0.7);
     if (t < windup) pose.swing = { phase: 'windup', t: t / windup, angle };
     else if (t < windup + active) pose.swing = { phase: 'active', t: (t - windup) / active, angle };
     else if (t < cooldown) pose.swing = { phase: 'recover', t: (t - windup - active) / (cooldown - windup - active), angle };
+  } else if (anim === 'roll') {
+    const rest = 0.55;
+    const t = time % (kit.roll.time + 2 * rest) - rest;
+    if (t >= 0 && t < kit.roll.time) pose.roll = { t: t / kit.roll.time, angle };
+  } else if (anim === 'water') {
+    const plunge = CONFIG.water.plungeTime;
+    pose.water = Math.min(1, (time % (plunge + 3.6)) / plunge);
   } else if (anim === 'hit') {
     const t = time % 1.2;
     pose.hit = Math.max(0, 1 - t / CONFIG.hit.reactTime);
@@ -1185,5 +1373,5 @@ export function demoPose(anim, time, overrides) {
     const t = time % (STYLE.anim.defeatTime + 1.8);
     pose.defeat = Math.min(1, t / STYLE.anim.defeatTime);
   }
-  return { ...pose, ...over };
+  return readPose({ ...pose, ...over });
 }

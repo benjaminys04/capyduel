@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../../src/config.js';
 import {
+  altConfig,
   assertClose,
   assertDeepClose,
   duelAt,
@@ -17,7 +18,8 @@ import {
 
 const T = timing();
 const STEP = CONFIG.fighter.moveSpeed / CONFIG.tickRate; // 3.5 wu per tick
-const SLOW = STEP * CONFIG.fighter.swingMoveFactor; // 1.75 wu per tick during windup and active
+const KNIGHT_SWING_STEP = STEP * CONFIG.kits.knight.swing.moveFactor;
+const HOLD = CONFIG.arena.grassRadius - CONFIG.fighter.radius;
 const SPEED = CONFIG.fighter.moveSpeed;
 
 const DIRECTIONS = [
@@ -39,9 +41,8 @@ function stepDelta(state, inputs, id = 0, config = CONFIG) {
   return { dx: f.x - before.x, dy: f.y - before.y };
 }
 
-test('2.5 the per-tick step is moveSpeed / tickRate = 3.5 wu and 1.75 wu while winding up or striking', () => {
+test('2.5 the per-tick step is moveSpeed / tickRate = 3.5 wu at full speed', () => {
   assert.equal(STEP, 3.5);
-  assert.equal(SLOW, 1.75);
 });
 
 for (const [name, mx, my] of DIRECTIONS) {
@@ -121,59 +122,56 @@ test('2.5 a move vector shorter than 1 keeps its length: (0.5, 0) moves at half 
   assertClose(other.dy, 0.4 * STEP, 1e-9, 'dy for (−0.3, 0.4)');
 });
 
-test('2.5 speed factor during a swing: 0.5 on windup and active ticks (1–15), full speed in recover (16–36) and after', () => {
+test('2.5 Knight uses its swing factor on windup and active ticks, full speed in recover and after', () => {
   const state = trainingAt('knight', -150, -60, { aim: Math.PI });
   for (let tick = 1; tick <= 45; tick += 1) {
     const { dx, dy } = stepDelta(state, only(0, frame({ aim: Math.PI, attack: tick === 1, moveY: 1 })));
     const phase = state.fighters[0].swing.phase;
-    const expected = tick <= T.W + T.A ? SLOW : STEP;
+    const expected = tick <= T.W + T.A ? KNIGHT_SWING_STEP : STEP;
     assertClose(dy, expected, 1e-9, `dy on tick ${tick} (${phase})`);
     assertClose(dx, 0, 1e-9, `dx on tick ${tick}`);
     assertClose(state.fighters[0].vy, expected * CONFIG.tickRate, 1e-6, `vy on tick ${tick}`);
   }
-  assertClose(state.fighters[0].y, -60 + 15 * SLOW + 30 * STEP, 1e-9, 'y after 45 ticks');
+  assertClose(state.fighters[0].y, -60 + (T.W + T.A) * KNIGHT_SWING_STEP + (45 - T.W - T.A) * STEP, 1e-9, 'y after 45 ticks');
 });
 
 test('2.5 / 2.10 the tick a swing starts already moves at the swing factor (the swing starts before movement)', () => {
   const state = trainingAt('knight', -150, 0, { aim: Math.PI });
   const { dy } = stepDelta(state, only(0, frame({ aim: Math.PI, attack: true, moveY: 1 })));
   assert.equal(state.fighters[0].swing.phase, 'windup');
-  assertClose(dy, SLOW, 1e-9, 'dy on the start tick');
+  assertClose(dy, KNIGHT_SWING_STEP, 1e-9, 'dy on the start tick');
 });
 
-test('2.5 with attack held the fighter is slow for 15 ticks and fast for 21 ticks of every 36', () => {
-  const state = trainingAt('barbarian', -200, -120, { aim: Math.PI });
-  const steps = [];
-  for (let tick = 1; tick <= 72; tick += 1) {
-    const { dy } = stepDelta(state, only(0, frame({ aim: Math.PI, attack: true, moveY: 1 })));
-    steps.push(Math.round(dy * 1e6) / 1e6);
+test('2.5 with attack held the fighter is slow during windup and active each cycle', () => {
+  const config = altConfig(c => { c.kits.barbarian.swing.moveFactor = 0.6; });
+  const B = timing(config, 'barbarian');
+  const state = trainingAt('barbarian', -100, -140, { aim: Math.PI, config });
+  for (let tick = 1; tick <= 2 * B.L; tick += 1) {
+    const { dy } = stepDelta(state, only(0, frame({ aim: Math.PI, attack: true, moveY: 1 })), 0, config);
+    const locked = (tick - 1) % B.L < B.W + B.A;
+    assertClose(dy, STEP * (locked ? config.kits.barbarian.swing.moveFactor : 1), 1e-9, 'tick ' + tick);
   }
-  const expected = [];
-  for (let cycle = 0; cycle < 2; cycle += 1) {
-    expected.push(...Array(15).fill(SLOW), ...Array(21).fill(STEP));
-  }
-  assert.deepStrictEqual(steps, expected);
 });
 
-test('2.5 a long-windup fighter is slowed for its whole windup and active (42 ticks), then moves at full speed', () => {
-  const state = trainingAt('knight', -200, -120, { aim: Math.PI });
+test('2.5 a long-windup fighter uses its swing factor for all 42 locked ticks, then moves at full speed', () => {
+  const state = trainingAt('knight', -HOLD / 2, -120, { aim: Math.PI });
   const f = state.fighters[0];
   f.windupTicks = 36;
   f.swingTicks = 36 + T.A + T.R;
-  for (let tick = 1; tick <= 63; tick += 1) {
+  for (let tick = 1; tick <= f.swingTicks; tick += 1) {
     const { dy } = stepDelta(state, only(0, frame({ aim: Math.PI, attack: tick === 1, moveY: 1 })));
-    assertClose(dy, tick <= 36 + T.A ? SLOW : STEP, 1e-9, `dy on tick ${tick}`);
+    assertClose(dy, tick <= 36 + T.A ? KNIGHT_SWING_STEP : STEP, 1e-9, `dy on tick ${tick}`);
   }
 });
 
-test('2.5 speedFactor scales the speed (0.45, as the phase 3 bot, gives 1.575 wu per tick)', () => {
+test('2.5 speedFactor scales the speed (0.45 gives 1.575 wu per tick)', () => {
   const state = trainingAt('knight', -130, 0, { aim: 0 });
   state.fighters[0].speedFactor = 0.45;
   const { dx } = stepDelta(state, only(0, frame({ moveX: -1 })));
   assertClose(dx, -STEP * 0.45, 1e-9, 'dx');
   assertClose(state.fighters[0].vx, -SPEED * 0.45, 1e-6, 'vx');
   const slow = stepDelta(state, only(0, frame({ moveX: -1, attack: true })));
-  assertClose(slow.dx, -STEP * 0.45 * CONFIG.fighter.swingMoveFactor, 1e-9, 'speedFactor and the swing factor multiply');
+  assertClose(slow.dx, -STEP * 0.45 * CONFIG.kits.knight.swing.moveFactor, 1e-9, 'speedFactor and the swing factor multiply');
 });
 
 test('6.2 step reads moveSpeed and swingMoveFactor from the fighter record', () => {
@@ -187,13 +185,13 @@ test('6.2 step reads moveSpeed and swingMoveFactor from the fighter record', () 
   assertClose(swinging.dy, (120 / CONFIG.tickRate) * 0.2, 1e-9, 'step while winding up');
 });
 
-test('2.3 both classes move identically: same path for the same inputs', () => {
+test('2.3 both classes walk identically: same path for the same inputs', () => {
   const paths = ['knight', 'barbarian'].map((classId) => {
     const state = trainingAt(classId, -150, 40, { aim: 2 });
     const path = [];
     for (let tick = 1; tick <= 120; tick += 1) {
       const a = tick * 0.21;
-      runTicks(state, 1, only(0, frame({ aim: 2, moveX: Math.cos(a), moveY: Math.sin(a), attack: tick % 50 < 20 })));
+      runTicks(state, 1, only(0, frame({ aim: 2, moveX: Math.cos(a), moveY: Math.sin(a), attack: false })));
       path.push([state.fighters[0].x, state.fighters[0].y, state.fighters[0].vx, state.fighters[0].vy]);
     }
     return path;
@@ -201,18 +199,18 @@ test('2.3 both classes move identically: same path for the same inputs', () => {
   assert.deepStrictEqual(paths[0], paths[1]);
 });
 
-test('2.5 vx, vy record the real displacement: pressed against the fence the fighter has vx = vy = 0 but is still "moving"', () => {
-  const state = trainingAt('knight', -240, 0, { aim: Math.PI });
+test('2.5 vx, vy record the real displacement: pressed against the shore hold the fighter has vx = vy = 0 but is still "moving"', () => {
+  const state = trainingAt('knight', -HOLD + STEP, 0, { aim: Math.PI });
   runTicks(state, 5, only(0, frame({ aim: Math.PI, moveX: -1 })));
   const f = state.fighters[0];
-  assertClose(f.x, -(CONFIG.arena.grassRadius - f.radius), 1e-6, 'x at the fence');
+  assertClose(f.x, -(CONFIG.arena.grassRadius - f.radius), 1e-6, 'x at the shore hold');
   assertClose(f.vx, 0, 1e-6, 'vx');
   assertClose(f.vy, 0, 1e-6, 'vy');
   assert.strictEqual(f.moving, true, 'moving reflects the input, not the displacement');
 });
 
-test('2.5 vx, vy on the tick the fence is reached record only the distance actually covered', () => {
-  const state = trainingAt('knight', -242.5, 0, { aim: Math.PI });
+test('2.5 vx, vy on the tick the shore hold is reached record only the distance actually covered', () => {
+  const state = trainingAt('knight', -HOLD + 1.5, 0, { aim: Math.PI });
   const { dx } = stepDelta(state, only(0, frame({ aim: Math.PI, moveX: -1 })));
   assertClose(dx, -1.5, 1e-6, 'only 1.5 wu were free');
   assertClose(state.fighters[0].vx, -1.5 * CONFIG.tickRate, 1e-4, 'vx');
@@ -243,6 +241,6 @@ test('2.5 in a duel each fighter moves by its own input only', () => {
 
 test('2.5 a single tap does not slow the fighter beyond its windup and active ticks', () => {
   const state = trainingAt('knight', -150, -100, { aim: Math.PI });
-  runTicks(state, 36, only(0, (tick) => ({ ...tapOn([1], Math.PI)(tick), moveY: 1 })));
-  assertClose(state.fighters[0].y, -100 + 15 * SLOW + 21 * STEP, 1e-9, 'y after one full swing');
+  runTicks(state, T.L, only(0, (tick) => ({ ...tapOn([1], Math.PI)(tick), moveY: 1 })));
+  assertClose(state.fighters[0].y, -100 + (T.W + T.A) * KNIGHT_SWING_STEP + T.R * STEP, 1e-9, 'y after one full swing');
 });

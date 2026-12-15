@@ -1,6 +1,6 @@
 import { CONFIG } from '../config.js';
 import { STYLE } from '../render/style.js';
-import { drawArenaBase, drawArenaWater, drawArenaShore, drawFence } from '../render/arena.js';
+import { drawArenaBase, drawArenaWater, drawArenaShore } from '../render/arena.js';
 import { drawFighterShadow, drawFighter, FIGHTER_METRICS } from '../render/capybara.js';
 import { drawDummyShadow, drawDummy, DUMMY_METRICS } from '../render/dummy.js';
 import { taggedBar } from './fx.js';
@@ -36,14 +36,19 @@ function drawBody(ctx, item, shadow) {
   ctx.restore();
 }
 
-function healthBar(ctx, { body, dummy, x, y, tag }) {
-  if (dummy && body.broken) return;
+function healthBar(ctx, item, items, effects) {
+  const { body, dummy, x, y, tag } = item;
+  if (body.inWater || (dummy && body.broken)) return;
   const metrics = dummy ? DUMMY_METRICS : FIGHTER_METRICS;
   const fraction = body.health / body.maxHealth;
   const color = fraction > 0.5 ? ui.good : fraction > 0.25 ? ui.warn : ui.bad;
   ctx.save();
   const bar = tag && taggedBar(x, y, body.id);
   ctx.translate(bar ? bar.x : x, bar ? bar.y : y + metrics.barY);
+  if (!dummy) {
+    const other = items.find(entry => entry !== item);
+    effects?.hud(ctx, item, x < (other?.x ?? 0) ? -1 : 1);
+  }
   ctx.fillStyle = ui.ink;
   ctx.beginPath();
   ctx.roundRect(-23, -5, 46, 10, 5);
@@ -70,7 +75,7 @@ function drawTags(ctx, items, tags) {
   for (const item of items) {
     if (!item.tag) continue;
     const { tag: text, local, body } = item;
-    const bar = taggedBar(item.x, item.y, body.id);
+    const bar = taggedBar(item.x, item.y + item.pose.water * 53, body.id);
     tags.push({ id: body.id, text, x: bar.x, y: bar.y - 19, local });
   }
 
@@ -132,25 +137,29 @@ export function createRenderer(stage, canvas) {
   });
 
   function draw(time, items = empty, effects, alpha) {
+    const shake = effects?.begin(alpha);
+    // Move both cached layers and the live drawing by the same whole backing pixels.
+    const dx = shake ? Math.round(shake.x * canvas.width / STAGE.width) : 0;
+    const dy = shake ? Math.round(shake.y * canvas.height / STAGE.height) : 0;
     ctx.resetTransform();
-    ctx.drawImage(base, 0, 0);
+    if (dx || dy) {
+      ctx.fillStyle = STYLE.palette.arena.meadow;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    ctx.drawImage(base, dx, dy);
     stage.applyWorldTransform(ctx);
+    if (shake) ctx.translate(dx * STAGE.width / canvas.width, dy * STAGE.height / canvas.height);
     drawArenaWater(ctx, arena, time);
+    ctx.save();
     ctx.resetTransform();
-    ctx.drawImage(shore, shoreX, 0);
-    stage.applyWorldTransform(ctx);
+    ctx.drawImage(shore, shoreX + dx, dy);
+    ctx.restore();
 
     for (const item of items) drawBody(ctx, item, true);
-    effects?.ground(ctx, items);
+    effects?.ground(ctx, items, alpha);
     items.sort(depth);
-    let from = -Infinity;
-    for (const item of items) {
-      drawFence(ctx, arena, from, item.y);
-      drawBody(ctx, item, false);
-      from = item.y;
-    }
-    drawFence(ctx, arena, from, Infinity);
-    for (const item of items) healthBar(ctx, item);
+    for (const item of items) drawBody(ctx, item, false);
+    for (const item of items) healthBar(ctx, item, items, effects);
     if (items.some(item => item.tag)) drawTags(ctx, items, tags);
     else tags.length = 0;
     effects?.foreground(ctx, alpha);

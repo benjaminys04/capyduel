@@ -3,7 +3,7 @@ import { clamp } from '../core/math.js';
 import { ticks } from '../core/sim.js';
 import { STYLE } from '../render/style.js';
 
-const activeTicks = ticks(CONFIG.swing.active);
+const plungeTicks = ticks(CONFIG.water.plungeTime);
 const flashTicks = ticks(CONFIG.hit.flashTime);
 const reactTicks = ticks(CONFIG.hit.reactTime);
 const defeatTicks = ticks(STYLE.anim.defeatTime);
@@ -14,7 +14,7 @@ const spawnTicks = ticks(STYLE.anim.dummySpawnTime);
 const moveStep = 1 / (0.1 * CONFIG.tickRate);
 
 function swingPose(fighter, alpha, result) {
-  const { swing, windupTicks, swingTicks } = fighter;
+  const { swing, windupTicks, activeTicks, swingTicks } = fighter;
   if (swing.phase === 'ready') return null;
   let start = 0;
   let length = windupTicks;
@@ -47,8 +47,17 @@ function fighterPose(item, tick, alpha) {
     pose.swing.t = clamp((elapsed - item.firstSeen) / (body.windupTicks - item.firstSeen));
   }
   pose.hit = clamp((Math.max(body.hitReactLeft, item.reactLeft) - alpha) / reactTicks);
-  pose.defeat = body.alive ? 0 : clamp((tick + alpha - body.defeatedAtTick) / defeatTicks);
-  pose.telegraph = body.isBot && pose.swing?.phase === 'windup' ? pose.swing.t : 0;
+  const sinceDefeat = tick + alpha - body.defeatedAtTick;
+  pose.defeat = body.alive || body.inWater ? 0 : clamp(sinceDefeat / defeatTicks);
+  pose.water = body.inWater ? clamp(sinceDefeat / plungeTicks) : 0;
+  pose.roll = body.roll.active ? item.roll : null;
+  if (pose.roll) {
+    pose.roll.t = clamp((body.roll.elapsed + alpha) / body.rollTicks);
+    pose.roll.angle = body.roll.angle;
+  }
+  const { combo } = CONFIG.kits[body.classId];
+  pose.charge = combo ? clamp(body.streak / (combo.hits - 1)) : 0;
+  pose.telegraph = 0;
 }
 
 function dummyPose({ body, pose }, tick, alpha) {
@@ -62,7 +71,7 @@ function track(body) {
   const dummy = body.id === 'dummy';
   const pose = dummy ? {} : { facing: Math.cos(body.aim) < 0 ? -1 : 1 };
   return {
-    body, dummy, pose, swing: {},
+    body, dummy, pose, swing: {}, roll: {},
     x: body.x, y: body.y, lastX: body.x, lastY: body.y, dx: 0, dy: 0,
     previousMove: 0, move: 0, cycle: 0, stride: 0, flashLeft: 0, reactLeft: 0,
   };

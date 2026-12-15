@@ -1,5 +1,5 @@
 // Rules that SPEC.md gained after the first review round, in sections 2.6, 2.10 and 6.2: neutralInput with a null
-// aim, swingLength and R = max(0, ...), no Math.hypot, the createDuel argument checks, default names, and one read
+// aim, swingTiming and R = max(0, ...), no Math.hypot, the createDuel argument checks, default names, and one read
 // per frame field. Written from the spec by the reviewer of the unit tests (logs/T1-gaps.md), independent of the
 // implementer. Tests marked [new rule] failed on the simulation as it was before the fix round.
 
@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CONFIG } from '../../src/config.js';
 import * as sim from '../../src/core/sim.js';
-import { altConfig, frame, holdAttack, ofType, ticksOf, timing, trainingAt } from './helpers.js';
+import { altConfig, hitSeries, frame, holdAttack, ofType, ticksOf, timing, trainingAt } from './helpers.js';
 
 const { createDuel, createTraining, neutralInput, step, ticks } = sim;
 const PAIR = [{ classId: 'knight' }, { classId: 'barbarian' }];
@@ -15,8 +15,8 @@ const PAIR = [{ classId: 'knight' }, { classId: 'barbarian' }];
 // ---- 6.2 neutralInput: aim null → tests/unit/00-api-state.test.js ---------------------------------------------------
 // Replaces the two tests there that still expect aim: 0.
 
-test('[new rule] 6.2 neutralInput returns { moveX: 0, moveY: 0, aim: null, attack: false }', () => {
-  assert.deepStrictEqual(neutralInput(), { moveX: 0, moveY: 0, aim: null, attack: false });
+test('[new rule] 6.2 neutralInput returns { moveX: 0, moveY: 0, aim: null, attack: false, roll: false }', () => {
+  assert.deepStrictEqual(neutralInput(), { moveX: 0, moveY: 0, aim: null, attack: false, roll: false });
 });
 
 test('[new rule] 6.2 a null aim keeps the facing: stepping with neutralInput() does not turn a fighter, live or in the countdown', () => {
@@ -31,37 +31,33 @@ test('[new rule] 6.2 a null aim keeps the facing: stepping with neutralInput() d
   assert.deepStrictEqual(duel.fighters.map((f) => f.aim), [0, Math.PI], 'both keep their spawn aim');
 });
 
-// ---- 2.6 swingLength and R = max(0, C − W − A) → tests/unit/03-swing-timing.test.js and 17-config-driven.test.js ---
+// ---- 2.6 swingTiming and R = max(0, C − W − A) → tests/unit/03-swing-timing.test.js and 17-config-driven.test.js ---
 
-test('[new rule] 2.6 swingLength(windupTicks, config) computes W + A + R: 36 for a player, 63 for the bot windup', () => {
-  assert.equal(typeof sim.swingLength, 'function', 'sim.js must export swingLength');
-  assert.equal(sim.swingLength(ticks(CONFIG.swing.windup), CONFIG), 36);
-  assert.equal(sim.swingLength(ticks(CONFIG.bot.windup), CONFIG), 63);
-  assert.equal(sim.swingLength(20, CONFIG), 20 + 6 + 21);
+test('K1 swingTiming returns the kit durations in ticks', () => {
+  for (const id of Object.keys(CONFIG.kits)) {
+    const { W, A, L } = timing(CONFIG, id);
+    assert.deepEqual(sim.swingTiming(id), { windup: W, active: A, length: L });
+  }
 });
 
-test('[new rule] 2.6 swingLength never lets R go below 0: with a 12-tick cooldown it returns W + A (config copy)', () => {
-  assert.equal(typeof sim.swingLength, 'function', 'sim.js must export swingLength');
-  const config = altConfig((c) => {
-    c.swing.cooldown = 0.2; // 12 ticks, shorter than windup 9 + active 6
-  });
-  assert.equal(sim.swingLength(9, config), 15);
-  assert.equal(sim.swingLength(36, config), 42);
-  const exact = altConfig((c) => {
-    c.swing.cooldown = 0.25; // 15 ticks: R is exactly 0
-  });
-  assert.equal(sim.swingLength(9, exact), 15);
+test('2.6 zero recovery for shorter and exactly equal cooldown', () => {
+  for (const id of Object.keys(CONFIG.kits)) {
+    const { W, A } = timing(CONFIG, id);
+    for (const length of [W + A - 1, W + A]) {
+      const config = altConfig(c => { c.kits[id].swing.cooldown = length / c.tickRate; });
+      assert.equal(sim.swingTiming(id, config).length, W + A);
+    }
+  }
 });
 
-test('[new rule] 2.6 fighter.swingTicks always comes from swingLength, in training and in a duel, for several config copies', () => {
-  assert.equal(typeof sim.swingLength, 'function', 'sim.js must export swingLength');
+test('K1 fighter timing comes from swingTiming in training and a duel', () => {
   const copies = [
     CONFIG,
-    altConfig((c) => { c.swing.cooldown = 0.2; }),
-    altConfig((c) => { c.swing.cooldown = 0.1; }),
-    altConfig((c) => { c.swing.cooldown = 1.2; c.swing.windup = 0.3; }),
-    altConfig((c) => { c.swing.active = 0.4; }),
-    altConfig((c) => { c.tickRate = 120; c.swing.cooldown = 0.2; }),
+    altConfig((c) => { c.kits.knight.swing.cooldown = 0.2; }),
+    altConfig((c) => { c.kits.knight.swing.cooldown = 0.1; }),
+    altConfig((c) => { c.kits.knight.swing.cooldown = 1.2; c.kits.knight.swing.windup = 0.3; }),
+    altConfig((c) => { c.kits.knight.swing.active = 0.4; }),
+    altConfig((c) => { c.tickRate = 120; c.kits.knight.swing.cooldown = 0.2; }),
   ];
   for (const config of copies) {
     const fighters = [
@@ -69,47 +65,33 @@ test('[new rule] 2.6 fighter.swingTicks always comes from swingLength, in traini
       ...createDuel({ fighters: PAIR, countdown: 0 }, config).fighters,
     ];
     for (const fighter of fighters) {
-      assert.equal(fighter.swingTicks, sim.swingLength(fighter.windupTicks, config));
-      assert.ok(fighter.swingTicks >= fighter.windupTicks + ticks(config.swing.active, config), 'never shorter than windup + hit window');
+      assert.deepEqual({ windup: fighter.windupTicks, active: fighter.activeTicks, length: fighter.swingTicks },
+        sim.swingTiming(fighter.classId, config));
+      assert.ok(fighter.swingTicks >= fighter.windupTicks + fighter.activeTicks);
     }
   }
 });
 
-test('[new rule] 2.6 a cooldown shorter than windup + hit window: the swing runs its whole windup and whole hit window and has no recover (config copy, 12-tick cooldown)', () => {
-  const config = altConfig((c) => {
-    c.swing.cooldown = 0.2;
+for (const id of Object.keys(CONFIG.kits)) {
+  test('2.6 ' + id + ' with cooldown shorter than windup still gets a whole hit window and no recovery', () => {
+    const config = altConfig(c => { c.kits[id].swing.cooldown = 1 / c.tickRate; });
+    const { W, A, L } = timing(config, id);
+    assert.equal(L, W + A);
+    const state = trainingAt(id, -60, 0, { config });
+    const events = [];
+    for (let i = 0; i < L * 3; i++) {
+      events.push(...step(state, [holdAttack()], config));
+      assert.equal(state.fighters[0].swing.phase, i % L < W ? 'windup' : 'active');
+    }
+    assert.deepEqual(ticksOf(events, 'swing'), [1, 1 + L, 1 + 2 * L]);
+    assert.deepEqual(ofType(events, 'hit').map(h => [h.tick, h.damage]),
+      hitSeries(id, 0, config).slice(0, 3).map(h => [h.tick, h.damage]));
   });
-  const state = trainingAt('knight', -60, 0, { config });
-  assert.equal(state.fighters[0].windupTicks, 9);
-  assert.equal(state.fighters[0].swingTicks, 15);
-  const events = [];
-  const phases = [];
-  for (let tick = 1; tick <= 45; tick += 1) {
-    events.push(...step(state, { 0: holdAttack(0) }, config));
-    phases.push(state.fighters[0].swing.phase);
-  }
-  const expected = [];
-  for (let tick = 1; tick <= 45; tick += 1) expected.push((tick - 1) % 15 < 9 ? 'windup' : 'active');
-  assert.deepStrictEqual(phases, expected, '9 windup ticks, 6 active ticks, never "recover"');
-  assert.deepStrictEqual(ticksOf(events, 'swing'), [1, 16, 31]);
-  assert.deepStrictEqual(ticksOf(events, 'hit'), [10, 25, 40]);
-});
-
-test('[new rule] 2.6 a swing can always hit: with a cooldown shorter than the windup itself the hit window still opens (config copy, 6-tick cooldown)', () => {
-  const config = altConfig((c) => {
-    c.swing.cooldown = 0.1;
-  });
-  assert.equal(timing(config).C, 6);
-  const state = trainingAt('barbarian', -60, 0, { config });
-  const events = [];
-  for (let tick = 1; tick <= 40; tick += 1) events.push(...step(state, { 0: holdAttack(0) }, config));
-  assert.deepStrictEqual(ticksOf(events, 'swing'), [1, 16, 31]);
-  assert.deepStrictEqual(ofType(events, 'hit').map((h) => [h.tick, h.damage]), [[10, 15], [25, 15], [40, 15]]);
-});
+}
 
 // ---- 2.10 no Math.hypot → tests/unit/16-determinism-plain-state.test.js (next to the Math.random test) --------------
 
-test('[new rule] 2.10 the simulation never calls Math.hypot: creation, movement, bodies, the fence, hits and arcHit', () => {
+test('[new rule] 2.10 the simulation never calls Math.hypot: creation, movement, bodies, the shore hold, hits and arcHit', () => {
   const original = Math.hypot;
   let calls = 0;
   const seen = { swing: 0, hit: 0, defeat: 0 };
@@ -118,20 +100,20 @@ test('[new rule] 2.10 the simulation never calls Math.hypot: creation, movement,
     return original(...args);
   };
   try {
-    // Training: walk into the dummy while swinging, then run along the fence with an over-long move vector.
+    // Training: walk into the dummy while swinging, then run along the shore hold with an over-long move vector.
     const training = createTraining({ classId: 'knight' });
     for (let tick = 1; tick <= 400; tick += 1) {
       const input = tick <= 150 ? { moveX: 1, moveY: 0.2, aim: 0, attack: true } : { moveX: 3, moveY: -4, aim: 2, attack: tick % 50 === 0 };
       for (const e of step(training, { 0: input })) if (e.type in seen) seen[e.type] += 1;
     }
-    // Duel: both walk into each other and trade blows until one falls, then the survivor walks to the fence.
+    // Duel: both walk into each other and trade blows until one falls, then the survivor walks to the shore hold.
     const duel = createDuel({ fighters: [{ classId: 'barbarian' }, { classId: 'barbarian' }], countdown: 0 });
     for (let tick = 1; tick <= 500; tick += 1) {
       const inputs = { 0: { moveX: 1, moveY: 0, aim: 0, attack: true }, 1: { moveX: -1, moveY: 0, aim: Math.PI, attack: tick > 20 } };
       for (const e of step(duel, inputs)) if (e.type in seen) seen[e.type] += 1;
     }
-    sim.arcHit({ x: 0, y: 0, swing: { angle: 0 } }, { x: 50, y: 10, radius: 22 });
-    sim.arcHit({ x: 0, y: 0, swing: { angle: 0 } }, { x: 10, y: 0, radius: 22 });
+    sim.arcHit({ classId: 'knight', x: 0, y: 0, swing: { angle: 0 } }, { x: 50, y: 10, radius: 22 });
+    sim.arcHit({ classId: 'knight', x: 0, y: 0, swing: { angle: 0 } }, { x: 10, y: 0, radius: 22 });
   } finally {
     Math.hypot = original;
   }
@@ -213,16 +195,16 @@ test('6.2 a name that is a string is kept as it is, the empty string included', 
 
 // ---- 6.2 "step reads each field of a frame once" → tests/unit/15-input-sanitising.test.js --------------------------
 
-// A frame whose four fields are getters. answers[field] is the list of values returned on the first, second, …
+// A frame whose five fields are getters. answers[field] is the list of values returned on the first, second, …
 // read (the last one repeats); reads[field] counts the reads.
 function countingFrame(answers) {
-  const reads = { moveX: 0, moveY: 0, aim: 0, attack: 0 };
+  const reads = { moveX: 0, moveY: 0, aim: 0, attack: 0, roll: 0 };
   const input = {};
   for (const field of Object.keys(reads)) {
     Object.defineProperty(input, field, {
       enumerable: true,
       get() {
-        const list = answers[field];
+        const list = answers[field] ?? [false, true];
         const value = list[Math.min(reads[field], list.length - 1)];
         reads[field] += 1;
         return value;
@@ -241,7 +223,7 @@ for (const [label, answers] of [
     const state = createTraining({ classId: 'knight' });
     const { input, reads } = countingFrame(answers);
     step(state, { 0: input });
-    assert.deepStrictEqual(reads, { moveX: 1, moveY: 1, aim: 1, attack: 1 });
+    assert.deepStrictEqual(reads, { moveX: 1, moveY: 1, aim: 1, attack: 1, roll: 1 });
   });
 
   test(`[new rule] 6.2 step reads no field of a frame twice on a countdown tick (${label})`, () => {
@@ -250,6 +232,7 @@ for (const [label, answers] of [
     step(state, { 0: input });
     assert.equal(reads.aim, 1, 'aim');
     assert.equal(reads.attack, 1, 'attack');
+    assert.equal(reads.roll, 1, 'roll');
     assert.ok(reads.moveX <= 1 && reads.moveY <= 1, `move fields: ${JSON.stringify(reads)}`);
   });
 }
@@ -266,7 +249,7 @@ test('[new rule] 6.2 one read per field: a field that answers differently on a s
   assert.deepStrictEqual(events.map((e) => e.type), ['swing'], 'attack 1 was read once and counts');
   assert.strictEqual(events[0].angle, 0.5);
   assert.strictEqual(fighter.aim, 0.5);
-  assert.ok(Math.abs(fighter.x - (x + (CONFIG.fighter.moveSpeed * CONFIG.fighter.swingMoveFactor) / CONFIG.tickRate)) < 1e-9, `x = ${fighter.x}`);
+  assert.ok(Math.abs(fighter.x - (x + (CONFIG.fighter.moveSpeed * CONFIG.kits.knight.swing.moveFactor) / CONFIG.tickRate)) < 1e-9, `x = ${fighter.x}`);
   assert.strictEqual(fighter.y, y);
   assert.strictEqual(fighter.attackHeld, true);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(state)), state, 'no NaN reached the state');

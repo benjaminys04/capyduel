@@ -1,4 +1,4 @@
-// Topic 8: solid bodies and the fence (SPEC 2.1, 2.5 "Bodies").
+// Topic 8: solid bodies and the shore hold (SPEC 2.1, 2.5 "Bodies").
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,6 +9,7 @@ import {
   dist,
   duelAt,
   frame,
+  hitSeries,
   holdAttack,
   only,
   placeFighter,
@@ -22,37 +23,36 @@ import {
 
 const T = timing();
 const R = CONFIG.fighter.radius;
-const FENCE = CONFIG.arena.grassRadius - R; // 244: the largest |position| of a living fighter
+const HOLD = CONFIG.arena.grassRadius - R;
 const DUMMY_CONTACT = R + CONFIG.training.dummy.radius; // 48
 const FIGHTER_CONTACT = 2 * R; // 52
 const STEP = CONFIG.fighter.moveSpeed / CONFIG.tickRate;
 
-test('2.1 / 2.5 the limits are 244 wu from the centre, 48 wu from the dummy and 52 wu between fighters', () => {
-  assert.equal(FENCE, 244);
+test('2.1 / 2.5 contact distances are 48 wu from the dummy and 52 wu between fighters', () => {
   assert.equal(DUMMY_CONTACT, 48);
   assert.equal(FIGHTER_CONTACT, 52);
 });
 
-// ---- fence ------------------------------------------------------------------------------------
+// ---- shore hold ------------------------------------------------------------------------------------
 
-test('2.1 a fighter walking straight out ends exactly on the fence limit (244) in twelve directions', () => {
-  for (let k = 0; k < 12; k += 1) {
-    const angle = (k * Math.PI) / 6 + 0.1;
+test('K4 2.1 a fighter walking straight out ends exactly on the shore hold limit in sixteen directions over three seconds', () => {
+  for (let k = 0; k < 16; k += 1) {
+    const angle = (k * Math.PI) / 8 + 0.1;
     const ux = Math.cos(angle);
     const uy = Math.sin(angle);
     const state = trainingAt('knight', 100 * ux, 100 * uy, { aim: angle });
-    for (let tick = 1; tick <= 80; tick += 1) {
+    for (let tick = 1; tick <= CONFIG.tickRate * 3; tick += 1) {
       runTicks(state, 1, only(0, frame({ aim: angle, moveX: ux, moveY: uy })));
-      assert.ok(radial(state.fighters[0]) <= FENCE + EPS, `direction ${k}: beyond the fence on tick ${tick}`);
+      assert.ok(radial(state.fighters[0]) <= HOLD + EPS, `direction ${k}: beyond the shore hold on tick ${tick}`);
     }
     const f = state.fighters[0];
-    assertClose(radial(f), FENCE, EPS, `direction ${k}: distance from the centre`);
-    assertClose(f.x, FENCE * ux, EPS, `direction ${k}: x`);
-    assertClose(f.y, FENCE * uy, EPS, `direction ${k}: y`);
+    assertClose(radial(f), HOLD, EPS, `direction ${k}: distance from the centre`);
+    assertClose(f.x, HOLD * ux, EPS, `direction ${k}: x`);
+    assertClose(f.y, HOLD * uy, EPS, `direction ${k}: y`);
   }
 });
 
-test('2.1 held toward the fence from the spawn in seven key directions the fighter ends on the limit and never passes it', () => {
+test('2.1 held toward the shore hold from the spawn in seven key directions the fighter ends on the limit and never passes it', () => {
   // Moving right from the spawn runs head-on into the dummy; that case is tested below.
   const directions = [
     [-1, 0],
@@ -67,31 +67,42 @@ test('2.1 held toward the fence from the spawn in seven key directions the fight
     const state = trainingAt('knight', CONFIG.training.playerSpawn.x, CONFIG.training.playerSpawn.y, { aim: 0 });
     for (let tick = 1; tick <= 300; tick += 1) {
       runTicks(state, 1, only(0, frame({ moveX: mx, moveY: my })));
-      assert.ok(radial(state.fighters[0]) <= FENCE + EPS, `(${mx}, ${my}): beyond the fence on tick ${tick}`);
+      assert.ok(radial(state.fighters[0]) <= HOLD + EPS, `(${mx}, ${my}): beyond the shore hold on tick ${tick}`);
     }
-    assertClose(radial(state.fighters[0]), FENCE, EPS, `(${mx}, ${my}): final distance from the centre`);
+    assertClose(radial(state.fighters[0]), HOLD, EPS, `(${mx}, ${my}): final distance from the centre`);
   }
 });
 
-test('2.1 the fence stops a fighter at the same limit whatever its speed along the fence (sliding keeps |position| = 244)', () => {
-  const state = trainingAt('barbarian', 0, 240, { aim: 0 });
+test('2.1 the shore hold stops a fighter at the same limit whatever its speed along the shore hold', () => {
+  const state = trainingAt('barbarian', 0, HOLD - STEP, { aim: 0 });
   for (let tick = 1; tick <= 200; tick += 1) {
     runTicks(state, 1, only(0, frame({ moveX: 1, moveY: 0.4 })));
-    assert.ok(radial(state.fighters[0]) <= FENCE + EPS, `beyond the fence on tick ${tick}`);
+    assert.ok(radial(state.fighters[0]) <= HOLD + EPS, `beyond the shore hold on tick ${tick}`);
   }
-  assertClose(radial(state.fighters[0]), FENCE, EPS, 'final distance from the centre');
+  assertClose(radial(state.fighters[0]), HOLD, EPS, 'final distance from the centre');
 });
 
-test('2.1 a fighter placed outside the limit is brought back inside by the next tick', () => {
-  // SPEC 2.5 clamps along the line from the arena centre through the fighter.
-  const state = trainingAt('knight', 0, -260, { aim: 0 });
-  runTicks(state, 1, only(0, frame()));
-  assertClose(radial(state.fighters[0]), FENCE, EPS, 'distance from the centre');
-  assertClose(state.fighters[0].x, 0, EPS, 'x');
-  assertClose(state.fighters[0].y, -FENCE, EPS, 'y');
+test('K4 2.5 between the hold and shore only inward movement can change the hold', () => {
+  const r = (HOLD + CONFIG.arena.grassRadius) / 2;
+  const state = trainingAt('knight', 0, -r);
+  const f = state.fighters[0];
+  runTicks(state, 1);
+  assert.equal(f.y, -r);
+  for (let i = 0; i < CONFIG.tickRate; i++) {
+    runTicks(state, 1, [{ moveY: -1 }]);
+    assertClose(radial(f), r);
+  }
+  runTicks(state, 1, [{ moveY: 1 }]);
+  assertClose(radial(f), r - STEP);
+  runTicks(state, 1, [{ moveY: -1 }]);
+  assertClose(radial(f), r - STEP);
+  runTicks(state, Math.ceil(R / STEP), [{ moveY: 1 }]);
+  assert.ok(radial(f) < HOLD);
+  runTicks(state, CONFIG.tickRate, [{ moveY: -1 }]);
+  assertClose(radial(f), HOLD);
 });
 
-test('2.1 / 6.2 the fence limit uses the radius stored on the fighter: radius 40 stops at 230', () => {
+test('2.1 / 6.2 the shore hold limit uses the radius stored on the fighter', () => {
   const state = trainingAt('knight', -150, 0, { aim: Math.PI });
   state.fighters[0].radius = 40;
   runTicks(state, 80, only(0, frame({ aim: Math.PI, moveX: -1 })));
@@ -159,9 +170,9 @@ test('2.5 a fighter whose centre coincides with the dummy is pushed toward −x'
 
 test('2.9 the dummy stays solid while it is broken', () => {
   const state = trainingAt('barbarian', -80, 0);
-  runToTick(state, 226, only(0, holdAttack(0)));
+  runToTick(state, hitSeries('barbarian').at(-1).tick, only(0, holdAttack(0)));
   assert.equal(state.dummy.broken, true);
-  for (let tick = 227; tick <= 290; tick += 1) {
+  for (let tick = 1; tick < T.RESET; tick += 1) {
     runTicks(state, 1, only(0, frame({ moveX: 1 })));
     assert.equal(state.dummy.broken, true);
     assert.ok(dist(state.fighters[0], state.dummy) >= DUMMY_CONTACT - EPS, `inside the broken dummy on tick ${tick}`);
@@ -199,14 +210,14 @@ test('2.5 a walking fighter pushes a standing one: each takes half of the overla
   }
 });
 
-test('2.5 two fighters meeting at an angle never overlap (away from the fence)', () => {
+test('2.5 two fighters meeting at an angle never overlap (away from the shore hold)', () => {
   const state = duelAt('knight', 'barbarian', { ax: -80, ay: -60, bx: 80, by: -50 });
   let checked = 0;
   let touching = 0;
   for (let tick = 1; tick <= 150; tick += 1) {
     runTicks(state, 1, { 0: frame({ aim: 0, moveX: 1, moveY: 0.6 }), 1: frame({ aim: Math.PI, moveX: -1, moveY: 0.5 }) });
-    // Near the fence a small overlap may remain (2.5: "under 1 wu"), so the exact check stops before it.
-    if (radial(state.fighters[0]) > FENCE - 8 || radial(state.fighters[1]) > FENCE - 8) break;
+    // Near the shore hold a small overlap may remain (2.5: "under 1 wu"), so the exact check stops before it.
+    if (radial(state.fighters[0]) > HOLD - 8 || radial(state.fighters[1]) > HOLD - 8) break;
     checked += 1;
     assert.ok(
       dist(state.fighters[0], state.fighters[1]) >= FIGHTER_CONTACT - EPS,
@@ -239,18 +250,19 @@ test('2.5 fighters with coincident centres separate along x: the lower id toward
   assertClose(state.fighters[1].y, 50, EPS, 'fighter 1 y');
 });
 
-test('2.5 a fighter pushed into the fence by another stays inside the limit; the remaining overlap is under 1 wu', () => {
-  const state = duelAt('knight', 'knight', { ax: 150, bx: 210 });
+test('K4 2.5 a fighter pushed into the shore hold by another stays inside the limit; the remaining overlap is under 1 wu', () => {
+  const bx = HOLD - R;
+  const state = duelAt('knight', 'knight', { ax: bx - FIGHTER_CONTACT - STEP, bx });
   for (let tick = 1; tick <= 120; tick += 1) {
     runTicks(state, 1, { 0: frame({ aim: 0, moveX: 1 }) });
-    assert.ok(radial(state.fighters[0]) <= FENCE + EPS, `fighter 0 beyond the fence on tick ${tick}`);
-    assert.ok(radial(state.fighters[1]) <= FENCE + EPS, `fighter 1 beyond the fence on tick ${tick}`);
+    assert.ok(radial(state.fighters[0]) <= HOLD + EPS, `fighter 0 beyond the shore hold on tick ${tick}`);
+    assert.ok(radial(state.fighters[1]) <= HOLD + EPS, `fighter 1 beyond the shore hold on tick ${tick}`);
     assert.ok(
       dist(state.fighters[0], state.fighters[1]) > FIGHTER_CONTACT - 1,
       `overlap of 1 wu or more on tick ${tick}: ${dist(state.fighters[0], state.fighters[1])}`,
     );
   }
-  assertClose(state.fighters[1].x, FENCE, EPS, 'the pushed fighter is pinned on the fence');
+  assertClose(state.fighters[1].x, HOLD, EPS, 'the pushed fighter is pinned on the shore hold');
 });
 
 test('2.5 / 6.2 fighter contact uses the radii stored on the fighters: 26 + 40 keeps them 66 wu apart', () => {
@@ -268,7 +280,7 @@ test('2.5 / 6.2 fighter contact uses the radii stored on the fighters: 26 + 40 k
 test('2.5 a defeated fighter is not solid and does not move: the survivor walks straight through it', () => {
   const state = duelAt('barbarian', 'barbarian');
   state.fighters[1].health = 10;
-  runTicks(state, 1 + T.W, only(0, tapOn([1], 0)));
+  runTicks(state, 1 + state.fighters[0].windupTicks, only(0, tapOn([1], 0)));
   assert.equal(state.fighters[1].alive, false);
   const corpse = { x: state.fighters[1].x, y: state.fighters[1].y };
   assertClose(corpse.x, 40, EPS, 'the defeated fighter was not displaced');
@@ -285,7 +297,7 @@ test('2.5 a defeated fighter is not solid and does not move: the survivor walks 
 test('2.5 a defeated fighter is not pushed by the survivor and does not push it', () => {
   const state = duelAt('barbarian', 'barbarian');
   state.fighters[1].health = 10;
-  runTicks(state, 1 + T.W, only(0, tapOn([1], 0)));
+  runTicks(state, 1 + state.fighters[0].windupTicks, only(0, tapOn([1], 0)));
   const corpse = { x: state.fighters[1].x, y: state.fighters[1].y };
   placeFighter(state, 0, corpse.x - 5, corpse.y);
   runTicks(state, 1, {});
@@ -295,17 +307,17 @@ test('2.5 a defeated fighter is not pushed by the survivor and does not push it'
 
 // ---- the four passes --------------------------------------------------------------------------
 
-test('2.5 the overlap pass runs exactly 4 times per tick: pushing a fighter that leans on the fence leaves one sixteenth of the overlap', () => {
-  // Fighter 1 stands on the fence limit (244, 0). Fighter 0 touches it at (192, 0) and walks 3.5 wu into it.
-  // Pass 1 splits the 3.5 wu overlap (1.75 each) and its clamp puts fighter 1 back on 244, so 1.75 wu is left.
+test('2.5 the overlap pass runs exactly 4 times per tick: pushing a fighter that leans on the shore hold leaves one sixteenth of the overlap', () => {
+  // Fighter 1 stands on the shore hold limit. Fighter 0 touches it and walks 3.5 wu into it.
+  // Pass 1 splits the 3.5 wu overlap (1.75 each) and its clamp puts fighter 1 back on the hold, so 1.75 wu is left.
   // Every further pass halves what is left: 0.875, 0.4375 and, after the fourth pass, 0.21875 wu.
-  const state = duelAt('knight', 'knight', { ax: FENCE - FIGHTER_CONTACT, ay: 0, bx: FENCE, by: 0 });
+  const state = duelAt('knight', 'knight', { ax: HOLD - FIGHTER_CONTACT, ay: 0, bx: HOLD, by: 0 });
   const inputs = { 0: frame({ aim: 0, moveX: 1 }), 1: frame({ aim: Math.PI }) };
   runTicks(state, 1, inputs);
   const left = STEP / 2 ** 4;
   assert.equal(left, 0.21875);
-  assertClose(state.fighters[1].x, FENCE, 1e-9, 'fighter 1 x (the fence clamp is exact after the last pass)');
-  assertClose(state.fighters[0].x, FENCE - FIGHTER_CONTACT + left, 1e-9, 'fighter 0 x');
+  assertClose(state.fighters[1].x, HOLD, 1e-9, 'fighter 1 x (the shore hold clamp is exact after the last pass)');
+  assertClose(state.fighters[0].x, HOLD - FIGHTER_CONTACT + left, 1e-9, 'fighter 0 x');
   assertClose(FIGHTER_CONTACT - dist(state.fighters[0], state.fighters[1]), left, 1e-9, 'overlap left after the fourth pass');
   assertClose(state.fighters[0].y, 0, 0, 'fighter 0 y');
   assertClose(state.fighters[1].y, 0, 0, 'fighter 1 y');
@@ -314,11 +326,11 @@ test('2.5 the overlap pass runs exactly 4 times per tick: pushing a fighter that
   runTicks(state, 1, inputs);
   const left2 = (STEP + left) / 2 ** 4;
   assert.equal(left2, 0.232421875);
-  assertClose(state.fighters[0].x, FENCE - FIGHTER_CONTACT + left2, 1e-9, 'fighter 0 x after the second tick');
-  assertClose(state.fighters[1].x, FENCE, 1e-9, 'fighter 1 x after the second tick');
+  assertClose(state.fighters[0].x, HOLD - FIGHTER_CONTACT + left2, 1e-9, 'fighter 0 x after the second tick');
+  assertClose(state.fighters[1].x, HOLD, 1e-9, 'fighter 1 x after the second tick');
 });
 
-test('2.5 the four passes at an angle: a fighter pushed against the fence off the axes matches the rules of 2.5 replayed by hand', () => {
+test('2.5 the four passes at an angle: a fighter pushed against the shore hold off the axes matches the rules of 2.5 replayed by hand', () => {
   // The three rules of one pass for two fighters (no dummy in a duel), written out from the spec and run 4 times.
   const reference = (a, b) => {
     for (let pass = 0; pass < 4; pass += 1) {
@@ -334,15 +346,16 @@ test('2.5 the four passes at an angle: a fighter pushed against the fence off th
       }
       for (const f of [a, b]) {
         const r = Math.hypot(f.x, f.y);
-        if (r > FENCE) {
-          f.x *= FENCE / r;
-          f.y *= FENCE / r;
+        if (r > HOLD) {
+          f.x *= HOLD / r;
+          f.y *= HOLD / r;
         }
       }
     }
   };
-  const state = duelAt('knight', 'knight', { ax: 110, ay: 150, bx: 146.4, by: 195.2 });
-  assertClose(radial(state.fighters[1]), FENCE, 1e-9, 'fighter 1 starts on the fence limit');
+  const bx = HOLD * 0.6, by = HOLD * 0.8;
+  const state = duelAt('knight', 'knight', { ax: bx - 36, ay: by - 45, bx, by });
+  assertClose(radial(state.fighters[1]), HOLD, 1e-9, 'fighter 1 starts on the shore hold limit');
   for (let tick = 1; tick <= 12; tick += 1) {
     const a = { x: state.fighters[0].x + STEP * 0.8, y: state.fighters[0].y + STEP * 0.6 };
     const b = { x: state.fighters[1].x, y: state.fighters[1].y };
@@ -352,18 +365,18 @@ test('2.5 the four passes at an angle: a fighter pushed against the fence off th
     assertClose(state.fighters[0].y, a.y, 1e-9, `fighter 0 y on tick ${tick}`);
     assertClose(state.fighters[1].x, b.x, 1e-9, `fighter 1 x on tick ${tick}`);
     assertClose(state.fighters[1].y, b.y, 1e-9, `fighter 1 y on tick ${tick}`);
-    assert.ok(radial(state.fighters[1]) <= FENCE + EPS);
-    assert.ok(FIGHTER_CONTACT - dist(state.fighters[0], state.fighters[1]) < 1, 'the overlap left at the fence stays under 1 wu');
+    assert.ok(radial(state.fighters[1]) <= HOLD + EPS);
+    assert.ok(FIGHTER_CONTACT - dist(state.fighters[0], state.fighters[1]) < 1, 'the overlap left at the shore hold stays under 1 wu');
   }
 });
 
 // ---- slow approaches (the rules hold within 1e-6 wu, SPEC 1) -----------------------------------
 
-test('2.1 the fence limit holds for a slow approach: a 0.0035 wu step across the limit is clamped back onto it', () => {
-  const state = trainingAt('knight', -(FENCE - 0.001), 0, { aim: Math.PI });
+test('2.1 the shore hold limit holds for a slow approach: a 0.0035 wu step across the limit is clamped back onto it', () => {
+  const state = trainingAt('knight', -(HOLD - 0.001), 0, { aim: Math.PI });
   runTicks(state, 1, only(0, frame({ aim: Math.PI, moveX: -0.001 })));
-  assertClose(state.fighters[0].x, -FENCE, EPS, 'x');
-  assert.ok(radial(state.fighters[0]) <= FENCE + EPS, `beyond the fence: ${radial(state.fighters[0])}`);
+  assertClose(state.fighters[0].x, -HOLD, EPS, 'x');
+  assert.ok(radial(state.fighters[0]) <= HOLD + EPS, `beyond the shore hold: ${radial(state.fighters[0])}`);
 });
 
 test('2.5 dummy contact is exact for a slow approach: a 0.006 wu overlap is pushed back out to 48 wu', () => {
@@ -380,34 +393,34 @@ test('2.5 fighter contact is exact for a slow approach: a 0.006 wu overlap is sp
   assertClose(state.fighters[1].x, R + 0.003, EPS, 'fighter 1 x');
 });
 
-// ---- the order of the rules inside one pass: dummy first, fence clamp last ----------------------
+// ---- the order of the rules inside one pass: dummy first, shore hold clamp last ----------------------
 
-test('2.5 one pass is "dummy, then fence clamp": a fighter wedged between the dummy and the fence stays inside the fence exactly (config copy with the dummy near the fence)', () => {
-  // With the dummy at the centre no fighter can touch the dummy and the fence at once. A config copy moves the
-  // dummy to (210, 0): the gap between it and the fence is 38 wu, too narrow for a 52 wu body. Walking down
-  // along the fence the fighter gets wedged where both limits meet, near (241.27, 36.42).
+test('2.5 one pass is "dummy, then shore hold clamp": a fighter wedged between the dummy and the shore hold stays inside the shore hold exactly (config copy with the dummy near the shore hold)', () => {
+  // With the dummy at the centre no fighter can touch the dummy and the shore hold at once. A config copy moves the
+  // dummy close enough to the shore that the two contact circles intersect.
   const config = structuredClone(CONFIG);
-  config.training.dummy.x = 210;
+  const dummyX = HOLD - 34;
+  config.training.dummy.x = dummyX;
   config.training.dummy.y = 0;
-  const state = trainingAt('knight', 222, 100, { config });
+  const state = trainingAt('knight', Math.sqrt(HOLD ** 2 - 100 ** 2), 100, { config });
   const me = state.fighters[0];
-  assert.deepStrictEqual([state.dummy.x, state.dummy.y], [210, 0], 'the dummy stands at the training.dummy position');
+  assert.deepStrictEqual([state.dummy.x, state.dummy.y], [dummyX, 0], 'the dummy stands at the training.dummy position');
 
   // The rules of 2.5 replayed by hand for one fighter: move, then 4 × (dummy rule, clamp).
   const replay = (pos) => {
     let x = pos.x;
     let y = pos.y - STEP;
     for (let pass = 0; pass < 4; pass += 1) {
-      const dx = x - 210;
+      const dx = x - dummyX;
       const d = Math.hypot(dx, y);
       if (d < DUMMY_CONTACT) {
-        x = 210 + (dx / d) * DUMMY_CONTACT;
+        x = dummyX + (dx / d) * DUMMY_CONTACT;
         y = (y / d) * DUMMY_CONTACT;
       }
       const r = Math.hypot(x, y);
-      if (r > FENCE) {
-        x *= FENCE / r;
-        y *= FENCE / r;
+      if (r > HOLD) {
+        x *= HOLD / r;
+        y *= HOLD / r;
       }
     }
     return { x, y };
@@ -419,12 +432,13 @@ test('2.5 one pass is "dummy, then fence clamp": a fighter wedged between the du
     runTicks(state, 1, only(0, frame({ moveY: -1 })), config);
     assertClose(me.x, expected.x, 1e-9, `x after tick ${n}`);
     assertClose(me.y, expected.y, 1e-9, `y after tick ${n}`);
-    assert.ok(radial(me) <= FENCE + 1e-9, `tick ${n}: |position| = ${radial(me)} is beyond the fence limit`);
+    assert.ok(radial(me) <= HOLD + 1e-9, `tick ${n}: |position| = ${radial(me)} is beyond the shore hold limit`);
     assert.ok(me.y > 30, `tick ${n}: the fighter squeezed through the gap (y = ${me.y})`);
-    if (dist(me, state.dummy) < DUMMY_CONTACT + 0.5 && radial(me) > FENCE - 0.5) wedgedTicks += 1;
+    if (dist(me, state.dummy) < DUMMY_CONTACT + 0.5 && radial(me) > HOLD - 0.5) wedgedTicks += 1;
   }
-  assert.ok(wedgedTicks >= 60, `ticks spent wedged between the dummy and the fence: ${wedgedTicks}`);
-  assertClose(me.x, 241.27, 0.6, 'x of the wedge point');
-  assertClose(me.y, 36.42, 0.6, 'y of the wedge point');
-  assert.deepStrictEqual([state.dummy.x, state.dummy.y], [210, 0], 'the dummy never moves');
+  assert.ok(wedgedTicks >= 60, `ticks spent wedged between the dummy and the shore hold: ${wedgedTicks}`);
+  const x = (HOLD ** 2 - DUMMY_CONTACT ** 2 + dummyX ** 2) / (2 * dummyX);
+  assertClose(me.x, x, 0.6, 'x of the wedge point');
+  assertClose(me.y, Math.sqrt(HOLD ** 2 - x ** 2), 0.6, 'y of the wedge point');
+  assert.deepStrictEqual([state.dummy.x, state.dummy.y], [dummyX, 0], 'the dummy never moves');
 });

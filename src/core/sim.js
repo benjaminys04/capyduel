@@ -1,32 +1,41 @@
 import { CONFIG } from '../config.js';
-import { clamp, distance, magnitude, wrap } from './math.js';
+import { EPSILON, clamp, distance, magnitude, wrap } from './math.js';
 
 export function ticks(seconds, config = CONFIG) {
   return Math.max(1, Math.round(seconds * config.tickRate));
 }
 
-export function computeDamage(baseDamage, armor) {
-  return Math.max(0, baseDamage - armor);
+export function computeDamage(baseDamage, armor, power = 1) {
+  return Math.max(0, baseDamage * power - armor);
 }
 
-export function swingLength(windupTicks, config = CONFIG) {
-  const { windup, active, cooldown } = config.swing;
-  const activeTicks = ticks(active, config);
-  const recovery = Math.max(0, ticks(cooldown, config) - ticks(windup, config) - activeTicks);
-  return windupTicks + activeTicks + recovery;
+export function swingTiming(classId, config = CONFIG) {
+  const swing = config.kits[classId].swing;
+  const windup = ticks(swing.windup, config);
+  const active = ticks(swing.active, config);
+  return { windup, active, length: Math.max(windup + active, ticks(swing.cooldown, config)) };
 }
 
 export function neutralInput() {
-  return { moveX: 0, moveY: 0, aim: null, attack: false };
+  return { moveX: 0, moveY: 0, aim: null, attack: false, roll: false };
+}
+
+function checkedSwing(classId, config) {
+  const swing = config.kits?.[classId]?.swing;
+  if (!Number.isFinite(swing?.reach) || !Number.isFinite(swing.arcDegrees)) {
+    throw new RangeError('Invalid swing reach or arc');
+  }
+  return swing;
 }
 
 export function arcHit(attacker, target, config = CONFIG) {
+  const { reach, arcDegrees } = checkedSwing(attacker.classId, config);
   const d = distance(attacker, target);
-  if (d > config.swing.reach + target.radius) return false;
+  if (d > reach + target.radius) return false;
   if (d <= target.radius) return true;
 
   const angle = Math.atan2(target.y - attacker.y, target.x - attacker.x);
-  const halfArc = (config.swing.arcDegrees / 2) * (Math.PI / 180);
+  const halfArc = (arcDegrees / 2) * (Math.PI / 180);
   return Math.abs(wrap(angle - attacker.swing.angle)) <= halfArc + Math.asin(clamp(target.radius / d));
 }
 
@@ -35,19 +44,31 @@ function createFighter(id, player, spawn, config) {
   if (typeof classId !== 'string' || !Object.prototype.hasOwnProperty.call(config.classes, classId)) {
     throw new RangeError('Unknown fighter class');
   }
+  const { moveFactor: swingMoveFactor } = checkedSwing(classId, config);
+  if (!Number.isFinite(swingMoveFactor) || swingMoveFactor < 0 || swingMoveFactor > 1) {
+    throw new RangeError('Invalid swing moveFactor');
+  }
   const stats = config.classes[classId];
-  const { radius, moveSpeed, swingMoveFactor } = config.fighter;
-  const windupTicks = ticks(config.swing.windup, config);
+  const { radius, moveSpeed } = config.fighter;
+  const timing = swingTiming(classId, config);
+  const rollTicks = ticks(config.kits[classId].roll.time, config);
+  if (!Number.isSafeInteger(timing.length) || !Number.isSafeInteger(rollTicks)) {
+    throw new RangeError('Invalid fighter tick count');
+  }
   return {
     id, classId, name: typeof name === 'string' ? name : stats.name,
-    x: spawn.x, y: spawn.y, vx: 0, vy: 0, moving: false, aim: wrap(spawn.aim),
+    x: spawn.x || 0, y: spawn.y || 0, vx: 0, vy: 0, moving: false, aim: wrap(spawn.aim),
     health: stats.maxHealth, maxHealth: stats.maxHealth,
     baseDamage: stats.baseDamage, armor: stats.armor,
     radius, moveSpeed, swingMoveFactor, speedFactor: 1,
-    windupTicks, swingTicks: swingLength(windupTicks, config),
+    windupTicks: timing.windup, activeTicks: timing.active, swingTicks: timing.length,
+    rollTicks,
     isBot: false, alive: true,
     swing: { phase: 'ready', elapsed: 0, angle: 0, hitIds: [], count: 0 },
-    attackHeld: false, bufferLeft: 0, knockback: null,
+    attackHeld: false, bufferLeft: 0,
+    roll: { active: false, elapsed: 0, angle: 0, count: 0 },
+    rollHeld: false, rollBufferLeft: 0, rollCooldownLeft: 0,
+    streak: 0, knockback: null, inWater: false,
     flashLeft: 0, hitReactLeft: 0, lastHitAngle: 0, defeatedAtTick: null,
   };
 }
@@ -67,7 +88,7 @@ export function createTraining({ classId, dummyArmor, name }, config = CONFIG) {
     mode: 'training', tick: 0,
     fighters: [createFighter(0, player, playerSpawn, config)],
     dummy: {
-      id: 'dummy', x, y, radius, health: maxHealth, maxHealth,
+      id: 'dummy', x: x || 0, y: y || 0, radius, health: maxHealth, maxHealth,
       armor: checkedArmor(armor, config),
       broken: false, resetLeft: 0, breakCount: 0, flashLeft: 0,
       lastHitTick: null, lastHitAngle: 0, lastResetTick: null,
@@ -82,11 +103,13 @@ export function createDuel(options, config = CONFIG) {
   if (!Array.isArray(fighters) || fighters.length !== 2) throw new RangeError('Expected two fighters');
   const seconds = countdown ?? config.duel.countdown;
   if (!Number.isFinite(seconds) || seconds < 0) throw new RangeError('Invalid countdown');
+  const countdownLeft = seconds === 0 ? 0 : ticks(seconds, config);
+  if (!Number.isSafeInteger(countdownLeft)) throw new RangeError('Invalid countdown tick count');
   return {
     mode: 'duel', tick: 0,
     fighters: [0, 1].map(id => createFighter(id, fighters[id], config.duel.spawns[id], config)),
     dummy: null, stats: null,
-    countdownLeft: seconds === 0 ? 0 : ticks(seconds, config),
+    countdownLeft,
     result: null,
   };
 }
@@ -96,7 +119,7 @@ export function setDummyArmor(state, armor, config = CONFIG) {
 }
 
 function sanitize(frame, previousAim) {
-  let { moveX, moveY, aim, attack } = frame ?? {};
+  let { moveX, moveY, aim, attack, roll } = frame ?? {};
   if (!Number.isFinite(moveX)) moveX = 0;
   if (!Number.isFinite(moveY)) moveY = 0;
   // Scale before squaring so even the largest finite inputs retain their direction.
@@ -114,6 +137,7 @@ function sanitize(frame, previousAim) {
     moveX, moveY,
     aim: Number.isFinite(aim) ? wrap(aim) : previousAim,
     attack: attack === true || attack === 1,
+    roll: roll === true || roll === 1,
   };
 }
 
@@ -122,6 +146,8 @@ function updateTimers({ fighters, dummy, tick }, events) {
     fighter.flashLeft = Math.max(0, fighter.flashLeft - 1);
     fighter.hitReactLeft = Math.max(0, fighter.hitReactLeft - 1);
     fighter.bufferLeft = Math.max(0, fighter.bufferLeft - 1);
+    fighter.rollBufferLeft = Math.max(0, fighter.rollBufferLeft - 1);
+    fighter.rollCooldownLeft = Math.max(0, fighter.rollCooldownLeft - 1);
   }
   if (!dummy) return;
   dummy.flashLeft = Math.max(0, dummy.flashLeft - 1);
@@ -141,13 +167,15 @@ function resetSwing(swing) {
   swing.hitIds = [];
 }
 
-function advanceSwing(fighter, config) {
-  const { swing, windupTicks, swingTicks } = fighter;
+function advanceSwing(fighter) {
+  const { swing, windupTicks, activeTicks, swingTicks } = fighter;
   if (swing.phase === 'ready') return;
   swing.elapsed += 1;
+  // Check before resetting the swing, even when there is no recovery phase.
+  if (swing.elapsed === windupTicks + activeTicks && !swing.hitIds.length) fighter.streak = 0;
   if (swing.elapsed >= swingTicks) resetSwing(swing);
   else if (swing.elapsed < windupTicks) swing.phase = 'windup';
-  else if (swing.elapsed < windupTicks + ticks(config.swing.active, config)) swing.phase = 'active';
+  else if (swing.elapsed < windupTicks + activeTicks) swing.phase = 'active';
   else swing.phase = 'recover';
 }
 
@@ -155,16 +183,40 @@ function aimLocked(swing) {
   return swing.phase === 'windup' || swing.phase === 'active';
 }
 
+function endRoll(fighter, config) {
+  fighter.roll.active = false;
+  fighter.roll.elapsed = 0;
+  fighter.rollCooldownLeft = ticks(config.kits[fighter.classId].roll.cooldown, config);
+}
+
 function updateFighter(fighter, input, state, events, config) {
   if (input.attack && !fighter.attackHeld) {
     fighter.bufferLeft = ticks(config.swing.inputBuffer, config);
   }
+  if (input.roll && !fighter.rollHeld) {
+    fighter.rollBufferLeft = ticks(config.roll.inputBuffer, config);
+  }
   fighter.attackHeld = input.attack;
+  fighter.rollHeld = input.roll;
 
-  advanceSwing(fighter, config);
-  const { swing } = fighter;
-  fighter.aim = aimLocked(swing) ? swing.angle : input.aim;
-  if (state.result || swing.phase !== 'ready') return;
+  advanceSwing(fighter);
+  const { swing, roll } = fighter;
+  if (roll.active) {
+    roll.elapsed += 1;
+    if (roll.elapsed >= fighter.rollTicks) endRoll(fighter, config);
+  }
+  fighter.aim = roll.active ? roll.angle : aimLocked(swing) ? swing.angle : input.aim;
+  if (state.result || roll.active || aimLocked(swing)) return;
+  if (fighter.rollBufferLeft > 0 && !fighter.rollCooldownLeft && !fighter.knockback) {
+    roll.active = true;
+    roll.elapsed = 0;
+    roll.angle = fighter.aim;
+    roll.count += 1;
+    fighter.rollBufferLeft = 0;
+    events.push({ type: 'roll', tick: state.tick, id: fighter.id, angle: roll.angle });
+    return;
+  }
+  if (swing.phase !== 'ready') return;
   if (!input.attack && fighter.bufferLeft === 0) return;
 
   swing.phase = 'windup';
@@ -176,21 +228,34 @@ function updateFighter(fighter, input, state, events, config) {
   events.push({ type: 'swing', tick: state.tick, id: fighter.id, angle: swing.angle });
 }
 
-function move(fighter, { moveX, moveY }, tickRate) {
-  const factor = aimLocked(fighter.swing) ? fighter.swingMoveFactor : 1;
-  const speed = fighter.moveSpeed * fighter.speedFactor * factor;
-  fighter.moving = moveX !== 0 || moveY !== 0;
-  fighter.x += moveX * speed / tickRate;
-  fighter.y += moveY * speed / tickRate;
+function easeStep(distance, k, total) {
+  return distance * 2 * (total - k) / (total * (total + 1));
+}
 
+function moveKnockback(fighter) {
   const push = fighter.knockback;
-  if (!push) return;
-  const { k, total, distance } = push;
-  const offset = distance * 2 * (total - k) / (total * (total + 1));
+  const offset = easeStep(push.distance, push.k, push.total);
   fighter.x += push.dirX * offset;
   fighter.y += push.dirY * offset;
   push.k += 1;
-  if (push.k === total) fighter.knockback = null;
+  if (push.k === push.total) fighter.knockback = null;
+}
+
+function move(fighter, { moveX, moveY }, config) {
+  fighter.moving = false;
+  if (fighter.knockback) return moveKnockback(fighter);
+  const { roll, rollTicks, classId } = fighter;
+  if (roll.active) {
+    const offset = easeStep(config.kits[classId].roll.distance, roll.elapsed, rollTicks);
+    fighter.x += Math.cos(roll.angle) * offset;
+    fighter.y += Math.sin(roll.angle) * offset;
+    return;
+  }
+  const factor = aimLocked(fighter.swing) ? fighter.swingMoveFactor : 1;
+  const speed = fighter.moveSpeed * fighter.speedFactor * factor;
+  fighter.moving = moveX !== 0 || moveY !== 0;
+  fighter.x += moveX * speed / config.tickRate;
+  fighter.y += moveY * speed / config.tickRate;
 }
 
 function separate(a, b, fixedB) {
@@ -200,8 +265,8 @@ function separate(a, b, fixedB) {
 
   // At coincident centres the first fighter always goes left.
   const shift = fixedB ? overlap : overlap / 2;
-  const dx = d === 0 ? shift : (b.x - a.x) / d * shift;
-  const dy = d === 0 ? 0 : (b.y - a.y) / d * shift;
+  const dx = d < EPSILON ? shift : (b.x - a.x) / d * shift;
+  const dy = d < EPSILON ? 0 : (b.y - a.y) / d * shift;
   a.x -= dx;
   a.y -= dy;
   if (!fixedB) {
@@ -210,15 +275,16 @@ function separate(a, b, fixedB) {
   }
 }
 
-function resolveBodies(living, dummy, grassRadius) {
+function resolveBodies(living, dummy, moves) {
   // Section 2.5 fixes the number and order of constraint passes.
   for (let pass = 0; pass < 4; pass++) {
     if (dummy) {
       for (const fighter of living) separate(fighter, dummy, true);
     }
-    if (living.length === 2) separate(living[0], living[1], false);
-    for (const fighter of living) {
-      const limit = grassRadius - fighter.radius;
+    if (living.length === 2 && !living[0].roll.active && !living[1].roll.active) {
+      separate(living[0], living[1], false);
+    }
+    for (const { fighter, limit } of moves) {
       const d = magnitude(fighter.x, fighter.y);
       if (d > limit) {
         fighter.x *= limit / d;
@@ -248,13 +314,19 @@ function applyHit({ attacker, target }, state, events, config) {
   const dx = x - attacker.x;
   const dy = y - attacker.y;
   const d = magnitude(dx, dy);
-  const angle = d === 0 ? attacker.swing.angle : wrap(Math.atan2(dy, dx));
-  const damage = computeDamage(attacker.baseDamage, target.armor);
+  const coincident = d < EPSILON;
+  const angle = coincident ? attacker.swing.angle : wrap(Math.atan2(dy, dx));
+  const { combo, knockback } = config.kits[attacker.classId];
+  if (combo) attacker.streak += 1;
+  const powered = combo && attacker.streak === combo.hits;
+  if (powered) attacker.streak = 0;
+  const power = powered ? combo.damageFactor : 1;
+  const damage = computeDamage(attacker.baseDamage, target.armor, power);
   attacker.swing.hitIds.push(target.id);
   target.health = Math.max(0, target.health - damage);
   events.push({
     type: 'hit', tick, attackerId: attacker.id, targetId: target.id,
-    damage, targetHealth: target.health, x, y, angle,
+    damage, targetHealth: target.health, x, y, angle, power, streak: attacker.streak,
   });
   target.flashLeft = ticks(config.hit.flashTime, config);
   target.lastHitAngle = angle;
@@ -265,12 +337,13 @@ function applyHit({ attacker, target }, state, events, config) {
     stats.totalDamage += damage;
     stats.hitCount += 1;
   } else {
+    if (target.roll.active) endRoll(target, config);
     // A tiny negative component can underflow to -0 during normalization.
     target.knockback = {
-      dirX: d === 0 ? Math.cos(angle) : (dx / d || 0),
-      dirY: d === 0 ? Math.sin(angle) : (dy / d || 0),
-      k: 0, total: ticks(config.hit.knockbackTime, config),
-      distance: config.hit.knockbackDistance,
+      dirX: coincident ? Math.cos(angle) : (dx / d || 0),
+      dirY: coincident ? Math.sin(angle) : (dy / d || 0),
+      k: 0, total: ticks(knockback.time, config),
+      distance: knockback.distance * (powered ? combo.knockbackFactor : 1),
     };
     target.hitReactLeft = ticks(config.hit.reactTime, config);
   }
@@ -280,6 +353,10 @@ function defeat(fighter, tick) {
   fighter.alive = false;
   fighter.defeatedAtTick = tick;
   resetSwing(fighter.swing);
+  fighter.roll.active = false;
+  fighter.roll.elapsed = 0;
+  fighter.rollBufferLeft = 0;
+  fighter.rollHeld = false;
   fighter.knockback = null;
   fighter.vx = 0;
   fighter.vy = 0;
@@ -290,12 +367,25 @@ function defeat(fighter, tick) {
 
 function resolveDefeats(state, events, config) {
   const { tick, fighters, dummy } = state;
-  let defeated = false;
+  const { grassRadius, waterWidth } = config.arena;
+  let reason = null;
   for (const fighter of fighters) {
-    if (!fighter.alive || fighter.health > 0) continue;
+    if (!fighter.alive) continue;
+    const { id, x, y } = fighter;
+    const r = magnitude(x, y);
+    const fell = r > grassRadius + EPSILON;
+    if (!fell && fighter.health > 0) continue;
     defeat(fighter, tick);
-    events.push({ type: 'defeat', tick, id: fighter.id });
-    defeated = true;
+    if (fell) {
+      fighter.inWater = true;
+      fighter.knockback = {
+        dirX: x / r || 0, dirY: y / r || 0, k: 0, total: ticks(config.water.plungeTime, config),
+        distance: Math.max(0, grassRadius + waterWidth / 2 - r),
+      };
+      events.push({ type: 'splash', tick, id, x, y });
+    }
+    events.push({ type: 'defeat', tick, id });
+    reason = fell ? 'ringout' : 'ko';
   }
   if (dummy && !dummy.broken && dummy.health === 0) {
     dummy.broken = true;
@@ -303,9 +393,9 @@ function resolveDefeats(state, events, config) {
     dummy.breakCount += 1;
     events.push({ type: 'dummyBroken', tick });
   }
-  if (state.mode === 'duel' && defeated && !state.result) {
+  if (state.mode === 'duel' && reason) {
     const winner = fighters.find(fighter => fighter.alive);
-    state.result = winner ? { winnerId: winner.id, reason: 'ko' } : { winnerId: null, reason: 'draw' };
+    state.result = winner ? { winnerId: winner.id, reason } : { winnerId: null, reason: 'draw' };
     events.push({ type: 'result', tick, ...state.result });
   }
 }
@@ -323,6 +413,7 @@ function advance(state, inputs, config, predict) {
         const input = sanitize(inputs?.[fighter.id], fighter.aim);
         fighter.aim = input.aim;
         fighter.attackHeld = input.attack;
+        fighter.rollHeld = input.roll;
       }
       return events;
     }
@@ -333,20 +424,31 @@ function advance(state, inputs, config, predict) {
   for (const fighter of living) {
     const input = sanitize(inputs?.[fighter.id], fighter.aim);
     updateFighter(fighter, input, state, events, config);
-    moves.push({ fighter, input, x: fighter.x, y: fighter.y });
+    // The final knockback step is exempt too, even though it clears knockback.
+    const { x, y } = fighter;
+    const limit = fighter.knockback && !state.result ? Infinity :
+      Math.max(config.arena.grassRadius - fighter.radius, magnitude(x, y));
+    moves.push({ fighter, input, x, y, limit });
   }
-  for (const { fighter, input } of moves) move(fighter, input, config.tickRate);
-  resolveBodies(living, state.dummy, config.arena.grassRadius);
+  for (const { fighter, input } of moves) move(fighter, input, config);
+  for (const fighter of state.fighters) {
+    if (!fighter.inWater) continue;
+    const { x, y } = fighter;
+    if (fighter.knockback) moveKnockback(fighter);
+    fighter.vx = (fighter.x - x) * config.tickRate;
+    fighter.vy = (fighter.y - y) * config.tickRate;
+  }
+  resolveBodies(living, state.dummy, moves);
   for (const { fighter, x, y } of moves) {
+    fighter.x ||= 0;
+    fighter.y ||= 0;
     fighter.vx = (fighter.x - x) * config.tickRate;
     fighter.vy = (fighter.y - y) * config.tickRate;
   }
 
-  if (predict) return events;
-  if (!state.result) {
-    const hits = collectHits(living, state.dummy, config);
-    for (const hit of hits) applyHit(hit, state, events, config);
-  }
+  if (predict || state.result) return events;
+  const hits = collectHits(living, state.dummy, config);
+  for (const hit of hits) applyHit(hit, state, events, config);
   resolveDefeats(state, events, config);
   return events;
 }

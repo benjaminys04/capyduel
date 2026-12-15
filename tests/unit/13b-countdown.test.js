@@ -20,7 +20,7 @@ import {
 const T = timing();
 const FIGHT_TICK = T.COUNTDOWN; // 180
 const STEP = CONFIG.fighter.moveSpeed / CONFIG.tickRate;
-const SLOW = STEP * CONFIG.fighter.swingMoveFactor;
+const KNIGHT_SWING_STEP = STEP * CONFIG.kits.knight.swing.moveFactor;
 
 function newDuel(options = {}) {
   return createDuel({ fighters: [{ classId: 'knight' }, { classId: 'barbarian' }], ...options });
@@ -128,7 +128,7 @@ test('2.10 a fighter that holds attack and walks through the countdown moves at 
   const state = newDuel();
   const inputs = { 0: frame({ aim: 0, attack: true, moveX: 1 }) };
   runToTick(state, FIGHT_TICK, inputs);
-  assertClose(state.fighters[0].x, CONFIG.duel.spawns[0].x + SLOW, 1e-9, 'x after tick 180');
+  assertClose(state.fighters[0].x, CONFIG.duel.spawns[0].x + KNIGHT_SWING_STEP, 1e-9, 'x after tick 180');
 });
 
 test('2.10 a tap during the countdown is not remembered: no swing starts when the fight begins', () => {
@@ -198,22 +198,24 @@ test('6.2 training has no countdown: countdownLeft is 0, tick 1 is live and no "
   assert.equal(state.countdownLeft, 0);
   const events = runTicks(state, 1, { 0: frame({ aim: 0, attack: true, moveY: 1 }) });
   assert.deepStrictEqual(events.map((e) => e.type), ['swing']);
-  assertClose(state.fighters[0].y, SLOW, 1e-9, 'y after tick 1');
+  assertClose(state.fighters[0].y, KNIGHT_SWING_STEP, 1e-9, 'y after tick 1');
   const later = runTicks(state, 300, {});
   assert.equal(ofType(later, 'fight').length, 0);
   assert.equal(state.countdownLeft, 0);
 });
 
-test('2.10 A6: "fight" comes 180 ticks after createDuel and the duel then plays out normally (a Knight beats a passive Barbarian with ten hits)', () => {
+test('2.10 A6: "fight" comes 180 ticks after createDuel and the duel then plays out normally (a Knight beats a non-attacking Barbarian with ten hits)', () => {
   const state = newDuel();
   const events = [];
   for (let n = 0; n < 4000 && !state.result; n += 1) {
     events.push(
       ...runTicks(state, 1, (tick, s) => {
         const [a, b] = s.fighters;
-        const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        // Stop in reach so repeated body pushes cannot turn the KO into a ring-out.
+        const reach = CONFIG.kits[a.classId].swing.reach;
         return {
-          0: frame({ aim: Math.atan2(b.y - a.y, b.x - a.x), attack: true, moveX: (b.x - a.x) / d, moveY: (b.y - a.y) / d }),
+          1: frame({ moveX: -1 }),
+          0: frame({ aim: 0, attack: true, moveX: b.x - a.x > reach ? 1 : 0 }),
         };
       }),
     );

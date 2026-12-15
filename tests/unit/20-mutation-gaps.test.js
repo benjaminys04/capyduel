@@ -7,11 +7,11 @@ import { CONFIG } from '../../src/config.js';
 import { createDuel, createTraining, step } from '../../src/core/sim.js';
 import {
   EPS, altConfig, assertClose, dist, duelAt, frame, holdAttack, ofType, only, radial, runTicks, runToTick, tapOn, ticksOf,
-  timing, trainingAt,
+  hitSeries, timing, trainingAt,
 } from './helpers.js';
 
 const T = timing();
-const HIT_TICK = 1 + T.W; // a swing started on tick 1 lands on tick 10
+const HIT_TICK = 1 + T.W;
 const inside = (angle) => angle > -Math.PI && angle <= Math.PI; // strict: −π itself is outside (−π, π]
 
 // ---- GAP 1 (mutant C02) → tests/unit/00-api-state.test.js -----------------------------------------------------------
@@ -62,8 +62,9 @@ test('2.6 each swing duration is rounded to ticks on its own: windup 0.158 s and
   // 9.48 and 6.48 ticks. R = C − ticks(windup) − A = 36 − 9 − 6 = 21, so L stays 36. Rounding (C − windup − active)
   // in seconds gives 20, and rounding (windup + active) as one span gives a 7-tick hit window.
   const config = altConfig((c) => {
-    c.swing.windup = 0.158;
-    c.swing.active = 0.108;
+    c.kits.knight.swing.cooldown = 36 / c.tickRate;
+    c.kits.knight.swing.windup = 0.158;
+    c.kits.knight.swing.active = 0.108;
   });
   const t = timing(config);
   assert.deepStrictEqual([t.W, t.A, t.R, t.L], [9, 6, 21, 36], 'tick counts by the rule of section 1');
@@ -91,15 +92,17 @@ test('2.6 each swing duration is rounded to ticks on its own: windup 0.158 s and
 // ---- GAP 4 (mutant D35) → tests/unit/14-events.test.js -------------------------------------------------------------
 
 test('6.2 order: hit, defeat, dummyBroken on one tick (a training fighter at 0 health lands the breaking blow)', () => {
-  // Set health to 0 while the fighter is still alive. The seventh hit lands before step 8
+  // Set health to 0 while the fighter is still alive. The last hit lands before step 8
   // marks the defeat and then breaks the dummy.
   const state = trainingAt('barbarian', -60, 0);
-  runToTick(state, 225, only(0, holdAttack(0)));
-  assert.equal(state.dummy.health, 10, 'set-up: six hits landed, the seventh is due on tick 226');
+  const series = hitSeries('barbarian');
+  const end = series.at(-1).tick;
+  runToTick(state, end - 1, only(0, holdAttack(0)));
+  assert.equal(state.dummy.health, series.at(-2).targetHealth);
   state.fighters[0].health = 0;
   const events = step(state, { 0: holdAttack(0) });
   assert.deepStrictEqual(events.map((e) => e.type), ['hit', 'defeat', 'dummyBroken']);
-  assert.deepStrictEqual(events.map((e) => e.tick), [226, 226, 226]);
+  assert.deepStrictEqual(events.map((e) => e.tick), [end, end, end]);
   assert.equal(state.fighters[0].alive, false);
   assert.equal(state.dummy.broken, true);
   assert.equal(state.result, null, 'no result outside a duel');
@@ -125,17 +128,18 @@ test('2.10 step 3: the collision passes are skipped during the countdown: overla
   assertClose(state.fighters[1].x, 26, EPS, 'fighter 1 after the first live tick');
 });
 
-test('2.10 step 3: the fence clamp is skipped during the countdown: a spawn outside the limit is clamped on the fight tick (config copy)', () => {
+test('2.10 step 3: a spawn outside the shore is checked only on the fight tick (config copy)', () => {
   const config = altConfig((c) => {
-    c.duel.spawns[0].x = -300; // outside 270 − 26 = 244
+    c.duel.spawns[0].x = -c.arena.grassRadius - 1;
     c.duel.countdown = 0.5;
   });
   const fightTick = timing(config).COUNTDOWN;
   const state = createDuel({ fighters: [{ classId: 'knight' }, { classId: 'knight' }] }, config);
   runTicks(state, fightTick - 1, {}, config);
-  assert.equal(state.fighters[0].x, -300, 'untouched while the countdown runs');
+  assert.equal(state.fighters[0].x, config.duel.spawns[0].x, 'untouched while the countdown runs');
   runTicks(state, 1, {}, config);
-  assertClose(state.fighters[0].x, -(CONFIG.arena.grassRadius - CONFIG.fighter.radius), EPS, 'clamped on the fight tick');
+  assert.equal(state.fighters[0].inWater, true);
+  assert.deepEqual(state.result, { winnerId: 1, reason: 'ringout' });
 });
 
 // ---- GAP 6 (mutant R25) → tests/unit/15-input-sanitising.test.js ---------------------------------------------------
@@ -178,10 +182,10 @@ test('6.2 only a MISSING name gets the default: an empty-string name is kept', (
 // ---- OPTIONAL, hand-built states (mutants R38 and X35) → tests/unit/13-defeat-result.test.js -----------------------
 
 test('4.3 life is one way: a defeated fighter stays defeated when its health is written back above 0 (health written by the test)', () => {
-  const state = duelAt('barbarian', 'barbarian');
+  const state = duelAt('knight', 'barbarian');
   state.fighters[1].health = 10;
   runTicks(state, HIT_TICK, only(0, tapOn([1], 0)));
-  assert.equal(state.fighters[1].alive, false, 'set-up: knocked out on tick 10');
+  assert.equal(state.fighters[1].alive, false, 'set-up: knocked out');
   state.fighters[1].health = 50;
   const { x, y } = state.fighters[1];
   const events = runTicks(state, 20, { 1: frame({ moveX: 1, aim: 1, attack: true }) });
@@ -193,10 +197,10 @@ test('4.3 life is one way: a defeated fighter stays defeated when its health is 
 
 test('2.6 targets are the other LIVING fighters: a swing through a defeated fighter hits nothing (result cleared by the test)', () => {
   // No rule produces a defeated fighter without a result, so the test clears the result itself.
-  const state = duelAt('barbarian', 'barbarian');
+  const state = duelAt('knight', 'barbarian');
   state.fighters[1].health = 10;
   runTicks(state, HIT_TICK, only(0, tapOn([1], 0)));
-  assert.equal(state.fighters[1].alive, false, 'set-up: knocked out on tick 10');
+  assert.equal(state.fighters[1].alive, false, 'set-up: knocked out');
   state.result = null;
   const events = runTicks(state, 90, only(0, holdAttack(0)));
   assert.ok(ofType(events, 'swing').length >= 1, 'the survivor swings again');
@@ -208,7 +212,7 @@ test('2.6 targets are the other LIVING fighters: a swing through a defeated figh
 
 test('2.5 the half-and-half push between two fighters is not a config number: swingMoveFactor 0.25 still splits the overlap in two (config copy)', () => {
   const config = altConfig((c) => {
-    c.fighter.swingMoveFactor = 0.25;
+    c.kits.knight.swing.moveFactor = 0.25;
   });
   const state = duelAt('knight', 'knight', { ax: -20, bx: 20, config }); // 40 wu apart: 12 wu of overlap
   runTicks(state, 1, {}, config);
@@ -220,23 +224,22 @@ test('2.5 the half-and-half push between two fighters is not a config number: sw
 
 test('2.6 every press sets the buffer again: a second press while the buffer is running restarts it at 9', () => {
   // → tests/unit/06-press-buffer.test.js
-  const state = trainingAt('knight', -200, 0);
+  const state = trainingAt('knight', CONFIG.fighter.radius - CONFIG.arena.grassRadius, 0);
   const events = [];
   const buffer = {};
   for (let tick = 1; tick <= 40; tick += 1) {
-    events.push(...step(state, { 0: frame({ attack: tick === 1 || tick === 24 || tick === 30 }) }));
+    events.push(...step(state, { 0: frame({ attack: tick === 1 || tick === T.L - 12 || tick === T.L - 6 }) }));
     buffer[tick] = state.fighters[0].bufferLeft;
   }
-  assert.equal(buffer[24], T.BUFFER, 'press on tick 24');
-  assert.equal(buffer[29], T.BUFFER - 5, 'five ticks later');
-  assert.equal(buffer[30], T.BUFFER, 'the press on tick 30 restarts the buffer');
-  // The first buffer alone would have run out on tick 33; the second one reaches the ready tick 37.
-  assert.deepStrictEqual(ticksOf(events, 'swing'), [1, 37]);
+  assert.equal(buffer[T.L - 12], T.BUFFER, 'first press');
+  assert.equal(buffer[T.L - 7], T.BUFFER - 5, 'five ticks later');
+  assert.equal(buffer[T.L - 6], T.BUFFER, 'the second press restarts the buffer');
+  assert.deepStrictEqual(ticksOf(events, 'swing'), [1, T.L + 1]);
 });
 
 test('2.8 defeat sets vx and vy to 0 for a victim that was walking when the blow landed', () => {
   // → tests/unit/13-defeat-result.test.js
-  const state = duelAt('barbarian', 'barbarian', { ax: -40, bx: 60 });
+  const state = duelAt('knight', 'barbarian', { ax: -40, bx: 60 });
   state.fighters[1].health = 10;
   const inputs = (tick) => ({ 0: frame({ aim: 0, attack: tick === 1 }), 1: frame({ moveX: -1, moveY: 0.5, aim: Math.PI }) });
   runTicks(state, HIT_TICK - 1, inputs);
@@ -259,14 +262,14 @@ test('2.10 / 6.2 during the countdown attackHeld follows the SANITISED attack: o
   assert.deepStrictEqual(state.fighters.map((f) => f.attackHeld), [false, false]);
 });
 
-test('2.8 after a result the fence and the bodies still hold (only swing starts and hits are switched off)', () => {
+test('2.8 after a result the shore hold and the bodies still hold (only swing starts and hits are switched off)', () => {
   // → tests/unit/13-defeat-result.test.js. Today only the pseudo-random duels of 18 and core-smoke catch mutant R39.
-  const state = duelAt('barbarian', 'barbarian');
+  const state = duelAt('knight', 'barbarian');
   state.fighters[1].health = 10;
   runTicks(state, HIT_TICK, only(0, tapOn([1], 0)));
-  assert.ok(state.result, 'set-up: knockout on tick 10');
+  assert.ok(state.result, 'set-up: knockout');
   runTicks(state, 120, only(0, frame({ moveX: 1 })));
-  assertClose(radial(state.fighters[0]), CONFIG.arena.grassRadius - CONFIG.fighter.radius, EPS, 'the survivor stops at the fence');
+  assertClose(radial(state.fighters[0]), CONFIG.arena.grassRadius - CONFIG.fighter.radius, EPS, 'the survivor stops at the shore hold');
 
   // Two living fighters under a result written by the test (a forfeit, as in phase 4) still cannot overlap.
   const forfeit = duelAt('knight', 'knight');

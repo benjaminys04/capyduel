@@ -8,7 +8,8 @@ import { build } from 'esbuild';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { gameHead, siteFiles, title as gameTitle } from './site.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FONT_FILE = 'node_modules/@fontsource-variable/fredoka/files/fredoka-latin-wght-normal.woff2';
@@ -33,12 +34,20 @@ function replaceOnce(html, marker, value) {
   return html.replace(marker, () => value);
 }
 
-// Anything that would make the page load a second file or reach the network.
+// Only the canonical and the three site icons/manifest links may accompany the embedded assets.
+const siteLinks = new Set([
+  '<link rel="canonical" href="https://capyduel.com/">',
+  '<link rel="icon" type="image/svg+xml" href="/favicon.svg">',
+  '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
+  '<link rel="manifest" href="/site.webmanifest">',
+]);
 export function findExternalReferences(html) {
   const problems = [];
+  for (const [tag] of html.matchAll(/<link\b[^>]*>/gi)) {
+    if (!siteLinks.has(tag) && !/\bhref\s*=\s*["']?data:/i.test(tag)) problems.push('link href: ' + tag.slice(0, 100));
+  }
   const patterns = [
     [/<(?:script|img|iframe|audio|video|source|embed|object)\b[^>]*\bsrc\s*=\s*["']?(?!data:)[^"'\s>]+/gi, 'src attribute'],
-    [/<link\b[^>]*\bhref\s*=\s*["']?(?!data:)[^"'\s>]+/gi, 'link href'],
     [/url\(\s*["']?(?!data:|#)[^)"']+/gi, 'css url()'],
     [/@import\b/gi, 'css @import'],
   ];
@@ -53,7 +62,8 @@ export async function buildPage({
   template = 'src/client/index.template.html',
   css = ['src/client/ui.css', 'src/client/touch.css'], // one file or a list; a file that does not exist adds nothing
   out = 'capy-duel-demo.html',
-  title = 'Capy Duel',
+  title = gameTitle,
+  siteDir = null,
   define = {},
   config = null,
   alias = {},
@@ -107,7 +117,7 @@ export async function buildPage({
     `src:url(data:font/woff2;base64,${font.toString('base64')}) format("woff2");}`;
 
   let html = tpl;
-  html = replaceOnce(html, '%TITLE%', title);
+  html = replaceOnce(html, '<!--%HEAD%-->', gameHead(title));
   html = replaceOnce(html, '<!--%NOTICE%-->', `<!-- ${FONT_NOTICE} -->`);
   html = replaceOnce(html, '/*%FONT%*/', fontFace);
   html = replaceOnce(html, '/*%CSS%*/', cssText);
@@ -117,7 +127,15 @@ export async function buildPage({
   if (external.length) throw new Error('the page references external resources:\n  ' + external.join('\n  '));
 
   await writeFile(abs(out), html);
-  // `copies`: more places to write the same bytes (the site folder gets the page as index.html).
+  if (siteDir) {
+    const { CONFIG } = await import(pathToFileURL(abs(config || 'src/config.js')));
+    const css = await readFile(abs('src/client/about.css'), 'utf8');
+    const files = await siteFiles(CONFIG, html, fontFace + '\n' + css);
+    await mkdir(abs(siteDir), { recursive: true });
+    files['index.html'] = html;
+    await Promise.all(Object.entries(files).map(([name, data]) => writeFile(path.join(abs(siteDir), name), data)));
+  }
+  // Optional extra copies for preview builds.
   for (const copy of copies) {
     await mkdir(path.dirname(abs(copy)), { recursive: true });
     await writeFile(abs(copy), html);
@@ -139,8 +157,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (flag('alias')) options.alias = Object.fromEntries(flag('alias').split(',').map((pair) => pair.split('=')));
   // The plain build is also what capyduel.com serves.
   const site = !flag('config') && !flag('out') && !flag('alias');
-  if (site) options.copies = ['dist/index.html'];
+  if (site) options.siteDir = 'dist';
   const info = await buildPage(options);
-  if (site) await writeFile(abs('dist/robots.txt'), 'User-agent: *\nAllow: /\n');
   console.log(`built ${path.relative(ROOT, info.out)}${site ? ' and dist/index.html' : ''}  ${(info.bytes / 1024).toFixed(1)} KB  sha256 ${info.sha256}`);
 }

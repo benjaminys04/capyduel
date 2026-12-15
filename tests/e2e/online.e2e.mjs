@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// End-to-end playtest of the online modes (SPEC.md 10.4, tests N12 to N18).
+// End-to-end playtest of the online modes (SPEC.md 10.4, tests N12 to N18, and 10.7, tests K22 to K24).
 // Two real browser pages play each other through a running game server, with real keyboard and mouse events.
 // The DOM is read through data-testid, the game through window.__capy.
 //
@@ -17,6 +17,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CONFIG } from '../../src/config.js';
+import { ticks } from '../../src/core/sim.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2);
@@ -37,10 +38,24 @@ class Failure extends Error {}
 function expect(ok, message) {
   if (!ok) throw new Failure(message);
 }
-const DAMAGE = { knight: { knight: 5, barbarian: 10 }, barbarian: { knight: 10, barbarian: 15 } }; // SPEC 2.4: attacker → target
-const ALL_DAMAGE = new Set([5, 10, 15]);
-const REACH = CONFIG.swing.reach;
+const REACH = Math.min(CONFIG.kits.knight.swing.reach, CONFIG.kits.barbarian.swing.reach);
 const BODY = CONFIG.fighter.radius;
+const GRASS = CONFIG.arena.grassRadius;
+const HOLD = GRASS - BODY; // nobody walks or rolls past this distance from the centre (SPEC 2.12)
+const FLOAT = GRASS + CONFIG.arena.waterWidth / 2; // where a fighter in the water comes to rest
+// The kit numbers are read from the config, never written here: they are tuned.
+const KIT = Object.fromEntries(Object.entries(CONFIG.kits).map(([cls, k]) => [cls, {
+  W: ticks(k.swing.windup), A: ticks(k.swing.active), C: Math.max(ticks(k.swing.windup) + ticks(k.swing.active), ticks(k.swing.cooldown)),
+  push: k.knockback.distance, pushTicks: ticks(k.knockback.time),
+  roll: ticks(k.roll.time), rollCd: ticks(k.roll.cooldown), rollDist: k.roll.distance, combo: k.combo,
+}]));
+// SPEC 2.4: damage = max(0, base damage × hit power − the defender's armor).
+const damageOf = (attacker, target, power = 1) => Math.max(0, CONFIG.classes[attacker].baseDamage * power - CONFIG.classes[target].armor);
+// Every value a hit by `attacker` on `target` may show: the plain one and, with a combo, the powered one.
+const valuesOf = (attacker, target) => [damageOf(attacker, target), ...(KIT[attacker].combo ? [damageOf(attacker, target, KIT[attacker].combo.damageFactor)] : [])];
+const pushOf = (attacker, power = 1) => KIT[attacker].push * (power > 1 ? KIT[attacker].combo.knockbackFactor : 1);
+const sameSet = (x, y) => x.length === y.length && [...x].sort((m, n) => m - n).join() === [...y].sort((m, n) => m - n).join();
+const CENTRE = { x: 0, y: 0 };
 
 // ---------------------------------------------------------------------------------------------------------------
 class Player {
@@ -50,6 +65,7 @@ class Player {
     this.consoleErrors = [];
     this.pageErrors = [];
     this.sockets = [];
+    this.toolStyles = 0;
     page.on('console', (m) => {
       if (m.type() === 'error') this.consoleErrors.push(m.text());
     });
@@ -158,15 +174,102 @@ class Player {
     await this.click('btn-start');
   }
   async releaseAll() {
-    for (const key of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space']) await this.page.keyboard.up(key).catch(() => {});
+    for (const key of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight']) await this.page.keyboard.up(key).catch(() => {});
     await this.page.mouse.up().catch(() => {});
+    await this.page.mouse.up({ button: 'right' }).catch(() => {});
+  }
+  // The local fighter, the other one and the seat, as this page has them.
+  async sides() {
+    return this.page.evaluate(() => {
+      const s = window.__capy.state();
+      const you = window.__capy.net().you;
+      return { you, me: s.fighters[you], foe: s.fighters[1 - you], tick: s.tick, result: s.result };
+    });
+  }
+  async waitTicks(n) {
+    const from = (await this.state()).tick;
+    await this.page.waitForFunction(([t, k]) => window.__capy.state().tick >= t + k, [from, n], { timeout: 10000 + n * 40 });
+  }
+  async aimWorld(x, y) {
+    const c = await this.page.evaluate(([wx, wy]) => window.__capy.toClient(wx, wy), [x, y]);
+    await this.page.mouse.move(c.x, c.y);
+  }
+  // Walks the local fighter to a world point with W, A, S, D and lets go. Ends within `slack` wu on each axis.
+  async walkTo(x, y, slack = 4) {
+    const down = { KeyW: false, KeyA: false, KeyS: false, KeyD: false };
+    const set = async (key, want) => {
+      if (down[key] === want) return;
+      down[key] = want;
+      if (want) await this.page.keyboard.down(key);
+      else await this.page.keyboard.up(key);
+    };
+    const deadline = Date.now() + 12000;
+    for (;;) {
+      const { me } = await this.sides();
+      const dx = x - me.x;
+      const dy = y - me.y;
+      const there = Math.abs(dx) <= slack && Math.abs(dy) <= slack;
+      await set('KeyD', !there && dx > slack);
+      await set('KeyA', !there && dx < -slack);
+      await set('KeyS', !there && dy > slack);
+      await set('KeyW', !there && dy < -slack);
+      if (there) break;
+      if (Date.now() > deadline) throw new Failure(`${this.label}: could not walk to (${x}, ${y}); standing at (${me.x.toFixed(1)}, ${me.y.toFixed(1)})`);
+      await sleep(10);
+    }
+    await this.waitTicks(8); // the server has the same position by now
+    return (await this.sides()).me;
+  }
+  // One roll press: 'shift' or 'right' (the right mouse button). Returns the roll event once the roll is over.
+  async rollOnce(how) {
+    const before = (await this.sides()).me.roll.count;
+    if (how === 'right') {
+      await this.page.mouse.down({ button: 'right' });
+      await sleep(30);
+      await this.page.mouse.up({ button: 'right' });
+    } else {
+      await this.page.keyboard.down('ShiftLeft');
+      await sleep(30);
+      await this.page.keyboard.up('ShiftLeft');
+    }
+    await this.page.waitForFunction((n) => window.__capy.state().fighters[window.__capy.net().you].roll.count > n, before, { timeout: 3000 }).catch(() => {});
+    const now = (await this.sides()).me.roll.count;
+    expect(now === before + 1, `${this.label}: a roll press (${how}) started ${now - before} rolls`);
+    await this.page.waitForFunction(() => !window.__capy.state().fighters[window.__capy.net().you].roll.active, null, { timeout: 5000 });
+    await this.waitTicks(10);
+    const { you } = await this.sides();
+    return (await this.events()).filter((e) => e.type === 'roll' && e.id === you).pop();
+  }
+  // Records one fighter's position on this page, once per animation frame.
+  async startTrack(id) {
+    await this.page.evaluate((who) => {
+      window.__track = { on: true, frames: [] };
+      const loop = () => {
+        if (!window.__track.on) return;
+        const s = window.__capy.state();
+        const f = s && s.fighters && s.fighters[who];
+        if (f) window.__track.frames.push({ k: s.tick, x: f.x, y: f.y, pushed: Boolean(f.knockback), rolling: f.roll.active });
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    }, id);
+  }
+  async stopTrack() {
+    return this.page.evaluate(() => {
+      window.__track.on = false;
+      return window.__track.frames;
+    });
   }
   async shot(name) {
     const file = path.join(shotDir, `${name}.png`);
     await this.page.screenshot({ path: file }).catch(() => {});
+    // Playwright's WebKit puts a style element of its own into the page for every screenshot, and the page's
+    // policy (SPEC 9.7) refuses it: one console error per screenshot that the game did not cause.
+    if (this.page.context().browser()?.browserType().name() === 'webkit') this.toolStyles += 1;
     return file;
   }
-  // Records, once per animation frame: the countdown text, the arena phase and the values of the floating numbers.
+  // Records, once per animation frame: the countdown text, the arena phase, the values of the floating numbers,
+  // whether a splash is showing and the strongest stage shake.
   async startRecorder() {
     await this.page.evaluate(() => {
       const q = (id) => document.querySelector(`[data-testid="${id}"]`);
@@ -175,11 +278,10 @@ class Player {
         for (let n = node; n && n.nodeType === 1; n = n.parentElement) if (n.hasAttribute('hidden')) return false;
         return node.getBoundingClientRect().width > 0;
       };
-      window.__rec = { on: true, countdown: [], numbers: [], phases: [], clock: [], frames: 0 };
+      window.__rec = { on: true, countdown: [], numbers: [], powered: [], phases: [], clock: [], frames: 0, splashFrames: 0, shake: 0 };
       const push = (list, value) => {
         if (list[list.length - 1] !== value) list.push(value);
       };
-      const seen = new Set();
       const loop = () => {
         const rec = window.__rec;
         if (!rec.on) return;
@@ -190,16 +292,14 @@ class Player {
         push(rec.phases, duel && !duel.hasAttribute('hidden') ? duel.getAttribute('data-phase') : '');
         const clock = q('fight-clock');
         if (shown(clock)) push(rec.clock, clock.textContent.trim());
-        for (const n of window.__capy.fx().numbers) {
-          const key = `${n.value}@${Math.round(n.x0 ?? n.bornX ?? 0)}:${n.born ?? n.tick ?? n.id ?? ''}`;
-          if (!seen.has(n)) {
-            // Objects are recreated by the hook on each call, so identify a number by its value and birth data.
-            if (!seen.has(key)) {
-              seen.add(key);
-              rec.numbers.push(n.value);
-            }
-          }
+        // `numbers` and `powered` hold each value shown once: the hook gives a floating number no identity.
+        const fx = window.__capy.fx();
+        for (const n of fx.numbers) {
+          if (!rec.numbers.includes(n.value)) rec.numbers.push(n.value);
+          if (n.power > 1 && !rec.powered.includes(n.value)) rec.powered.push(n.value);
         }
+        if (fx.splashes.length) rec.splashFrames += 1;
+        if (fx.shake > rec.shake) rec.shake = fx.shake;
         requestAnimationFrame(loop);
       };
       requestAnimationFrame(loop);
@@ -213,9 +313,14 @@ class Player {
   }
 }
 
-// One player's hands for a fight: walk up to the opponent, aim with the mouse, click to swing.
-// `swings` caps how many swings this player starts (Infinity = keep fighting).
-async function hands(player, { swings = Infinity, stop }) {
+// One player's hands for a fight: walk with W, A, S, D, aim with the mouse, click to swing, tap Shift to roll.
+//   swings     how many swings this player starts at most (Infinity = keep fighting)
+//   home       { x, y }: stand on this spot and come back to it when pushed away; without it the player walks up
+//              to the opponent
+//   post       { x, y }: walk to this spot once, then put the controls down for good (never swings)
+//   chase      with a limited number of swings: still walk up to the opponent (see playFight)
+//   rollEvery  ms between roll presses (0 = never)
+async function hands(player, { swings = Infinity, stop, home = null, post = null, rollEvery = 0 }) { // `chase` is read by playFight
   const page = player.page;
   const down = { KeyW: false, KeyA: false, KeyS: false, KeyD: false };
   const set = async (key, want) => {
@@ -224,8 +329,17 @@ async function hands(player, { swings = Infinity, stop }) {
     if (want) await page.keyboard.down(key);
     else await page.keyboard.up(key);
   };
+  const walk = async (dx, dy, on, slack = 6) => {
+    await set('KeyD', on && dx > slack);
+    await set('KeyA', on && dx < -slack);
+    await set('KeyS', on && dy > slack);
+    await set('KeyW', on && dy < -slack);
+  };
   let started = 0;
+  let rolled = 0;
   let lastCount = null;
+  let arrived = false;
+  let lastRoll = Date.now();
   const deadline = Date.now() + 150000;
   for (;;) {
     if (stop.done || Date.now() > deadline) break;
@@ -237,7 +351,8 @@ async function hands(player, { swings = Infinity, stop }) {
         const me = s.fighters[n.you];
         const foe = s.fighters[1 - n.you];
         const aim = window.__capy.toClient(foe.x, foe.y);
-        return { me: { x: me.x, y: me.y, phase: me.swing.phase, count: me.swing.count, alive: me.alive }, foe: { x: foe.x, y: foe.y, alive: foe.alive }, cd: s.countdownLeft, result: s.result, aim };
+        const canRoll = !me.roll.active && me.rollCooldownLeft === 0 && !me.knockback && me.swing.phase !== 'windup' && me.swing.phase !== 'active';
+        return { me: { x: me.x, y: me.y, phase: me.swing.phase, count: me.swing.count, alive: me.alive, canRoll }, foe: { x: foe.x, y: foe.y, alive: foe.alive }, cd: s.countdownLeft, result: s.result, aim };
       })
       .catch(() => null);
     if (!info) {
@@ -247,15 +362,32 @@ async function hands(player, { swings = Infinity, stop }) {
     if (info.result || !info.me.alive || !info.foe.alive) break;
     if (lastCount !== null && info.me.count > lastCount) started += info.me.count - lastCount;
     lastCount = info.me.count;
+    if (post) {
+      const px = post.x - info.me.x;
+      const py = post.y - info.me.y;
+      if (Math.abs(px) <= 4 && Math.abs(py) <= 4) arrived = true;
+      await walk(px, py, !arrived, 4);
+      await sleep(10);
+      continue;
+    }
     const dx = info.foe.x - info.me.x;
     const dy = info.foe.y - info.me.y;
     const dist = Math.hypot(dx, dy);
-    const close = dist <= REACH - 14; // well inside reach of the opponent's centre
-    await set('KeyD', !close && dx > 6);
-    await set('KeyA', !close && dx < -6);
-    await set('KeyS', !close && dy > 6);
-    await set('KeyW', !close && dy < -6);
+    if (home) {
+      const hx = home.x - info.me.x;
+      const hy = home.y - info.me.y;
+      await walk(hx, hy, Math.hypot(hx, hy) > 10);
+    } else {
+      await walk(dx, dy, dist > REACH - 14); // stop well inside reach of the opponent's centre
+    }
     await page.mouse.move(info.aim.x, info.aim.y);
+    if (rollEvery && info.cd === 0 && info.me.canRoll && Date.now() - lastRoll >= rollEvery) {
+      await page.keyboard.down('ShiftLeft');
+      await sleep(20);
+      await page.keyboard.up('ShiftLeft');
+      lastRoll = Date.now();
+      rolled += 1;
+    }
     if (info.cd === 0 && dist <= REACH + BODY - 10 && info.me.phase === 'ready' && started < swings) {
       await page.mouse.down();
       await sleep(20);
@@ -266,24 +398,32 @@ async function hands(player, { swings = Infinity, stop }) {
     }
   }
   for (const key of Object.keys(down)) await set(key, false);
-  return started;
+  return { started, rolled };
 }
 
-// Plays one fight to its end. `plan`: { a: swings, b: swings }. Returns what both pages saw.
-async function playFight(a, b, plan = {}) {
+// Plays one fight to its end. `plan`: { a, b }, each a number of swings or the options of `hands`.
+// A player with a limited number of swings waits in the middle of the arena, where no push can reach the water:
+// so the fight ends in a knockout. `until` (async, optional) ends the playing before the fight is over.
+async function playFight(a, b, plan = {}, { until = null } = {}) {
   const stop = { done: false };
   const ended = async (p) => (await p.phase()) === 'result';
+  const options = (value) => {
+    const o = typeof value === 'object' && value !== null ? { ...value } : { swings: value ?? Infinity };
+    if (Number.isFinite(o.swings ?? Infinity) && !o.home && !o.post && !o.chase) o.home = CENTRE;
+    return o;
+  };
   const watcher = (async () => {
     const deadline = Date.now() + 160000;
     while (Date.now() < deadline) {
-      if ((await ended(a).catch(() => false)) && (await ended(b).catch(() => false))) break;
+      if (until ? await until().catch(() => false) : (await ended(a).catch(() => false)) && (await ended(b).catch(() => false))) break;
       await sleep(100);
     }
     stop.done = true;
   })();
-  await Promise.all([hands(a, { swings: plan.a ?? Infinity, stop }), hands(b, { swings: plan.b ?? Infinity, stop }), watcher]);
+  const [ha, hb] = await Promise.all([hands(a, { ...options(plan.a), stop }), hands(b, { ...options(plan.b), stop }), watcher]);
   await a.releaseAll();
   await b.releaseAll();
+  return { a: ha, b: hb };
 }
 
 async function hitsOf(player) {
@@ -301,8 +441,44 @@ async function netFigures(p) {
   return { rtt: net.rtt, count: errors.length, median: at(0.5), p95: at(0.95), max: sorted[sorted.length - 1] ?? 0, within: errors.length ? errors.filter((e) => e <= 30).length / errors.length : 1 };
 }
 
-// Checks one finished fight on both pages: the result panels agree, and every hit shows the damage of SPEC 2.4.
+// Replays the streak rule (SPEC 2.13) over one page's event log. Every swing either hits (the count goes up by one,
+// and the hit that completes the combo is the powered one, after which the count is 0) or closes without a hit (the
+// count goes back to 0). A class without a combo never lands a powered hit. Returns the powered hits per seat.
+function replayCombo(events, classes, label) {
+  const powered = [0, 0];
+  for (const [id, cls] of classes.entries()) {
+    const kit = KIT[cls];
+    const hits = events.filter((e) => e.type === 'hit' && e.attackerId === id);
+    if (!kit.combo) {
+      for (const h of hits) expect(h.power === 1 && h.streak === 0, `${label}: a ${cls} hit has power ${h.power} and streak ${h.streak}`);
+      continue;
+    }
+    const used = new Set();
+    let streak = 0;
+    for (const s of events.filter((e) => e.type === 'swing' && e.id === id)) {
+      const h = hits.find((x) => !used.has(x) && x.tick >= s.tick + kit.W && x.tick <= s.tick + kit.W + kit.A);
+      if (!h) {
+        streak = 0;
+        continue;
+      }
+      used.add(h);
+      streak += 1;
+      const big = streak === kit.combo.hits;
+      if (big) {
+        streak = 0;
+        powered[id] += 1;
+      }
+      expect(h.power === (big ? kit.combo.damageFactor : 1) && h.streak === streak, `${label}: the ${cls}'s hit at tick ${h.tick} has power ${h.power} and streak ${h.streak}; by the swings before it, it should have power ${big ? kit.combo.damageFactor : 1} and streak ${streak}`);
+    }
+    expect(used.size === hits.length, `${label}: ${hits.length - used.size} of the ${cls}'s hits belong to no swing in the event log`);
+  }
+  return powered;
+}
+
+// Checks one finished fight on both pages: the result panels agree, every hit shows the damage of SPEC 2.4 for its
+// power, and the powered hits are the ones the combo rule gives.
 // `classes` and `winner` are by page (0 = page a, 1 = page b); the seats are read from the pages.
+// `reason` is the expected reason, or a list of acceptable ones.
 async function checkFight(a, b, { classes: byPage, winner, reason = 'ko', note, label }) {
   const seatA = (await a.net()).you;
   const seatB = (await b.net()).you;
@@ -315,23 +491,41 @@ async function checkFight(a, b, { classes: byPage, winner, reason = 'ko', note, 
   const titles = [await a.attr('result-title', 'data-value'), await b.attr('result-title', 'data-value')];
   const reasons = [await a.attr('result-reason', 'data-value'), await b.attr('result-reason', 'data-value')];
   const want = winner === 0 ? ['victory', 'defeat'] : winner === 1 ? ['defeat', 'victory'] : ['draw', 'draw'];
-  expect(titles[0] === want[0] && titles[1] === want[1], `${label}: result titles are ${JSON.stringify(titles)}, expected ${JSON.stringify(want)}`);
-  expect(reasons[0] === reason && reasons[1] === reason, `${label}: result reasons are ${JSON.stringify(reasons)}, expected "${reason}"`);
+  if (winner !== undefined) expect(titles[0] === want[0] && titles[1] === want[1], `${label}: result titles are ${JSON.stringify(titles)}, expected ${JSON.stringify(want)}`);
+  expect(reasons[0] === reasons[1] && [].concat(reason).includes(reasons[0]), `${label}: result reasons are ${JSON.stringify(reasons)}, expected ${JSON.stringify(reason)}`);
   const counts = [];
+  let powered = [0, 0];
   for (const p of [a, b]) {
-    const hits = await hitsOf(p);
+    const events = await p.events();
+    const hits = events.filter((e) => e.type === 'hit');
     expect(hits.length > 0, `${label}: ${p.label} saw no hit event`);
     for (const h of hits) {
-      const wantDamage = DAMAGE[classes[h.attackerId]][classes[h.targetId]];
-      expect(h.damage === wantDamage, `${label}: ${p.label} saw a hit of ${h.damage} by ${classes[h.attackerId]} on ${classes[h.targetId]}, SPEC 2.4 says ${wantDamage}`);
+      const combo = KIT[classes[h.attackerId]].combo;
+      expect(h.power === 1 || (combo && h.power === combo.damageFactor), `${label}: ${p.label} saw a hit of power ${h.power} by ${classes[h.attackerId]}`);
+      const wantDamage = damageOf(classes[h.attackerId], classes[h.targetId], h.power);
+      expect(h.damage === wantDamage, `${label}: ${p.label} saw a hit of ${h.damage} (power ${h.power}) by ${classes[h.attackerId]} on ${classes[h.targetId]}, SPEC 2.4 says ${wantDamage}`);
     }
+    powered = replayCombo(events, classes, `${label}, ${p.label}`);
     counts.push(hits.length);
   }
   expect(counts[0] === counts[1], `${label}: the two pages saw different numbers of hits (${counts.join(' and ')})`);
   const hits = await hitsOf(a);
-  const by = [seatA, seatB].map((seat) => hits.filter((h) => h.attackerId === seat).length);
-  if (note) note(`${label}: ${byPage[0]} landed ${by[0]} × ${DAMAGE[byPage[0]][byPage[1]]}, ${byPage[1]} landed ${by[1]} × ${DAMAGE[byPage[1]][byPage[0]]}; result ${titles.join(' / ')} (${reason})`);
-  return { hits, by };
+  const seats = [seatA, seatB];
+  const by = seats.map((seat) => hits.filter((h) => h.attackerId === seat).length);
+  const big = seats.map((seat) => powered[seat]);
+  const line = (i) => `${byPage[i]} landed ${by[i]} (${hits.filter((h) => h.attackerId === seats[i]).map((h) => h.damage).join(', ') || 'none'})`;
+  if (note) note(`${label}: ${line(0)}; ${line(1)}; result ${titles.join(' / ')} (${reasons[0]})`);
+  return { hits, by, big, reason: reasons[0], seats };
+}
+
+// What one page shows after a fight: the floating numbers must be exactly the hit values of its event log.
+async function checkNumbers(p, rec, label, allowed) {
+  const values = [...new Set((await hitsOf(p)).map((h) => h.damage))];
+  expect(sameSet(rec.numbers, values), `${label}: ${p.label} showed the floating numbers ${JSON.stringify(rec.numbers)}, its hits were worth ${JSON.stringify(values)}`);
+  expect(rec.numbers.every((v) => allowed.includes(v)), `${label}: ${p.label} showed ${JSON.stringify(rec.numbers)}; only ${JSON.stringify(allowed)} can happen in this pairing`);
+  const strong = [...new Set((await hitsOf(p)).filter((h) => h.power > 1).map((h) => h.damage))];
+  expect(sameSet(rec.powered, strong), `${label}: ${p.label} marked ${JSON.stringify(rec.powered)} as powered numbers, the powered hits were worth ${JSON.stringify(strong)}`);
+  expect(strong.length ? rec.shake > 0 : rec.shake === 0, `${label}: ${p.label}: stage shake ${rec.shake} with ${strong.length ? 'a' : 'no'} powered hit`);
 }
 
 // Opens a friend arena on page A and brings page B in through the invite link. Returns the link.
@@ -380,7 +574,15 @@ async function test(id, title, fn) {
     }
   }
   for (const p of players) {
-    const errors = p.consoleErrors.filter((t) => !/WebSocket connection to .* failed|ERR_INTERNET_DISCONNECTED/i.test(t));
+    let toolStyles = p.toolStyles;
+    const errors = p.consoleErrors.filter((t) => {
+      if (/WebSocket connection to .* failed|ERR_INTERNET_DISCONNECTED/i.test(t)) return false;
+      if (toolStyles > 0 && /^Refused to apply a stylesheet/.test(t)) {
+        toolStyles -= 1; // see shot()
+        return false;
+      }
+      return true;
+    });
     if (errors.length) {
       note(`${p.label} console errors: ${errors.slice(0, 3).join(' | ')}`);
       if (entry.status === 'pass') {
@@ -413,7 +615,7 @@ await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names
     const probe = await context.newPage();
     const get = async (url) => {
       const res = await probe.goto(url);
-      return { status: res.status(), text: await res.text() };
+      return { status: res.status(), text: await res.text(), headers: res.headers(), url: probe.url() };
     };
     for (const url of [`${base}/api/health`, `https://www.${CONFIG.net.host}/api/health`]) {
       const res = await get(url);
@@ -421,12 +623,44 @@ await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names
       try { body = JSON.parse(res.text); } catch { /* reported below */ }
       expect(res.status === 200 && body.ok === true && body.cv === CONFIG.version, `${url} answered ${res.status} ${res.text.slice(0, 80)}`);
     }
-    const www = await get(`https://www.${CONFIG.net.host}/`);
-    expect(www.status === 200 && www.text.includes('data-testid="game-canvas"'), `https://www.${CONFIG.net.host}/ did not serve the game page (${www.status})`);
+    // One address: www and plain http end on https://capyduel.com/ (SPEC 9.7).
+    for (const from of [`https://www.${CONFIG.net.host}/`, `http://${CONFIG.net.host}/`, `http://www.${CONFIG.net.host}/about`]) {
+      const res = await get(from);
+      const want = `${base}${new URL(from).pathname}`;
+      expect(res.status === 200 && res.url === want, `${from} ended on ${res.url} (${res.status}), ${want} wanted`);
+    }
+    const home = await get(`${base}/`);
+    expect(home.status === 200 && home.text.includes('data-testid="game-canvas"'), `${base}/ did not serve the game page (${home.status})`);
     const invite = await get(`${base}/r/ABCDE`);
     expect(invite.status === 200 && invite.text.includes('data-testid="game-canvas"'), `${base}/r/ABCDE did not serve the game page (${invite.status})`);
+    expect((invite.headers['x-robots-tag'] || '').includes('noindex'), `${base}/r/ABCDE is not marked noindex ("${invite.headers['x-robots-tag']}")`);
+    expect(!home.headers['x-robots-tag'], `${base}/ carries X-Robots-Tag "${home.headers['x-robots-tag']}"`);
+    // The headers every page answer carries, and the policy of the game page: scripts and styles by hash only.
+    const wanted = {
+      'strict-transport-security': /max-age=31536000/, 'x-content-type-options': /^nosniff$/, 'x-frame-options': /^DENY$/,
+      'referrer-policy': /^strict-origin-when-cross-origin$/, 'cross-origin-opener-policy': /^same-origin$/, 'permissions-policy': /camera=\(\)/,
+      'content-security-policy': /default-src 'none'.*script-src 'sha256-[^;]*; style-src 'sha256-/, 'cache-control': /no-cache/,
+    };
+    for (const [key, pattern] of Object.entries(wanted)) {
+      expect(pattern.test(home.headers[key] || ''), `${base}/ answers ${key}: "${home.headers[key]}"`);
+    }
+    expect(!/unsafe-inline|unsafe-eval/.test(home.headers['content-security-policy']), 'the policy of the game page allows unsafe-inline or unsafe-eval');
+    // The pages and files for search engines and answer engines.
+    const about = await get(`${base}/about`);
+    expect(about.status === 200 && about.text.includes('How to play Capy Duel') && about.text.includes('application/ld+json'), `${base}/about did not serve the guide (${about.status})`);
+    for (const [file, needle] of [['robots.txt', 'Sitemap: https://capyduel.com/sitemap.xml'], ['sitemap.xml', '<loc>https://capyduel.com/about</loc>'], ['llms.txt', '# Capy Duel']]) {
+      const res = await get(`${base}/${file}`);
+      expect(res.status === 200 && res.text.includes(needle), `${base}/${file} answered ${res.status} without "${needle}"`);
+    }
+    for (const file of ['favicon.svg', 'apple-touch-icon.png', 'og.jpg', 'site.webmanifest']) {
+      const res = await context.request.get(`${base}/${file}`);
+      expect(res.status() === 200, `${base}/${file} answered ${res.status()}`);
+    }
+    const missing = await context.request.get(`${base}/no-such-page`);
+    expect(missing.status() === 404 && (missing.headers()['x-robots-tag'] || '').includes('noindex'), `${base}/no-such-page answered ${missing.status()}`);
+    expect((await context.request.get(`${base}/site.json`)).status() === 404, 'the build file site.json is served');
     await context.close();
-    note('health answers on both hosts; www and /r/CODE serve the game page');
+    note('health answers on both hosts; www and http end on https://capyduel.com; the page carries its security headers; /r/CODE is noindex; the guide, robots.txt, sitemap.xml, llms.txt and the icons are served');
   }
   const m = await meet(chrome, chrome, { note, track });
   const { a, b } = m;
@@ -482,7 +716,7 @@ await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names
     const rec = await p.stopRecorder();
     const seq = rec.countdown.filter((t) => t !== '').join(' ');
     expect(seq === '3 2 1 Fight!', `${p.label}: the countdown showed "${seq}"`);
-    expect(rec.numbers.length > 0 && rec.numbers.every((v) => v === 10), `${p.label}: floating numbers were ${JSON.stringify(rec.numbers)}, every one must be 10`);
+    await checkNumbers(p, rec, 'fight 1', [...valuesOf('knight', 'barbarian'), ...valuesOf('barbarian', 'knight')]);
     expect(rec.clock.length > 2 && rec.clock.every((t) => /^\d:\d\d$/.test(t)), `${p.label}: the fight clock showed ${JSON.stringify(rec.clock.slice(0, 5))}`);
     const state = await p.state();
     expect(state.fighters[1].health === 0 && state.fighters[0].health > 0, `${p.label}: final health ${state.fighters.map((f) => f.health).join(' / ')}`);
@@ -511,7 +745,8 @@ await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names
   await checkFight(a, b, { classes: ['knight', 'knight'], winner: 1, note, label: 'fight 2 (mirror)' });
   for (const p of [a, b]) {
     const rec = await p.stopRecorder();
-    expect(rec.numbers.length > 0 && rec.numbers.every((v) => v === 5), `${p.label}: floating numbers in the mirror fight were ${JSON.stringify(rec.numbers)}, every one must be 5`);
+    await checkNumbers(p, rec, 'fight 2 (mirror)', valuesOf('knight', 'knight'));
+    expect(rec.numbers.length === 1 && rec.numbers[0] === damageOf('knight', 'knight'), `${p.label}: floating numbers in the mirror fight were ${JSON.stringify(rec.numbers)}, every one must be ${damageOf('knight', 'knight')}`);
   }
   expect((await a.text('hud-you-wins')) === '1' && (await a.text('hud-foe-wins')) === '1', `A: wins read ${await a.text('hud-you-wins')} : ${await a.text('hud-foe-wins')} after two fights`);
 
@@ -599,13 +834,247 @@ const fileBuild = (query) => async ({ note, track }) => {
   note(`both pages ran from ${path.basename(fileUrl)}; sockets: ${[...new Set([...a.sockets, ...b.sockets].map((u) => u.replace(/[A-Z0-9]{5}$/, 'CODE')))].join(', ')}`);
 };
 
+// A fight that ends in the water. The loser walks to the shore and puts the controls down; the winner walks up and
+// swings. The Barbarian needs one hit there, the Knight two.
+const ringOut = async ({ note, track }) => {
+  const m = await meet(chrome, chrome, { classA: 'barbarian', classB: 'knight', nameA: 'Hazel', nameB: 'Biscuit', track });
+  const { a, b } = m;
+  const spot = HOLD - 18; // 18 wu inside the hold line: one Barbarian push from here ends in the water, one Knight push does not
+  expect(spot + KIT.barbarian.push > GRASS + 8 && spot + KIT.knight.push < GRASS - 4 && spot + 2 * KIT.knight.push > GRASS + 8, `with pushes of ${KIT.barbarian.push} and ${KIT.knight.push} wu this test needs another spot than ${spot}`);
+  await a.startRecorder();
+  await b.startRecorder();
+  await b.pickAndStart({ classId: 'knight', name: m.nameB, label: 'Enter arena' });
+  await a.waitPhase('countdown', 10000);
+  await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
+  const shots = (async () => {
+    await a.page.waitForFunction(() => window.__capy.fx().splashes.length > 0, null, { timeout: 30000 }).catch(() => {});
+    await a.shot('16-ringout-splash-host');
+    await b.shot('17-ringout-splash-guest');
+  })();
+  await b.walkTo(spot, 0);
+  await playFight(a, b, { a: Infinity, b: { post: { x: spot, y: 0 } } });
+  await shots;
+  const check = async (label, { winner, loserClass, winnerClass, hitsWanted }) => {
+    const fight = await checkFight(a, b, { classes: winner === 0 ? [winnerClass, loserClass] : [loserClass, winnerClass], winner, reason: 'ringout', note, label });
+    const loserSeat = fight.seats[1 - winner];
+    expect(fight.hits.length === hitsWanted && fight.hits.every((h) => h.targetId === loserSeat), `${label}: ${fight.hits.length} hits (${fight.hits.map((h) => `${h.attackerId}→${h.targetId}`).join(', ')}), expected ${hitsWanted} on the player at the shore`);
+    const left = CONFIG.classes[loserClass].maxHealth - fight.hits.reduce((sum, h) => sum + h.damage, 0);
+    for (const p of [a, b]) {
+      const s = await p.state();
+      const loser = s.fighters[loserSeat];
+      const victor = s.fighters[1 - loserSeat];
+      expect(!loser.alive && loser.inWater === true && loser.health === left && left > 0, `${label}: ${p.label} has the loser alive ${loser.alive}, in the water ${loser.inWater}, health ${loser.health} (expected ${left})`);
+      expect(Math.abs(Math.hypot(loser.x, loser.y) - FLOAT) < 1e-6, `${label}: ${p.label} has the loser floating ${Math.hypot(loser.x, loser.y).toFixed(3)} wu from the centre, expected ${FLOAT}`);
+      expect(victor.alive && !victor.inWater && Math.hypot(victor.x, victor.y) <= HOLD + 1e-6, `${label}: ${p.label} has the winner alive ${victor.alive} at ${Math.hypot(victor.x, victor.y).toFixed(2)} wu`);
+      const events = await p.events();
+      const splashes = events.filter((e) => e.type === 'splash');
+      const defeats = events.filter((e) => e.type === 'defeat');
+      expect(splashes.length === 1 && splashes[0].id === loserSeat && Math.hypot(splashes[0].x, splashes[0].y) > GRASS, `${label}: ${p.label} saw the splash events ${JSON.stringify(splashes)}`);
+      expect(defeats.length === 1 && defeats[0].id === loserSeat && defeats[0].tick === splashes[0].tick, `${label}: ${p.label} saw the defeat events ${JSON.stringify(defeats)} (splash at tick ${splashes[0].tick})`);
+      expect((await p.text('result-reason')) === 'Knocked into the water', `${label}: ${p.label} reads "${await p.text('result-reason')}" under the result`);
+      const rec = await p.stopRecorder();
+      expect(rec.splashFrames > 0, `${label}: ${p.label} never showed a splash`);
+      await checkNumbers(p, rec, label, valuesOf(winnerClass, loserClass));
+      // In the water: no health bar, pips or roll meter over the fighter, and the name tag stays (SPEC 7.7).
+      const fx = await p.page.evaluate(() => window.__capy.fx());
+      expect(!fx.pips.some((x) => x.id === loserSeat) && !(fx.meter && fx.meter.id === loserSeat), `${label}: ${p.label} still shows pips or a roll meter for the fighter in the water (${JSON.stringify({ pips: fx.pips, meter: fx.meter })})`);
+      expect((await p.tags()).length === 2, `${label}: ${p.label} shows ${(await p.tags()).length} name tags after the fall`);
+    }
+    return fight;
+  };
+  await check('ring-out by the Barbarian', { winner: 0, loserClass: 'knight', winnerClass: 'barbarian', hitsWanted: 1 });
+  await a.shot('18-ringout-result-host');
+  await b.shot('19-ringout-result-guest');
+  expect((await a.text('hud-you-wins')) === '1' && (await b.text('hud-foe-wins')) === '1', `wins after the ring-out: host ${await a.text('hud-you-wins')}, as the guest sees it ${await b.text('hud-foe-wins')}`);
+
+  // Rematch the other way round: the host waits at the left shore, the Knight needs two hits.
+  await a.click('btn-rematch');
+  await b.click('btn-rematch');
+  await a.waitPhase('countdown', 10000);
+  await a.startRecorder();
+  await b.startRecorder();
+  await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
+  await a.walkTo(-spot, 0);
+  await playFight(a, b, { a: { post: { x: -spot, y: 0 } }, b: Infinity });
+  await check('ring-out by the Knight', { winner: 1, loserClass: 'barbarian', winnerClass: 'knight', hitsWanted: 2 });
+  note(`from ${spot} wu out, the Barbarian's push (${KIT.barbarian.push} wu) put the Knight in the water with one hit and ${CONFIG.classes.knight.maxHealth - damageOf('barbarian', 'knight')} health left; the Knight's (${KIT.knight.push} wu) needed two`);
+};
+
+await test(live ? 'N18-ringout' : 'K22', `Knocked into the water on ${base}: the fight ends at once, both pages agree, the loser floats`, ringOut);
+
+if (!live) {
+  await test('K23', 'Knockback online: each class pushes by its own distance, the powered hit further', async ({ note, track }) => {
+    const seen = [];
+    for (const [attacker, target] of [['barbarian', 'knight'], ['knight', 'barbarian']]) {
+      const m = await meet(chrome, chrome, { classA: attacker, classB: target, nameA: 'Pusher', nameB: 'Pushed', track });
+      const { a, b } = m;
+      await b.pickAndStart({ classId: target, name: m.nameB, label: 'Enter arena' });
+      await a.waitPhase('countdown', 10000);
+      await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
+      // The guest walks to a spot and stands still; then the host walks up and swings three times. The host comes
+      // from the left (seat 0), so the three pushes go to the right: the spot leaves them room inside the hold line.
+      const room = 2 * pushOf(attacker) + pushOf(attacker, KIT[attacker].combo ? KIT[attacker].combo.damageFactor : 1);
+      const post = { x: Math.min(0, HOLD - 20 - room), y: 0 };
+      expect(post.x > CONFIG.duel.spawns[0].x + 2 * BODY + 10, `K23 needs ${room} wu of room for three pushes; the island is too small for this test`);
+      await b.walkTo(post.x, post.y);
+      await a.startTrack(1);
+      await b.startTrack(1);
+      const swings = 3;
+      let settled = 0;
+      await playFight(a, b, { a: { swings, chase: true }, b: { post } }, {
+        until: async () => {
+          const hits = await hitsOf(a);
+          if (hits.length < swings) return false;
+          settled += 1;
+          return settled > 12; // 1.2 s after the third hit: its push is long over
+        },
+      });
+      const tracks = [await a.stopTrack(), await b.stopTrack()];
+      const hits = await hitsOf(a);
+      expect(hits.length === swings && hits.every((h) => h.attackerId === 0 && h.targetId === 1), `${attacker}: ${hits.length} hits after ${swings} swings at a player who stands still`);
+      const pushes = [];
+      for (const [i, frames] of tracks.entries()) {
+        const page = i === 0 ? 'the pusher' : 'the pushed player';
+        for (const [n, h] of hits.entries()) {
+          const end = h.tick + KIT[attacker].pushTicks + 8;
+          const next = hits[n + 1] ? hits[n + 1].tick : Infinity;
+          const before = frames.filter((f) => f.k < h.tick && !f.pushed).pop();
+          const after = frames.find((f) => f.k >= end && f.k < next && !f.pushed);
+          expect(before && after, `${attacker} hit ${n + 1}: the track of ${page} has no frame before or after the push`);
+          const moved = Math.hypot(after.x - before.x, after.y - before.y);
+          const want = pushOf(attacker, h.power);
+          expect(Math.abs(moved - want) < 1e-6, `${attacker} hit ${n + 1} (power ${h.power}): on the page of ${page} the push moved the target ${moved.toFixed(6)} wu, expected ${want}`);
+          // Away from the attacker: the push direction is the hit's angle.
+          const angle = Math.atan2(after.y - before.y, after.x - before.x);
+          expect(Math.abs(Math.atan2(Math.sin(angle - h.angle), Math.cos(angle - h.angle))) < 1e-6, `${attacker} hit ${n + 1}: pushed at ${angle.toFixed(4)} rad, the hit's angle is ${h.angle.toFixed(4)}`);
+          if (i === 0) pushes.push(want);
+        }
+        expect(frames.some((f) => f.pushed), `${attacker}: the page of ${page} never showed the target being pushed`);
+      }
+      const wantDamage = hits.map((h) => damageOf(attacker, target, h.power));
+      expect(hits.map((h) => h.damage).join() === wantDamage.join(), `${attacker}: damages ${hits.map((h) => h.damage).join(', ')}`);
+      if (KIT[attacker].combo && KIT[attacker].combo.hits === 3) expect(hits[2].power === KIT[attacker].combo.damageFactor, `${attacker}: the third hit in a row at a standing target was not the powered one`);
+      seen.push(`${attacker}: pushes ${pushes.join(', ')} wu for ${hits.map((h) => h.damage).join(', ')} damage`);
+      await a.close();
+      await b.close();
+    }
+    expect(KIT.barbarian.push > KIT.knight.push, `the Barbarian must push further than the Knight (${KIT.barbarian.push} against ${KIT.knight.push})`);
+    note(seen.join('; '));
+  });
+
+  await test('K24', 'Roll online: Shift and the right button roll once along the aim, through the other player, by the kit numbers; the shore stops a roll', async ({ note, track }) => {
+    const m = await meet(chrome, chrome, { classA: 'knight', classB: 'barbarian', nameA: 'Roller', nameB: 'Rock', track });
+    const { a, b } = m;
+    await b.pickAndStart({ classId: 'barbarian', name: m.nameB, label: 'Enter arena' });
+    await a.waitPhase('countdown', 10000);
+    // A roll press during the countdown does nothing.
+    await a.page.keyboard.down('ShiftLeft');
+    await sleep(40);
+    await a.page.keyboard.up('ShiftLeft');
+    await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
+    await a.waitTicks(ticks(CONFIG.roll.inputBuffer) + 6);
+    expect((await a.sides()).me.roll.count === 0, 'a roll press during the countdown started a roll');
+    const ready = (p) => p.page.waitForFunction(() => {
+      const f = window.__capy.state().fighters[window.__capy.net().you];
+      return !f.roll.active && f.rollCooldownLeft === 0;
+    }, null, { timeout: 8000 });
+    const rollDuration = (frames) => {
+      const on = frames.findIndex((f) => f.rolling);
+      const off = frames.findIndex((f, i) => i > on && !f.rolling);
+      return on >= 0 && off > on ? frames[off].k - frames[on].k : null;
+    };
+    const done = [];
+
+    // 1. Through the other player and back: Shift, then the right button.
+    // A roll through a player still at spawn can now reach the hold before travelling its full length.
+    const rock = await b.walkTo(HOLD / 2, 0);
+    let me = await a.walkTo(rock.x - (2 * BODY + 8), rock.y);
+    for (const how of ['shift', 'right']) {
+      await ready(a);
+      me = (await a.sides()).me;
+      const foe0 = (await a.sides()).foe;
+      await a.aimWorld(foe0.x, foe0.y);
+      await a.waitTicks(4);
+      await a.startTrack(0);
+      await b.startTrack(0);
+      const ev = await a.rollOnce(how);
+      const [mine, theirs] = [await a.stopTrack(), await b.stopTrack()];
+      const want = Math.atan2(foe0.y - me.y, foe0.x - me.x);
+      expect(Math.abs(Math.atan2(Math.sin(ev.angle - want), Math.cos(ev.angle - want))) < 0.03, `roll by ${how}: went at ${ev.angle.toFixed(3)} rad, the mouse was on the other player at ${want.toFixed(3)}`);
+      for (const p of [a, b]) {
+        const s = await p.state();
+        const roller = s.fighters[0];
+        const other = s.fighters[1];
+        const dx = roller.x - me.x;
+        const dy = roller.y - me.y;
+        expect(Math.abs(dx - Math.cos(ev.angle) * KIT.knight.rollDist) < 1e-6 && Math.abs(dy - Math.sin(ev.angle) * KIT.knight.rollDist) < 1e-6, `roll by ${how}: ${p.label} has the roller moved by (${dx.toFixed(4)}, ${dy.toFixed(4)}), expected ${KIT.knight.rollDist} wu along the roll`);
+        expect(other.x === foe0.x && other.y === foe0.y, `roll by ${how}: ${p.label} has the other player moved from (${foe0.x}, ${foe0.y}) to (${other.x}, ${other.y}); a roll passes through`);
+        expect(Math.sign(roller.x - other.x) === -Math.sign(me.x - foe0.x), `roll by ${how}: ${p.label} has the roller on the same side of the other player as before`);
+      }
+      const closest = Math.min(...mine.map((f) => Math.hypot(f.x - foe0.x, f.y - foe0.y)));
+      expect(closest < BODY, `roll by ${how}: the roller's path came no closer than ${closest.toFixed(1)} wu to the other player's centre`);
+      const took = rollDuration(mine);
+      expect(took !== null && Math.abs(took - KIT.knight.roll) <= 3, `roll by ${how}: the roll took ${took} ticks on the roller's page, the kit says ${KIT.knight.roll}`);
+      expect(theirs.some((f) => f.rolling), `roll by ${how}: the other page never showed the roll`);
+      const fx = await a.page.evaluate(() => window.__capy.fx());
+      expect(fx.meter && fx.meter.id === 0 && fx.meter.value < 1, `roll by ${how}: the roll meter after the roll is ${JSON.stringify(fx.meter)}`);
+      done.push(`${how}: ${KIT.knight.rollDist} wu through the other player in ${took} ticks`);
+    }
+    await a.shot('22-roll-through-host');
+
+    // 2. The Barbarian's roll: the same distance, slower.
+    await ready(b);
+    const bar = (await b.sides()).me;
+    await b.aimWorld(0, 0);
+    await b.waitTicks(4);
+    await b.startTrack(1);
+    const evB = await b.rollOnce('shift');
+    const tookB = rollDuration(await b.stopTrack());
+    for (const p of [a, b]) {
+      const roller = (await p.state()).fighters[1];
+      const moved = Math.hypot(roller.x - bar.x, roller.y - bar.y);
+      expect(Math.abs(moved - KIT.barbarian.rollDist) < 1e-6, `Barbarian roll: ${p.label} has it moved ${moved.toFixed(4)} wu, expected ${KIT.barbarian.rollDist}`);
+    }
+    expect(tookB !== null && Math.abs(tookB - KIT.barbarian.roll) <= 3, `Barbarian roll: took ${tookB} ticks, the kit says ${KIT.barbarian.roll}`);
+    expect(KIT.knight.roll < KIT.barbarian.roll, `the Knight's roll must be the quicker one (${KIT.knight.roll} against ${KIT.barbarian.roll} ticks)`);
+    done.push(`Barbarian: ${KIT.barbarian.rollDist} wu in ${tookB} ticks (angle ${evB.angle.toFixed(2)})`);
+
+    // 3. Holding Shift rolls once; the next roll needs a new press after the cooldown.
+    await ready(a);
+    const count0 = (await a.sides()).me.roll.count;
+    await a.aimWorld(0, 0);
+    await a.page.keyboard.down('ShiftLeft');
+    await a.waitTicks(KIT.knight.roll + KIT.knight.rollCd + 30);
+    await a.page.keyboard.up('ShiftLeft');
+    expect((await a.sides()).me.roll.count === count0 + 1, `Shift held for ${KIT.knight.roll + KIT.knight.rollCd + 30} ticks rolled ${(await a.sides()).me.roll.count - count0} times`);
+
+    // 4. A roll toward the water ends on the hold line and nobody falls.
+    await ready(a);
+    me = await a.walkTo(-(HOLD - 50), 0);
+    await a.aimWorld(-600, 0); // a point inside the window, beyond the water
+    await a.waitTicks(4);
+    await a.rollOnce('shift');
+    for (const p of [a, b]) {
+      const s = await p.state();
+      const r = Math.hypot(s.fighters[0].x, s.fighters[0].y);
+      expect(Math.abs(r - HOLD) < 1e-6 && s.fighters[0].alive && !s.result, `shore: ${p.label} has the roller ${r.toFixed(4)} wu out (hold line ${HOLD}), alive ${s.fighters[0].alive}, result ${JSON.stringify(s.result)}`);
+    }
+    await a.shot('23-roll-at-shore-host');
+    done.push(`a roll at the water stopped on the hold line (${HOLD} wu)`);
+    note(done.join('; '));
+  });
+}
+
+
 if (live) {
   await test('N18-quick', `Quick Match on ${base}: two players meet and fight; a lone player can cancel`, quickMatch);
   await test('N18-file', 'The file build, opened from the disk with no setting, plays on the live server', fileBuild(''));
 }
 
 if (!live) {
-  await test('N13', 'Damage online: Knight against Knight shows 5, Barbarian against Barbarian shows 15', async ({ note, track }) => {
+  await test('N13', 'Damage online: the Barbarian\'s third hit in a row is the big one (45 on a Barbarian, 40 on a Knight); the Knight never has one', async ({ note, track }) => {
+    const combo = KIT.barbarian.combo;
+    expect(Boolean(combo), 'the Barbarian must have a combo in the config');
     const m = await meet(chrome, chrome, { classA: 'barbarian', classB: 'barbarian', nameA: 'Mace One', nameB: 'Mace Two', track });
     const { a, b } = m;
     await a.startRecorder();
@@ -613,33 +1082,47 @@ if (!live) {
     await b.pickAndStart({ classId: 'barbarian', name: m.nameB, label: 'Enter arena' });
     await a.waitPhase('countdown', 10000);
     await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
+    // The host swings twice and then waits in the middle; the guest keeps swinging, so its hits come in a row.
     await playFight(a, b, { a: 2, b: Infinity });
-    await checkFight(a, b, { classes: ['barbarian', 'barbarian'], winner: 1, note, label: 'Barbarian against Barbarian' });
+    const one = await checkFight(a, b, { classes: ['barbarian', 'barbarian'], winner: 1, note, label: 'Barbarian against Barbarian' });
+    const plain = damageOf('barbarian', 'barbarian');
+    const big = damageOf('barbarian', 'barbarian', combo.damageFactor);
+    expect(one.big[1] >= 1, `Barbarian against Barbarian: the guest landed ${one.by[1]} hits and none was the powered one`);
+    const guestHits = one.hits.filter((h) => h.attackerId === one.seats[1]).map((h) => h.damage);
+    const wantStart = Array.from({ length: combo.hits }, (_, i) => (i === combo.hits - 1 ? big : plain));
+    expect(guestHits.slice(0, combo.hits).join() === wantStart.join(), `Barbarian against Barbarian: the guest's first hits were ${guestHits.slice(0, combo.hits).join(', ')}, expected ${wantStart.join(', ')}`);
     for (const p of [a, b]) {
       const rec = await p.stopRecorder();
-      expect(rec.numbers.length > 0 && rec.numbers.every((v) => v === 15), `${p.label}: floating numbers were ${JSON.stringify(rec.numbers)}, every one must be 15`);
+      await checkNumbers(p, rec, 'Barbarian against Barbarian', valuesOf('barbarian', 'barbarian'));
+      expect(rec.numbers.includes(plain) && rec.numbers.includes(big), `${p.label}: floating numbers were ${JSON.stringify(rec.numbers)}; both ${plain} and ${big} must have shown`);
     }
-    // Swap to Knight against Barbarian the other way round: the host a Knight, hit by the guest's mace for 10.
+    await a.shot('15-powered-result-host');
+    // The host changes to the Knight: the mace now does 10 and, on the third hit in a row, 40.
     await a.click('next-class-knight');
     await a.click('btn-rematch');
     await b.click('btn-rematch');
     await a.waitPhase('countdown', 10000);
     await a.startRecorder();
+    await b.startRecorder();
     await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
-    await playFight(a, b, { a: Infinity, b: Infinity });
-    const ended = await a.attr('result-title', 'data-value');
-    const hits = await hitsOf(a);
-    for (const h of hits) expect(h.damage === 10, `Knight against Barbarian: a hit of ${h.damage} (attacker seat ${h.attackerId})`);
-    const rec = await a.stopRecorder();
-    expect(rec.numbers.every((v) => v === 10), `floating numbers were ${JSON.stringify(rec.numbers)}, every one must be 10`);
-    note(`Knight against Barbarian, both swinging freely: ${hits.length} hits, all 10; the host's result: ${ended}`);
+    await playFight(a, b, { a: 1, b: Infinity });
+    const two = await checkFight(a, b, { classes: ['knight', 'barbarian'], winner: 1, note, label: 'Barbarian against Knight' });
+    const plainK = damageOf('barbarian', 'knight');
+    const bigK = damageOf('barbarian', 'knight', combo.damageFactor);
+    expect(two.big[1] >= 1 && two.big[0] === 0, `Barbarian against Knight: powered hits by seat ${JSON.stringify(two.big)}`);
+    for (const p of [a, b]) {
+      const rec = await p.stopRecorder();
+      await checkNumbers(p, rec, 'Barbarian against Knight', [...valuesOf('barbarian', 'knight'), ...valuesOf('knight', 'barbarian')]);
+      expect(rec.numbers.includes(plainK) && rec.numbers.includes(bigK), `${p.label}: floating numbers were ${JSON.stringify(rec.numbers)}; both ${plainK} and ${bigK} must have shown`);
+    }
+    note(`seen on both pages: ${plain} and ${big} between Barbarians, ${plainK} and ${bigK} by the Barbarian on the Knight; the Knight's hits were never powered`);
   });
 
   await test('N14', 'Quick Match: two players meet and fight; a lone player can cancel', quickMatch);
 
   await test('N15', 'The file build, pointed at the server with ?server=, can open an arena and join one', fileBuild(`?server=${encodeURIComponent(server)}`));
 
-  await test('N16', 'With 100 ms of delay each way on both pages the fight completes and prediction stays close', async ({ note, track }) => {
+  await test('N16', 'With 100 ms of delay each way on both pages a fight with rolls completes and prediction stays close', async ({ note, track }) => {
     const m = await meet(chrome, chrome, { classA: 'knight', classB: 'knight', nameA: 'Laggy One', nameB: 'Laggy Two', track });
     const { a, b } = m;
     await a.page.evaluate(() => window.__capy.lag(100));
@@ -647,8 +1130,11 @@ if (!live) {
     await b.pickAndStart({ classId: 'knight', name: m.nameB, label: 'Enter arena' });
     await a.waitPhase('countdown', 15000);
     await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
-    await playFight(a, b, { a: Infinity, b: 6 });
+    const played = await playFight(a, b, { a: { swings: Infinity, rollEvery: 1600 }, b: 6 });
     await checkFight(a, b, { classes: ['knight', 'knight'], winner: 0, note, label: 'delayed fight' });
+    const rolls = (await a.events()).filter((e) => e.type === 'roll').length;
+    expect(played.a.rolled >= 2 && rolls >= 2, `the delayed fight had ${rolls} rolls (${played.a.rolled} presses); it must include rolls`);
+    note(`${rolls} rolls by the winner during the delayed fight`);
     for (const p of [a, b]) {
       const f = await netFigures(p);
       note(`${p.label}: rtt ${Math.round(f.rtt)} ms, ${f.count} snapshots after "Fight!", prediction error median ${f.median.toFixed(1)} wu, 95th percentile ${f.p95.toFixed(1)} wu, max ${f.max.toFixed(1)} wu`);
@@ -711,8 +1197,8 @@ if (!live) {
     await b.waitPhase('countdown', 10000);
     note(`host hidden: no fight for 2.5 s, the guest read "${notice}", the host's tab title was "${title}"; the countdown started when the host came back`);
     expect(/Away Host/.test(notice), `the guest's notice "${notice}" should name the host`);
-    expect(title !== 'Capy Duel', 'the hidden host tab kept the plain title although the friend had arrived');
-    expect((await a.page.title()) === 'Capy Duel', `the title is "${await a.page.title()}" after the host came back`);
+    expect(title === 'Your friend is here! · Capy Duel', 'the hidden host tab kept the plain title although the friend had arrived');
+    expect((await a.page.title()) === 'Capy Duel | Capybara Fight Game, 1v1 Online in Your Browser', `the title is "${await a.page.title()}" after the host came back`);
   });
 
   await test('N20', 'Arena errors in plain words: a closed arena, a full arena, Leave during a fight', async ({ note, track }) => {

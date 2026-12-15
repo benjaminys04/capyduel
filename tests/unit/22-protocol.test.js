@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../../src/config.js';
 import {
-  CODE_ALPHABET, cleanName, guestName, inviteLink, makeCode, normalizeCode, packFrame, parseInvite, unpackFrame,
+  PROTOCOL_VERSION, CODE_ALPHABET, cleanName, guestName, inviteLink, makeCode, normalizeCode, packFrame, parseInvite, unpackFrame,
 } from '../../src/net/protocol.js';
 
 test('N10 makeCode uses the supplied random source and unambiguous alphabet', () => {
@@ -63,12 +63,13 @@ test('N10 code, invite and name helpers respect a supplied config', () => {
   assert.equal(cleanName('Cal More', config), 'Cal');
 });
 
-test('N10 frame packing preserves move and aim, sends numeric attack and decodes only 1 as true', () => {
-  for (const attack of [true, false]) {
-    const input = { moveX: -0.5, moveY: 1, aim: Math.PI, attack };
+test('K10 N10 frame packing preserves move and aim, sends numeric attack and decodes only 1 as true', () => {
+  assert.equal(PROTOCOL_VERSION, 2);
+  for (const attack of [true, false]) for (const roll of [true, false]) {
+    const input = { moveX: -0.5, moveY: 1, aim: Math.PI, attack, roll };
     const packed = packFrame(input);
-    assert.deepEqual(packed, [-0.5, 1, Math.PI, Number(attack)]);
+    assert.deepEqual(packed, [-0.5, 1, Math.PI, Number(attack), Number(roll)]);
     assert.deepEqual(unpackFrame(JSON.parse(JSON.stringify(packed))), input);
   }
-  assert.deepEqual(unpackFrame([1000, 1000, 7, 2]), { moveX: 1000, moveY: 1000, aim: 7, attack: false });
+  assert.deepEqual(unpackFrame([1000, 1000, 7, 2, -1]), { moveX: 1000, moveY: 1000, aim: 7, attack: false, roll: false });
 });

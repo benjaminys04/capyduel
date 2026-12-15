@@ -17,7 +17,7 @@ import {
 } from './helpers.js';
 
 const T = timing();
-const LOCK_END = T.W + T.A; // last locked tick of a swing started on tick 1 (tick 15)
+const LOCK_END = T.W + T.A; // last locked tick of a swing started on tick 1
 
 test('2.6 swing.angle and the swing event carry the aim of the start tick', () => {
   const state = trainingAt('knight', -130, 0, { aim: 0 });
@@ -51,14 +51,15 @@ test('2.6 changing the aim input during windup and active does not change aim; i
   }
 });
 
-test('2.6 the lock ends exactly on the first recover tick (tick 16), not a tick earlier or later', () => {
+test('2.6 the lock ends exactly on the first recover tick, not a tick earlier or later', () => {
   const state = trainingAt('barbarian', -130, 0, { aim: 0 });
   const input = (tick) => frame({ aim: tick === 1 ? 0 : 2, attack: tick === 1 });
-  runTicks(state, LOCK_END, only(0, input));
-  assert.equal(state.tick, 15);
-  assertAngle(state.fighters[0].aim, 0, 'aim after tick 15');
+  const { W, A } = timing(undefined, 'barbarian');
+  runTicks(state, W + A, only(0, input));
+  assert.equal(state.tick, W + A);
+  assertAngle(state.fighters[0].aim, 0, 'last locked aim');
   runTicks(state, 1, only(0, input));
-  assertAngle(state.fighters[0].aim, 2, 'aim after tick 16');
+  assertAngle(state.fighters[0].aim, 2, 'first free aim');
 });
 
 test('2.6 the hit direction is locked: turning away after the start still hits the dummy', () => {
@@ -91,14 +92,14 @@ test('2.6 sweeping the aim across the dummy during the active window does not pr
   assert.deepStrictEqual(ticksOf(events, 'hit'), []);
 });
 
-test('2.6 with attack held each swing locks the aim of its own start tick (ticks 1, 37, 73)', () => {
+test('2.6 with attack held each swing locks the aim of its own start tick', () => {
   const state = trainingAt('knight', -130, 0, { aim: 0 });
   const inputAim = (tick) => 0.01 * tick;
   const events = [];
-  for (let tick = 1; tick <= 80; tick += 1) {
+  for (let tick = 1; tick <= 3 * T.L; tick += 1) {
     events.push(...runTicks(state, 1, only(0, frame({ aim: inputAim(tick), attack: true }))));
     const f = state.fighters[0];
-    const start = tick >= 73 ? 73 : tick >= 37 ? 37 : 1;
+    const start = tick - (tick - 1) % T.L;
     assertAngle(f.swing.angle, inputAim(start), `swing.angle after tick ${tick}`);
     const sinceStart = tick - start;
     if (sinceStart < T.W + T.A) assertAngle(f.aim, inputAim(start), `locked aim after tick ${tick}`);
@@ -106,22 +107,22 @@ test('2.6 with attack held each swing locks the aim of its own start tick (ticks
   }
   assertEvents(ofType(events, 'swing'), [
     { type: 'swing', tick: 1, id: 0, angle: 0.01 },
-    { type: 'swing', tick: 37, id: 0, angle: 0.37 },
-    { type: 'swing', tick: 73, id: 0, angle: 0.73 },
+    { type: 'swing', tick: 1 + T.L, id: 0, angle: inputAim(1 + T.L) },
+    { type: 'swing', tick: 1 + 2 * T.L, id: 0, angle: inputAim(1 + 2 * T.L) },
   ]);
 });
 
 test('2.6 a buffered press swings along the aim of the tick the swing starts, not the tick of the press', () => {
   const state = trainingAt('knight', -130, 0, { aim: 0 });
-  const aimAt = (tick) => (tick < 30 ? 0 : tick < 37 ? 1 : 2);
+  const aimAt = (tick) => (tick < T.L - 1 ? 0 : tick <= T.L ? 1 : 2);
   const events = runTicks(
     state,
     40,
-    only(0, (tick) => frame({ aim: aimAt(tick), attack: tick === 1 || tick === 30 })),
+    only(0, (tick) => frame({ aim: aimAt(tick), attack: tick === 1 || tick === T.L - 1 })),
   );
   assertEvents(ofType(events, 'swing'), [
     { type: 'swing', tick: 1, id: 0, angle: 0 },
-    { type: 'swing', tick: 37, id: 0, angle: 2 },
+    { type: 'swing', tick: 1 + T.L, id: 0, angle: 2 },
   ]);
   assertAngle(state.fighters[0].swing.angle, 2);
 });
@@ -141,7 +142,7 @@ test('2.6 a long-windup fighter keeps its aim locked through its whole windup an
   const f = state.fighters[0];
   f.windupTicks = 36;
   f.swingTicks = 36 + T.A + T.R;
-  for (let tick = 1; tick <= 63; tick += 1) {
+  for (let tick = 1; tick <= f.swingTicks; tick += 1) {
     runTicks(state, 1, only(0, frame({ aim: tick === 1 ? 0.5 : -1, attack: tick === 1 })));
     if (tick <= 36 + T.A) assertAngle(f.aim, 0.5, `locked after tick ${tick}`);
     else assertAngle(f.aim, -1, `free after tick ${tick}`);
@@ -158,7 +159,7 @@ test('2.6 moving while swinging does not unlock or change the aim', () => {
 });
 
 test('2.6 aim lock in a duel: both fighters keep their start aim and still hit each other after turning away', () => {
-  const state = duelAt('knight', 'barbarian');
+  const state = duelAt('knight', 'knight');
   const events = runTicks(state, 1 + T.W, (tick) => ({
     0: frame({ aim: tick === 1 ? 0 : Math.PI, attack: tick === 1 }),
     1: frame({ aim: tick === 1 ? Math.PI : 0, attack: tick === 1 }),
@@ -167,7 +168,7 @@ test('2.6 aim lock in a duel: both fighters keep their start aim and still hit e
   assertAngle(state.fighters[1].aim, Math.PI, 'fighter 1 aim');
   const hits = ofType(events, 'hit');
   assert.deepStrictEqual(hits.map((h) => [h.tick, h.attackerId, h.targetId]), [
-    [10, 0, 1],
-    [10, 1, 0],
+    [1 + T.W, 0, 1],
+    [1 + T.W, 1, 0],
   ]);
 });

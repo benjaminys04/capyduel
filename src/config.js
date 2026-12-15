@@ -1,5 +1,6 @@
 // The single gameplay config object (SPEC.md section 3).
-// Every gameplay number lives here. Class stats are LOCKED: do not change them without the owner's approval.
+// Every gameplay number lives here. Health, base damage and armor are LOCKED: do not change them without the
+// owner's approval. The numbers under `kits` are how the two classes differ; they are tuned together (SPEC 2.14).
 
 function deepFreeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -10,13 +11,12 @@ function deepFreeze(value) {
 }
 
 export const CONFIG = deepFreeze({
-  version: 2,
+  version: 3,
   tickRate: 60, // simulation ticks per second
 
   arena: {
-    grassRadius: 270, // wu, fighting area radius = inner edge of the fence
-    fenceWidth: 14, // wu, solid ring outside the grass
-    waterWidth: 60, // wu, visual-only ring outside the fence
+    grassRadius: 210, // wu, the island: grass up to the shore line
+    waterWidth: 134, // wu, the water ring around the island
   },
 
   classes: {
@@ -25,28 +25,46 @@ export const CONFIG = deepFreeze({
     barbarian: { id: 'barbarian', name: 'Barbarian Capybara', weapon: 'Mace', maxHealth: 100, baseDamage: 15, armor: 0 },
   },
 
+  kits: {
+    // How each class fights (asked for by the owner on 15 Dec 2026). Times in s, distances in wu.
+    knight: {
+      // cooldown: from a swing start to the next possible one; reach: wu from the attacker's position;
+      // arcDegrees: total arc width, centred on the aim; moveFactor: speed multiplier during windup and active
+      swing: { windup: 0.12, active: 0.1, cooldown: 0.45, reach: 86, arcDegrees: 90, moveFactor: 0.5 },
+      knockback: { distance: 30, time: 0.15 }, // dealt to the fighter it hits
+      roll: { distance: 120, time: 0.25, cooldown: 3.0 }, // cooldown: from the end of a roll to the next possible one
+      combo: null,
+    },
+    barbarian: {
+      swing: { windup: 0.2, active: 0.1, cooldown: 0.75, reach: 86, arcDegrees: 90, moveFactor: 1 },
+      knockback: { distance: 60, time: 0.2 },
+      roll: { distance: 120, time: 0.45, cooldown: 2.5 },
+      combo: { hits: 3, damageFactor: 3, knockbackFactor: 1.5 }, // every third hit in a row
+    },
+  },
+
   fighter: {
     // identical for both classes
     radius: 26, // wu, body circle on the ground plane
     moveSpeed: 210, // wu per second
-    swingMoveFactor: 0.5, // speed multiplier during windup and active
   },
 
   swing: {
-    // identical for both classes
-    windup: 0.15, // s before the hit window opens
-    active: 0.1, // s the hit window stays open
-    cooldown: 0.6, // s from a swing start to the next possible swing start
-    reach: 86, // wu from the attacker's position
-    arcDegrees: 90, // total arc width, centred on the aim
+    // identical for both classes (reach and arc are part of each kit)
     inputBuffer: 0.15, // s an early attack press is remembered
   },
 
+  roll: {
+    inputBuffer: 0.35, // s an early roll press is remembered: longer than any windup + hit window and any knockback
+  },
+
   hit: {
-    knockbackDistance: 24, // wu
-    knockbackTime: 0.15, // s
     flashTime: 0.12, // s
     reactTime: 0.25, // s, animation only
+  },
+
+  water: {
+    plungeTime: 0.3, // s a fighter that fell in takes to drift to the middle of the water ring
   },
 
   training: {
@@ -55,24 +73,14 @@ export const CONFIG = deepFreeze({
   },
 
   duel: {
-    // online fights (and the phase 3 bot fights)
+    // online fights
     spawns: [
-      { x: -150, y: 0, aim: 0 },
-      { x: 150, y: 0, aim: Math.PI },
+      { x: -135, y: 0, aim: 0 },
+      { x: 135, y: 0, aim: Math.PI },
     ],
     countdown: 3.0, // s before "Fight!"
     resultDelay: 1.5, // s the client waits between the result and the result panel
     timeLimit: 120, // s of fighting before an online fight is decided on health
-  },
-
-  bot: {
-    // phase 3, identical whatever class the bot plays
-    moveSpeedFactor: 0.45, // the bot walks slowly
-    swingInterval: 2.0, // s from one bot swing start to the next
-    swingIntervalJitter: 0.2, // plus or minus s, from the seeded generator
-    windup: 0.6, // s, telegraphed windup (replaces swing.windup for the bot)
-    engageDistance: 70, // wu centre to centre: the bot stops walking inside this
-    swingDistance: 100, // wu centre to centre: the bot may start a swing inside this
   },
 
   net: {

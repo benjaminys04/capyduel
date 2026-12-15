@@ -14,17 +14,16 @@ import {
   makeWanderer,
   mulberry32,
   radial,
-  timing,
+  timing, tk,
   wrapAngle,
 } from './helpers.js';
 
 const T = timing();
 const STEP = CONFIG.fighter.moveSpeed / CONFIG.tickRate;
-const FENCE = CONFIG.arena.grassRadius - CONFIG.fighter.radius;
+const HOLD = CONFIG.arena.grassRadius - CONFIG.fighter.radius;
 const DUMMY_CONTACT = CONFIG.fighter.radius + CONFIG.training.dummy.radius;
 const FIGHTER_CONTACT = 2 * CONFIG.fighter.radius;
-const HALF = ((CONFIG.swing.arcDegrees / 2) * Math.PI) / 180;
-const KNOWN_EVENTS = new Set(['swing', 'hit', 'defeat', 'dummyBroken', 'dummyReset', 'fight', 'result']);
+const KNOWN_EVENTS = new Set(['splash', 'roll', 'swing', 'hit', 'defeat', 'dummyBroken', 'dummyReset', 'fight', 'result']);
 
 // ---- reference pieces written from the spec -----------------------------------------------------
 
@@ -40,10 +39,10 @@ function sanitise(input, previousAim) {
     my /= length;
   }
   const aim = typeof f.aim === 'number' && Number.isFinite(f.aim) ? wrapAngle(f.aim) : previousAim;
-  return { mx, my, aim, attack: f.attack === true || f.attack === 1 };
+  return { mx, my, aim, attack: f.attack === true || f.attack === 1, roll: f.roll === true || f.roll === 1 };
 }
 
-function phaseOf(elapsed) {
+function phaseOf(elapsed, T) {
   if (elapsed < T.W) return 'windup';
   if (elapsed < T.W + T.A) return 'active';
   return 'recover';
@@ -51,23 +50,31 @@ function phaseOf(elapsed) {
 
 /**
  * SPEC 2.6 swing machine and press buffer for one living fighter (2.10 steps 2 to 4).
- * `frozen`: a countdown tick (step 3: only aim and attackHeld follow the input).
+ * `frozen`: a countdown tick (step 3: only aim and the two held bits follow the input).
  * `canStart`: false once a result is set (2.8: no swing can start).
  */
-function makeSwingModel(aim) {
-  const m = { phase: 'ready', elapsed: 0, count: 0, angle: 0, bufferLeft: 0, attackHeld: false, aim, started: false };
+function makeSwingModel(aim, classId) {
+  const T = timing(CONFIG, classId);
+  const m = { phase: 'ready', elapsed: 0, count: 0, angle: 0, bufferLeft: 0, attackHeld: false, aim, started: false,
+    rollHeld: false, rollBuffer: 0, rollLeft: 0, cooldown: 0, rollCount: 0, rollAngle: 0 };
   // 2.8: the swing is cancelled; bufferLeft and attackHeld are cleared.
   m.defeat = () => {
     m.phase = 'ready';
     m.elapsed = 0;
     m.bufferLeft = 0;
     m.attackHeld = false;
+    m.rollHeld = false;
+    m.rollLeft = m.rollBuffer = 0;
   };
-  m.tick = (input, { frozen = false, canStart = true } = {}) => {
+  m.tick = (input, { frozen = false, canStart = true, pushed = false } = {}) => {
     m.bufferLeft = Math.max(0, m.bufferLeft - 1);
+    m.started = m.rolled = false;
+    m.rollBuffer = Math.max(0, m.rollBuffer - 1);
+    m.cooldown = Math.max(0, m.cooldown - 1);
     const s = sanitise(input, m.aim);
+    if (!frozen && s.roll && !m.rollHeld) m.rollBuffer = tk(CONFIG.roll.inputBuffer);
+    m.rollHeld = s.roll;
     if (frozen) {
-      m.started = false;
       m.aim = s.aim;
       m.attackHeld = s.attack;
       return s;
@@ -80,12 +87,21 @@ function makeSwingModel(aim) {
         m.phase = 'ready';
         m.elapsed = 0;
       } else {
-        m.phase = phaseOf(m.elapsed);
+        m.phase = phaseOf(m.elapsed, T);
       }
     }
     m.aim = m.phase === 'windup' || m.phase === 'active' ? m.angle : s.aim;
-    m.started = false;
-    if (canStart && m.phase === 'ready' && (s.attack || m.bufferLeft > 0)) {
+    if (m.rollLeft && --m.rollLeft === 0) m.cooldown = T.PAUSE;
+    if (canStart && !pushed && !m.rollLeft && !m.cooldown && m.rollBuffer &&
+        (m.phase === 'ready' || m.phase === 'recover')) {
+      m.rolled = true;
+      m.rollCount++;
+      m.rollLeft = T.ROLL;
+      m.rollAngle = m.aim;
+      m.rollBuffer = 0;
+    }
+    if (m.rollLeft) m.aim = m.rollAngle;
+    if (!m.rollLeft && canStart && m.phase === 'ready' && (s.attack || m.bufferLeft > 0)) {
       m.phase = 'windup';
       m.elapsed = 0;
       m.angle = m.aim;
@@ -100,15 +116,16 @@ function makeSwingModel(aim) {
 
 /** SPEC 2.6 hit test, and how far a case is from the nearest decision boundary. */
 function hitTest(attacker, angle, target, tr) {
+  const { reach, arcDegrees } = CONFIG.kits[attacker.classId].swing;
   const dx = target.x - attacker.x;
   const dy = target.y - attacker.y;
   const d = Math.hypot(dx, dy);
-  const margins = [Math.abs(d - (CONFIG.swing.reach + tr)), Math.abs(d - tr)];
+  const margins = [Math.abs(d - (reach + tr)), Math.abs(d - tr)];
   let hit;
-  if (d > CONFIG.swing.reach + tr) hit = false;
+  if (d > reach + tr) hit = false;
   else if (d <= tr) hit = true;
   else {
-    const limit = HALF + Math.asin(Math.min(1, tr / d));
+    const limit = arcDegrees * Math.PI / 360 + Math.asin(Math.min(1, tr / d));
     const gap = angleGap(Math.atan2(dy, dx), angle);
     margins.push(Math.abs(gap - limit) * d);
     hit = gap <= limit;
@@ -135,6 +152,9 @@ function assertAngleStored(value, what) {
 }
 
 function assertSwingShape(f, what) {
+  const { combo } = CONFIG.kits[f.classId];
+  assert.ok(Number.isInteger(f.streak) && f.streak >= 0 && f.streak < (combo?.hits ?? 1), what);
+  assertAngleStored(f.roll.angle, what);
   const { phase, elapsed, hitIds } = f.swing;
   assert.ok(Number.isInteger(elapsed), `${what}: elapsed ${elapsed}`);
   if (phase === 'ready') {
@@ -142,7 +162,7 @@ function assertSwingShape(f, what) {
     assert.deepStrictEqual(hitIds, [], `${what}: ready with hitIds`);
   } else {
     assert.ok(['windup', 'active', 'recover'].includes(phase), `${what}: unknown phase ${phase}`);
-    assert.equal(phase, phaseOf(elapsed), `${what}: phase ${phase} with elapsed ${elapsed}`);
+    assert.equal(phase, phaseOf(elapsed, timing(CONFIG, f.classId)), `${what}: phase ${phase} with elapsed ${elapsed}`);
     assert.ok(elapsed >= 0 && elapsed < f.swingTicks, `${what}: elapsed ${elapsed} out of range`);
   }
   assertAngleStored(f.swing.angle, `${what} swing.angle`);
@@ -157,15 +177,52 @@ function assertSwingShape(f, what) {
   }
 }
 
+function eventRank(e) {
+  switch (e.type) {
+    case 'dummyReset': return 0;
+    case 'fight': return 1;
+    case 'roll':
+    case 'swing': return 2 + e.id;
+    case 'hit': return 4 + e.attackerId;
+    case 'splash': return 6 + 2 * e.id;
+    case 'defeat': return 7 + 2 * e.id;
+    case 'dummyBroken': return 10;
+    case 'result': return 11;
+    default: assert.fail(e.type);
+  }
+}
+
+function checkPower(f, previous, hit) {
+  const { combo } = CONFIG.kits[f.classId];
+  const powered = combo && previous + 1 === combo.hits;
+  assert.equal(hit.power, powered ? combo.damageFactor : 1);
+  assert.equal(hit.streak, combo && !powered ? previous + 1 : 0);
+  assert.equal(f.streak, hit.streak);
+  return powered;
+}
+
+function checkRoll(m, f, events, where) {
+  assert.equal(f.rollHeld, m.rollHeld, where);
+  assert.equal(f.rollBufferLeft, m.rollBuffer, where);
+  assert.equal(f.rollCooldownLeft, m.cooldown, where);
+  assert.equal(f.roll.active, !!m.rollLeft, where);
+  assert.equal(f.roll.count, m.rollCount, where);
+  assert.equal(f.roll.elapsed, m.rollLeft ? f.rollTicks - m.rollLeft : 0, where);
+  assert.equal(f.roll.angle, m.rollAngle, where);
+  assert.deepEqual(events.filter(e => e.type === 'roll' && e.id === f.id).map(e => e.angle),
+    m.rolled ? [m.rollAngle] : [], where);
+}
+
 // ---- training -----------------------------------------------------------------------------------
 
 function playTraining(seed, ticks, classId) {
+  const T = timing(CONFIG, classId);
   const state = createTraining({ classId });
   const rng = mulberry32(seed);
   const wander = makeWanderer(rng, 0, (s) => s.dummy);
   const f = state.fighters[0];
   const dummy = state.dummy;
-  const model = makeSwingModel(f.aim);
+  const model = makeSwingModel(f.aim, f.classId);
   const ref = { health: dummy.maxHealth, broken: false, resetLeft: 0, breakCount: 0, flashLeft: 0, lastHitTick: null, lastResetTick: null };
   const totals = { swings: 0, hits: 0, breaks: 0, resets: 0, freeMoves: 0, hitChecks: 0, missChecks: 0 };
   let hitThisSwing = false;
@@ -175,7 +232,7 @@ function playTraining(seed, ticks, classId) {
     if (rng() < 0.004) setDummyArmor(state, dummy.armor === 0 ? 5 : 0);
     const armor = dummy.armor;
     const input = withNoise(rng, wander(tick, state));
-    const before = { x: f.x, y: f.y };
+    const before = { x: f.x, y: f.y, streak: f.streak };
     const events = step(state, { 0: input });
     const s = model.tick(input);
     const where = `seed ${seed}, tick ${tick}`;
@@ -195,8 +252,9 @@ function playTraining(seed, ticks, classId) {
     assert.strictEqual(f.attackHeld, model.attackHeld, `${where}: attackHeld`);
     assert.ok(angleGap(f.swing.angle, model.angle) < 1e-9, `${where}: swing.angle ${f.swing.angle}, expected ${model.angle}`);
     assert.ok(angleGap(f.aim, model.aim) < 1e-9, `${where}: aim ${f.aim}, expected ${model.aim}`);
-    assert.strictEqual(f.moving, s.mx !== 0 || s.my !== 0, `${where}: moving`);
+    assert.strictEqual(f.moving, !model.rollLeft && (s.mx !== 0 || s.my !== 0), `${where}: moving`);
     assertSwingShape(f, where);
+    checkRoll(model, f, events, where);
     const swings = events.filter((e) => e.type === 'swing');
     assert.equal(swings.length, model.started ? 1 : 0, `${where}: swing events`);
     if (model.started) {
@@ -209,9 +267,9 @@ function playTraining(seed, ticks, classId) {
     }
 
     // 2.5: own movement is exact when nothing can be in the way.
-    const slow = model.phase === 'windup' || model.phase === 'active';
-    const stepLength = STEP * (slow ? CONFIG.fighter.swingMoveFactor : 1);
-    if (dist(before, dummy) >= DUMMY_CONTACT + 4 && Math.hypot(before.x, before.y) <= FENCE - 4) {
+    const locked = model.phase === 'windup' || model.phase === 'active';
+    const stepLength = STEP * (locked ? CONFIG.kits[f.classId].swing.moveFactor : 1);
+    if (!model.rollLeft && dist(before, dummy) >= DUMMY_CONTACT + 4 && Math.hypot(before.x, before.y) <= HOLD - 4) {
       assert.ok(Math.abs(f.x - before.x - s.mx * stepLength) < 1e-9, `${where}: dx ${f.x - before.x}, expected ${s.mx * stepLength}`);
       assert.ok(Math.abs(f.y - before.y - s.my * stepLength) < 1e-9, `${where}: dy ${f.y - before.y}, expected ${s.my * stepLength}`);
       totals.freeMoves += 1;
@@ -219,8 +277,8 @@ function playTraining(seed, ticks, classId) {
     assert.ok(Math.abs(f.vx - (f.x - before.x) * CONFIG.tickRate) < 1e-6, `${where}: vx`);
     assert.ok(Math.abs(f.vy - (f.y - before.y) * CONFIG.tickRate) < 1e-6, `${where}: vy`);
 
-    // 2.1 / 2.5: fence and dummy body.
-    assert.ok(radial(f) <= FENCE + EPS, `${where}: beyond the fence (${radial(f)})`);
+    // 2.1 / 2.5: shore hold and dummy body.
+    assert.ok(radial(f) <= HOLD + EPS, `${where}: beyond the shore hold (${radial(f)})`);
     assert.ok(dist(f, dummy) >= DUMMY_CONTACT - EPS, `${where}: inside the dummy (${dist(f, dummy)})`);
     assert.ok(dummy.x === CONFIG.training.dummy.x && dummy.y === CONFIG.training.dummy.y, `${where}: the dummy moved`);
 
@@ -249,7 +307,8 @@ function playTraining(seed, ticks, classId) {
       hitThisSwing = true;
       assert.equal(hit.attackerId, 0);
       assert.equal(hit.targetId, 'dummy');
-      assert.equal(hit.damage, Math.max(0, f.baseDamage - armor), `${where}: damage`);
+      assert.equal(hit.damage, Math.max(0, f.baseDamage * hit.power - armor), `${where}: damage`);
+      checkPower(f, before.streak, hit);
       ref.health = Math.max(0, ref.health - hit.damage);
       assert.equal(hit.targetHealth, ref.health, `${where}: targetHealth`);
       assert.ok(hit.x === dummy.x && hit.y === dummy.y, `${where}: hit position`);
@@ -297,8 +356,7 @@ function playTraining(seed, ticks, classId) {
     assert.equal(events.filter((e) => ['defeat', 'fight', 'result'].includes(e.type)).length, 0, `${where}: duel-only event`);
 
     // 6.2: order of the events of this tick.
-    const order = ['dummyReset', 'fight', 'swing', 'hit', 'defeat', 'dummyBroken', 'result'];
-    const ranks = events.map((e) => order.indexOf(e.type));
+    const ranks = events.map(eventRank);
     assert.deepStrictEqual(ranks, [...ranks].sort((a, b) => a - b), `${where}: event order ${events.map((e) => e.type)}`);
 
     if (tick % 97 === 0) assertPlainJson(state, `state (${where})`);
@@ -312,7 +370,7 @@ for (const [seed, classId] of [
   [1003, 'knight'],
   [1004, 'barbarian'],
 ]) {
-  test(`2 training, ${classId}, seed ${seed}: 4000 pseudo-random ticks agree with the reference model of sections 2.4 to 2.10`, () => {
+  test(`K9 training, ${classId}, seed ${seed}: 4000 pseudo-random ticks agree with the reference model of sections 2.4 to 2.13`, () => {
     const totals = playTraining(seed, 4000, classId);
     assert.ok(totals.swings >= 30, `swings: ${totals.swings}`);
     assert.ok(totals.hits >= 10, `hits: ${totals.hits}`);
@@ -339,13 +397,51 @@ test('2 training: the pseudo-random sessions together break and reset the dummy 
 
 // ---- duel ---------------------------------------------------------------------------------------
 
+// On leaving a roll the bodies can start a tick almost coincident at the hold.
+// Check the four passes directly, since even four halvings can leave more than 1 wu.
+function checkSeparation(before, fighters, inputs, where) {
+  const pair = before.map((f, i) => {
+    const input = sanitise(inputs[i], f.aim);
+    const locked = ['windup', 'active'].includes(fighters[i].swing.phase);
+    const k = f.knockback;
+    const speed = k ? k.distance * 2 * (k.total - k.k) / (k.total * (k.total + 1)) :
+      STEP * (locked ? CONFIG.kits[fighters[i].classId].swing.moveFactor : 1);
+    return {
+      x: f.x + speed * (k ? k.dirX : input.mx),
+      y: f.y + speed * (k ? k.dirY : input.my),
+      limit: k ? Infinity : Math.max(HOLD, radial(f)),
+    };
+  });
+  const [a, b] = pair;
+  for (let pass = 0; pass < 4; pass++) {
+    const d = dist(a, b);
+    if (d < FIGHTER_CONTACT) {
+      const angle = d ? Math.atan2(b.y - a.y, b.x - a.x) : 0;
+      const offset = (FIGHTER_CONTACT - d) / 2;
+      const dx = offset * Math.cos(angle), dy = offset * Math.sin(angle);
+      a.x -= dx;
+      a.y -= dy;
+      b.x += dx;
+      b.y += dy;
+    }
+    for (const f of pair) {
+      const r = radial(f);
+      if (r > f.limit) {
+        f.x *= f.limit / r;
+        f.y *= f.limit / r;
+      }
+    }
+  }
+  pair.forEach((f, i) => assert.ok(dist(f, fighters[i]) < EPS, where));
+}
+
 function playDuel(seed, ticks, classes, countdown) {
   const state = createDuel({ fighters: [{ classId: classes[0] }, { classId: classes[1] }], countdown });
   const rng = mulberry32(seed);
   const wanderers = [makeWanderer(rng, 0, (s) => s.fighters[1]), makeWanderer(rng, 1, (s) => s.fighters[0])];
   const countdownTicks = state.countdownLeft;
   const totals = { swings: 0, hits: 0, results: 0, closeTicks: 0, hitChecks: 0, missChecks: 0, freeMoves: 0, knockMoves: 0 };
-  const models = state.fighters.map((f) => makeSwingModel(f.aim));
+  const models = state.fighters.map((f) => makeSwingModel(f.aim, f.classId));
   const lastSwing = [-Infinity, -Infinity];
   const swingCount = [0, 0];
   const hitBySwing = [new Set(), new Set()];
@@ -357,25 +453,26 @@ function playDuel(seed, ticks, classes, countdown) {
     const before = state.fighters.map((f) => ({
       x: f.x,
       y: f.y,
-      health: f.health,
+      health: f.health, streak: f.streak,
+      rolling: f.roll.active && f.roll.elapsed + 1 < f.rollTicks,
       alive: f.alive,
       aim: f.aim,
       flashLeft: f.flashLeft,
       hitReactLeft: f.hitReactLeft,
       knockback: f.knockback === null ? null : { ...f.knockback },
     }));
-    const resultBefore = state.result;
+    const resultBefore = state.result && { ...state.result };
     const events = step(state, inputs);
     const where = `seed ${seed}, tick ${tick}`;
     const [a, b] = state.fighters;
+    const rolling = before.map((old, i) => old.rolling || events.some(e => e.type === 'roll' && e.id === i));
 
     assert.equal(state.tick, tick, where);
     for (const e of events) {
       assert.ok(KNOWN_EVENTS.has(e.type), `${where}: unknown event ${e.type}`);
       assert.equal(e.tick, tick, `${where}: event ${e.type} has tick ${e.tick}`);
     }
-    const order = ['dummyReset', 'fight', 'swing', 'hit', 'defeat', 'dummyBroken', 'result'];
-    const ranks = events.map((e) => order.indexOf(e.type));
+    const ranks = events.map(eventRank);
     assert.deepStrictEqual(ranks, [...ranks].sort((x, y) => x - y), `${where}: event order ${events.map((e) => e.type)}`);
 
     // 2.10 step 3: the countdown.
@@ -398,31 +495,39 @@ function playDuel(seed, ticks, classes, countdown) {
     for (const f of state.fighters) {
       const who = `${where}, fighter ${f.id}`;
       assertSwingShape(f, who);
-      // 2.1 fence; 2.4 health; 2.8 life.
-      if (f.alive) assert.ok(radial(f) <= FENCE + EPS, `${who}: beyond the fence (${radial(f)})`);
+      // 2.1 shore hold; 2.4 health; 2.8 life.
+      const old = before[f.id];
+      assert.equal(f.inWater, radial(f) > CONFIG.arena.grassRadius);
+      if (f.alive) assert.ok(radial(f) <= CONFIG.arena.grassRadius);
+      if (f.alive && (!old.knockback || resultBefore)) assert.ok(radial(f) <= Math.max(HOLD, radial(old)) + EPS, `${who}: beyond the shore hold (${radial(f)})`);
       assert.ok(Number.isInteger(f.health) && f.health >= 0 && f.health <= f.maxHealth, `${who}: health ${f.health}`);
       assert.ok(f.health <= before[f.id].health, `${who}: health went up`);
-      assert.strictEqual(f.alive, f.health > 0, `${who}: alive with health ${f.health}`);
+      assert.strictEqual(f.alive, f.health > 0 && !f.inWater, `${who}: alive with health ${f.health}`);
       assert.strictEqual(f.defeatedAtTick === null, f.alive, `${who}: defeatedAtTick ${f.defeatedAtTick}`);
       if (!before[f.id].alive) {
-        assert.ok(f.x === before[f.id].x && f.y === before[f.id].y, `${who}: a defeated fighter moved`);
+        if (!old.knockback) assert.ok(f.x === before[f.id].x && f.y === before[f.id].y, `${who}: a defeated fighter moved`);
         assert.strictEqual(f.alive, false, `${who}: came back to life`);
         assert.ok(f.aim === before[f.id].aim, `${who}: a defeated fighter turned`);
       }
       if (!f.alive) {
         assert.equal(f.swing.phase, 'ready', `${who}: a defeated fighter is swinging`);
-        assert.equal(f.knockback, null);
+        if (!f.inWater) assert.equal(f.knockback, null);
+        assert.equal(f.roll.active, false);
+        assert.equal(f.rollHeld, false);
+        assert.equal(f.rollBufferLeft, 0);
         assert.strictEqual(f.moving, false);
         assert.strictEqual(f.attackHeld, false);
         assert.equal(f.bufferLeft, 0);
-        assert.ok(f.vx === 0 && f.vy === 0, `${who}: a defeated fighter has a velocity`);
+        // Defeat clears velocity immediately. Later plunge ticks record their own displacement.
+        assert.equal(f.vx, old.alive ? 0 : (f.x - old.x) * CONFIG.tickRate);
+        assert.equal(f.vy, old.alive ? 0 : (f.y - old.y) * CONFIG.tickRate);
       } else if (!frozen) {
         // 6.2 sanitising and 2.6 aim lock for living fighters on live ticks.
         const s = sanitise(inputs[f.id], before[f.id].aim);
         assert.strictEqual(f.attackHeld, s.attack, `${who}: attackHeld`);
-        assert.strictEqual(f.moving, s.mx !== 0 || s.my !== 0, `${who}: moving`);
+        assert.strictEqual(f.moving, !old.knockback && !rolling[f.id] && (s.mx !== 0 || s.my !== 0), `${who}: moving`);
         const locked = f.swing.phase === 'windup' || f.swing.phase === 'active';
-        assert.ok(angleGap(f.aim, locked ? f.swing.angle : s.aim) < 1e-9, `${who}: aim ${f.aim} (${f.swing.phase})`);
+        assert.ok(angleGap(f.aim, rolling[f.id] ? f.roll.angle : locked ? f.swing.angle : s.aim) < 1e-9, `${who}: aim ${f.aim} (${f.swing.phase})`);
         assert.ok(Math.abs(f.vx - (f.x - before[f.id].x) * CONFIG.tickRate) < 1e-6, `${who}: vx`);
         assert.ok(Math.abs(f.vy - (f.y - before[f.id].y) * CONFIG.tickRate) < 1e-6, `${who}: vy`);
       }
@@ -431,24 +536,27 @@ function playDuel(seed, ticks, classes, countdown) {
         const k = f.knockback;
         assert.deepStrictEqual(Object.keys(k).sort(), ['dirX', 'dirY', 'distance', 'k', 'total']);
         assert.ok(Number.isInteger(k.k) && k.k >= 0 && k.k < k.total, `${who}: knockback.k ${k.k}`);
-        assert.equal(k.total, T.KNOCK);
-        assert.equal(k.distance, CONFIG.hit.knockbackDistance);
+        const push = timing(CONFIG, classes[1 - f.id]);
+        assert.equal(k.total, f.inWater ? tk(CONFIG.water.plungeTime) : push.KNOCK);
         assert.ok(Math.abs(Math.hypot(k.dirX, k.dirY) - 1) < 1e-9, `${who}: knockback direction is not a unit vector`);
       }
     }
 
-    // 2.5: bodies (away from the fence the separation is exact; pinned against it under 1 wu may remain).
-    if (a.alive && b.alive) {
+    // 2.5: bodies are solid again on the tick a roll ends.
+    if (a.alive && b.alive && !rolling.some(Boolean)) {
       const gap = dist(a, b);
-      if (radial(a) < FENCE - 2 && radial(b) < FENCE - 2) assert.ok(gap >= FIGHTER_CONTACT - EPS, `${where}: fighters overlap (${gap})`);
-      else assert.ok(gap > FIGHTER_CONTACT - 1, `${where}: fighters overlap by 1 wu or more at the fence (${gap})`);
+      if (radial(a) < HOLD - 2 && radial(b) < HOLD - 2) assert.ok(gap >= FIGHTER_CONTACT - EPS, `${where}: fighters overlap (${gap})`);
+      else if (gap < FIGHTER_CONTACT - EPS) {
+        checkSeparation(before, state.fighters, inputs, where);
+        if (dist(...before) >= FIGHTER_CONTACT - 1) assert.ok(gap > FIGHTER_CONTACT - 1, where);
+      }
       if (gap < FIGHTER_CONTACT + 60) totals.closeTicks += 1;
     }
 
     // 2.6: swings.
     for (const e of events.filter((x) => x.type === 'swing')) {
       const f = state.fighters[e.id];
-      assert.ok(tick - lastSwing[e.id] >= T.C, `${where}: fighter ${e.id} swing starts only ${tick - lastSwing[e.id]} ticks apart`);
+      assert.ok(tick - lastSwing[e.id] >= f.swingTicks, `${where}: fighter ${e.id} swing starts only ${tick - lastSwing[e.id]} ticks apart`);
       lastSwing[e.id] = tick;
       swingCount[e.id] += 1;
       hitBySwing[e.id] = new Set();
@@ -472,11 +580,16 @@ function playDuel(seed, ticks, classes, countdown) {
       assert.ok(before[hit.attackerId].alive && before[hit.targetId].alive, `${where}: a hit by or on a defeated fighter`);
       assert.ok(!hitBySwing[hit.attackerId].has(hit.targetId), `${where}: a second hit from the same swing`);
       hitBySwing[hit.attackerId].add(hit.targetId);
-      assert.equal(hit.damage, Math.max(0, attacker.baseDamage - target.armor), `${where}: damage`);
+      assert.equal(hit.damage, Math.max(0, attacker.baseDamage * hit.power - target.armor), `${where}: damage`);
+      const powered = checkPower(attacker, before[attacker.id].streak, hit);
+      if (target.alive) {
+        const kit = CONFIG.kits[attacker.classId];
+        assert.equal(target.knockback.distance, kit.knockback.distance * (powered ? kit.combo.knockbackFactor : 1));
+      }
       assert.equal(hit.targetHealth, Math.max(0, before[hit.targetId].health - hit.damage), `${where}: targetHealth`);
       assert.equal(target.health, hit.targetHealth, `${where}: target health`);
       assert.ok(Math.abs(hit.x - target.x) < 1e-9 && Math.abs(hit.y - target.y) < 1e-9, `${where}: hit position`);
-      const direction = Math.atan2(target.y - attacker.y, target.x - attacker.x);
+      const direction = dist(attacker, target) === 0 ? attacker.swing.angle : Math.atan2(target.y - attacker.y, target.x - attacker.x);
       assert.ok(angleGap(hit.angle, direction) < 1e-9, `${where}: hit angle`);
       assertAngleStored(hit.angle, `${where} hit.angle`);
       assert.ok(angleGap(target.lastHitAngle, direction) < 1e-9, `${where}: lastHitAngle`);
@@ -524,9 +637,15 @@ function playDuel(seed, ticks, classes, countdown) {
       if (!before[i].alive) return;
       // Step 4: press buffer, swing machine, aim lock, swing start.
       const model = models[i];
-      const sane = model.tick(inputs[i], { frozen, canStart: resultBefore === null });
+      const sane = model.tick(inputs[i], { frozen, canStart: resultBefore === null, pushed: !!before[i].knockback });
+      assert.equal(rolling[i], !!model.rollLeft);
+      if (hitNow && model.rollLeft) {
+        model.rollLeft = 0;
+        model.cooldown = timing(CONFIG, f.classId).PAUSE;
+      }
       const fellNow = !f.alive;
       if (fellNow) model.defeat();
+      checkRoll(model, f, events, who);
       assert.equal(f.swing.phase, model.phase, `${who}: swing.phase`);
       assert.equal(f.swing.elapsed, model.elapsed, `${who}: swing.elapsed`);
       assert.equal(f.swing.count, model.count, `${who}: swing.count`);
@@ -542,18 +661,18 @@ function playDuel(seed, ticks, classes, countdown) {
         const expected = kb === null || kb.k + 1 >= kb.total ? null : { ...kb, k: kb.k + 1 };
         assert.deepStrictEqual(f.knockback, expected, `${who}: knockback record`);
       }
-      // Step 5: own movement plus the knockback displacement, exact when nothing can be in the way.
+      // Step 5: own movement or the knockback displacement, exact when nothing can be in the way.
       const other = 1 - i;
       const clearOfOther = !before[other].alive || dist(before[i], before[other]) > FIGHTER_CONTACT + 20;
-      if (clearOfOther && Math.hypot(before[i].x, before[i].y) < FENCE - 10) {
-        const slow = model.phase === 'windup' || model.phase === 'active';
-        const stepLength = STEP * (slow ? CONFIG.fighter.swingMoveFactor : 1);
+      if (!rolling[i] && clearOfOther && Math.hypot(before[i].x, before[i].y) < HOLD - 10) {
+        const locked = model.phase === 'windup' || model.phase === 'active';
+        const stepLength = STEP * (locked ? CONFIG.kits[f.classId].swing.moveFactor : 1);
         let dx = sane.mx * stepLength;
         let dy = sane.my * stepLength;
         if (kb !== null) {
           const offset = (kb.distance * 2 * (kb.total - kb.k)) / (kb.total * (kb.total + 1));
-          dx += kb.dirX * offset;
-          dy += kb.dirY * offset;
+          dx = kb.dirX * offset;
+          dy = kb.dirY * offset;
           totals.knockMoves += 1;
         }
         assert.ok(Math.abs(f.x - before[i].x - dx) < 1e-9, `${who}: dx ${f.x - before[i].x}, expected ${dx}`);
@@ -566,10 +685,13 @@ function playDuel(seed, ticks, classes, countdown) {
     const defeats = events.filter((e) => e.type === 'defeat');
     const fallen = state.fighters.filter((f) => !f.alive && before[f.id].alive).map((f) => f.id);
     assert.deepStrictEqual(defeats.map((e) => e.id), fallen, `${where}: defeat events`);
+    assert.deepEqual(events.filter(e => e.type === 'splash'), fallen.filter(i => state.fighters[i].inWater)
+      .map(id => ({ type: 'splash', tick, id, x: state.fighters[id].x, y: state.fighters[id].y })));
+    assert.ok(!events.some(e => e.type === 'dummyBroken' || e.type === 'dummyReset'));
     for (const id of fallen) assert.equal(state.fighters[id].defeatedAtTick, tick);
     const results = events.filter((e) => e.type === 'result');
     if (fallen.length > 0) {
-      const expected = fallen.length === 2 ? { winnerId: null, reason: 'draw' } : { winnerId: 1 - fallen[0], reason: 'ko' };
+      const expected = fallen.length === 2 ? { winnerId: null, reason: 'draw' } : { winnerId: 1 - fallen[0], reason: state.fighters[fallen[0]].inWater ? 'ringout' : 'ko' };
       assert.deepStrictEqual(state.result, expected, `${where}: result`);
       assert.deepStrictEqual(results, [{ type: 'result', tick, ...expected }], `${where}: result event`);
       resultTick = tick;
@@ -597,13 +719,27 @@ for (const [seed, classes] of [
   [2005, ['knight', 'barbarian']],
   [2006, ['knight', 'knight']],
 ]) {
-  test(`2 duel, ${classes.join(' vs ')}, seed ${seed}: 5000 pseudo-random ticks keep every rule of sections 2.1 to 2.10`, () => {
+  test(`K9 duel, ${classes.join(' vs ')}, seed ${seed}: 5000 pseudo-random ticks keep every rule of sections 2.1 to 2.13`, () => {
     const totals = playDuel(seed, 5000, classes, 0.5);
+    // A longer reach can end this duel early. Keep the same coverage by
+    // checking another full match if the first one was too short.
+    if (totals.result && (totals.swings < 10 || totals.closeTicks < 50 || totals.freeMoves < 300)) {
+      const extra = playDuel(seed + 100, 5000, classes, 0.5);
+      for (const key of ['swings', 'closeTicks', 'freeMoves']) totals[key] += extra[key];
+    }
     assert.ok(totals.swings >= 10, `swings: ${totals.swings}`);
     assert.ok(totals.closeTicks >= 50, `ticks with the fighters close: ${totals.closeTicks}`);
     assert.ok(totals.freeMoves >= 300, `movements checked exactly: ${totals.freeMoves}`);
   });
 }
+
+test('K9 additional seeded attacks and rolls across all four pairings', () => {
+  for (const left of Object.keys(CONFIG.kits)) {
+    for (const right of Object.keys(CONFIG.kits)) {
+      for (let seed = 2200; seed < 2208; seed++) playDuel(seed, 1200, [left, right], 0);
+    }
+  }
+});
 
 test('2 duel: the pseudo-random duels together contain many hits, checked hits and misses, and at least two results', () => {
   let hits = 0;
@@ -636,7 +772,12 @@ test('2 duel with the default 3 s countdown: the same rules hold from tick 1 thr
   assert.ok(totals.swings >= 5, `swings: ${totals.swings}`);
 });
 
-// ---- 2.3: the classes differ only in the numbers of the class table ------------------------------
+// With the same kit, only class stats and names differ.
+const matching = structuredClone(CONFIG);
+matching.kits.barbarian = structuredClone(matching.kits.knight);
+// Keep this comparison on the island for the whole trace.
+matching.arena.grassRadius = 10000;
+// ---- 2.3 ------------------------------
 
 const CLASS_FIELDS = ['classId', 'name', 'health', 'maxHealth', 'baseDamage', 'armor'];
 
@@ -651,10 +792,10 @@ function withoutDamage(event) {
   return rest;
 }
 
-test('2.3 in a duel with damage and remaining health excluded, the same inputs give a Knight pair and a Barbarian pair the same positions, swings, knockbacks, timers and events', () => {
+test('2.3 with matching kits in a duel with damage and remaining health excluded, the same inputs give a Knight pair and a Barbarian pair the same positions, swings, knockbacks, timers and events', () => {
   // Health is raised by the test so that nobody falls and the two fights stay comparable for 3000 ticks.
   const make = (classId) => {
-    const state = createDuel({ fighters: [{ classId }, { classId }], countdown: 0.5 });
+    const state = createDuel({ fighters: [{ classId }, { classId }], countdown: 0.5 }, matching);
     for (const f of state.fighters) {
       f.health = 100000;
       f.maxHealth = 100000;
@@ -669,8 +810,8 @@ test('2.3 in a duel with damage and remaining health excluded, the same inputs g
   let knockbackTicks = 0;
   for (let tick = 1; tick <= 3000; tick += 1) {
     const inputs = { 0: players[0](tick, knights), 1: players[1](tick, knights) };
-    const eventsK = step(knights, inputs);
-    const eventsB = step(barbarians, JSON.parse(JSON.stringify(inputs)));
+    const eventsK = step(knights, inputs, matching);
+    const eventsB = step(barbarians, JSON.parse(JSON.stringify(inputs)), matching);
     assert.deepStrictEqual(eventsB.map(withoutDamage), eventsK.map(withoutDamage), `events of tick ${tick}`);
     for (const e of eventsK.filter((x) => x.type === 'hit')) {
       assert.equal(e.damage, 5, 'Knight → Knight');
@@ -684,10 +825,10 @@ test('2.3 in a duel with damage and remaining health excluded, the same inputs g
   assert.ok(knockbackTicks >= 100, `ticks with a knockback in progress: ${knockbackTicks}`);
 });
 
-test('2.3 in training with an unbroken dummy, the same inputs give a Knight and a Barbarian the same movement, swings and hit ticks', () => {
+test('2.3 with matching kits in training with an unbroken dummy, the same inputs give a Knight and a Barbarian the same movement, swings and hit ticks', () => {
   // The dummy health is raised by the test so that it never breaks and both sessions stay comparable.
   const make = (classId) => {
-    const state = createTraining({ classId });
+    const state = createTraining({ classId }, matching);
     state.dummy.health = 100000;
     state.dummy.maxHealth = 100000;
     return state;
@@ -699,8 +840,8 @@ test('2.3 in training with an unbroken dummy, the same inputs give a Knight and 
   let hits = 0;
   for (let tick = 1; tick <= 3000; tick += 1) {
     const inputs = { 0: player(tick, knight) };
-    const eventsK = step(knight, inputs);
-    const eventsB = step(barbarian, JSON.parse(JSON.stringify(inputs)));
+    const eventsK = step(knight, inputs, matching);
+    const eventsB = step(barbarian, JSON.parse(JSON.stringify(inputs)), matching);
     assert.deepStrictEqual(eventsB.map(withoutDamage), eventsK.map(withoutDamage), `events of tick ${tick}`);
     for (const e of eventsK.filter((x) => x.type === 'hit')) {
       assert.equal(e.damage, 10, 'Knight on armor 0');
