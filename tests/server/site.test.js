@@ -80,7 +80,7 @@ test('game, invitations and guide use their own exact CSP, cache and index setti
         const csp = path === '/about' ? guide : game + (origin === root ? '' : ' ws://localhost:* ws://127.0.0.1:*');
         assert.equal(response.headers.get('Content-Security-Policy'), csp);
         assert.equal(response.headers.get('X-Robots-Tag'), path.startsWith('/r/') ? 'noindex, follow' : null);
-        assert.equal(response.headers.get('Cache-Control'), 'no-cache');
+        assert.equal(response.headers.get('Cache-Control'), 'no-cache, no-transform');
         assert.equal(response.headers.get('ETag'), '"build"');
         if (response.status === 200 && !init.method) assert.equal(await response.text(), path === '/about' ? path : '/');
       }
@@ -106,7 +106,7 @@ test('unknown paths and missing assets get a real noindex 404 with a link home',
     const response = await check(root + path, 404, {}, env);
     assert.equal(response.headers.get('Content-Security-Policy'), base);
     assert.equal(response.headers.get('X-Robots-Tag'), 'noindex');
-    assert.equal(response.headers.get('Cache-Control'), 'no-cache');
+    assert.equal(response.headers.get('Cache-Control'), 'no-cache, no-transform');
     const html = await response.text();
     assert.match(html, /<meta name="robots" content="noindex">/);
     assert.match(html, /<a href="\/">/);

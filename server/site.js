@@ -64,7 +64,9 @@ async function page(request, env, url, hashes) {
       if (invite) response.headers.set('X-Robots-Tag', 'noindex, follow');
       if (game || guide) {
         response.headers.set('Content-Security-Policy', policy(game ? hashes.game : hashes.about, local, game));
-        response.headers.set('Cache-Control', 'no-cache');
+        // no-transform: the page must arrive byte for byte. Its policy allows scripts and styles by hash, and an
+        // edge that rewrites HTML (to add an analytics script, say) would otherwise change what a browser gets.
+        response.headers.set('Cache-Control', 'no-cache, no-transform');
       } else {
         response.headers.set('Cache-Control', day.has(path) ? 'public, max-age=86400' : 'public, max-age=3600');
       }
@@ -72,7 +74,7 @@ async function page(request, env, url, hashes) {
     }
   }
   return new Response(missing, { status: 404, headers: {
-    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache',
+    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache, no-transform',
     'X-Robots-Tag': 'noindex', 'Content-Security-Policy': policy(),
   } });
 }

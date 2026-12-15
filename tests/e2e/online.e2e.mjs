@@ -639,12 +639,15 @@ await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names
     const wanted = {
       'strict-transport-security': /max-age=31536000/, 'x-content-type-options': /^nosniff$/, 'x-frame-options': /^DENY$/,
       'referrer-policy': /^strict-origin-when-cross-origin$/, 'cross-origin-opener-policy': /^same-origin$/, 'permissions-policy': /camera=\(\)/,
-      'content-security-policy': /default-src 'none'.*script-src 'sha256-[^;]*; style-src 'sha256-/, 'cache-control': /no-cache/,
+      'content-security-policy': /default-src 'none'.*script-src 'sha256-[^;]*; style-src 'sha256-/, 'cache-control': /^no-cache, no-transform$/,
     };
     for (const [key, pattern] of Object.entries(wanted)) {
       expect(pattern.test(home.headers[key] || ''), `${base}/ answers ${key}: "${home.headers[key]}"`);
     }
     expect(!/unsafe-inline|unsafe-eval/.test(home.headers['content-security-policy']), 'the policy of the game page allows unsafe-inline or unsafe-eval');
+    // The page a browser gets is the page that was built: nothing between the server and the browser added a script.
+    const added = home.text.match(/<script[^>]+src=[^>]*>/i);
+    expect(!added, `the page a browser gets from ${base}/ carries a script the build does not have: ${added && added[0].slice(0, 120)}`);
     // The pages and files for search engines and answer engines.
     const about = await get(`${base}/about`);
     expect(about.status === 200 && about.text.includes('How to play Capy Duel') && about.text.includes('application/ld+json'), `${base}/about did not serve the guide (${about.status})`);

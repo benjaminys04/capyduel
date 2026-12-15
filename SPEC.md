@@ -1257,12 +1257,12 @@ lobby.connect(id, now); lobby.message(id, text, now); lobby.disconnect(id, now);
 
 | Path | Answer | `Cache-Control` |
 |---|---|---|
-| `/`, `/r/<anything>` | the game page; under `/r/` with `X-Robots-Tag: noindex, follow` | `no-cache` |
-| `/about` | the guide | `no-cache` |
+| `/`, `/r/<anything>` | the game page; under `/r/` with `X-Robots-Tag: noindex, follow` | `no-cache, no-transform` |
+| `/about` | the guide | `no-cache, no-transform` |
 | `/og.jpg`, `/favicon.svg`, `/apple-touch-icon.png`, `/icon-192.png`, `/icon-512.png`, `/site.webmanifest` | the file | one day |
 | `/robots.txt`, `/sitemap.xml`, `/llms.txt` | the file | one hour |
 
-Pages answer `GET` and `HEAD`; another method gets `405` with `Allow: GET, HEAD`. `no-cache` on the pages means a browser asks before it reuses its copy (the ETag makes that cheap), so a new version reaches players at once.
+Pages answer `GET` and `HEAD`; another method gets `405` with `Allow: GET, HEAD`. `no-cache` on the pages means a browser asks before it reuses its copy (the ETag makes that cheap), so a new version reaches players at once. `no-transform` means that nothing between the Worker and the browser may rewrite the page: it must arrive byte for byte, because its policy (below) allows scripts and styles by their hashes. Without it Cloudflare's edge adds its own analytics script to every page of a zone that has Web Analytics switched on; the policy then refuses that script, with an error in the console on every visit. The 404 page carries both directives too.
 
 **The guide (`/about`)** is a static page with no script: what the game is, the three modes, the controls on a computer and on a phone, the two classes with a table of their numbers and the damage examples (all read from the config at build time), and nine questions with their answers. The same questions and answers are in the page's JSON-LD (`FAQPage`), next to a `VideoGame` and a `BreadcrumbList`. `robots.txt` allows everything except `/api/` and names the sitemap; no crawler is blocked, answer engines included.
 
