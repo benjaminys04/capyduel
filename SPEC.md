@@ -16,7 +16,7 @@ This file is the design of the game: the rules, the constants, the module contra
 | 2 Demo | `capy-duel-demo.html`: title screen, class select, Training Arena | Done. The owner approved it on 14 Dec 2026 |
 | 3 PvAI | PvAI Arena | Dropped by the owner on 14 Dec 2026. Sections 4.5, 8.2 and 10.3 and `CONFIG.bot` are kept for reference only |
 | 4 PvP | Online 1v1 on capyduel.com: friend arenas by invite link, Quick Match, authoritative server | Live on capyduel.com since 14 Dec 2026 |
-| 5 Touch | Touch controls, so that phones and tablets can play every mode | In progress (14 Dec 2026) |
+| 5 Touch | Touch controls, so that phones and tablets can play every mode | Live on capyduel.com since 15 Dec 2026 |
 
 **What the owner asked for on 14 Dec 2026** (after approving the demo): swap the two classes' damage and armor (2.3);
 build online PvP into the next version of the same file, played by sending a friend a link; let players enter a name that
