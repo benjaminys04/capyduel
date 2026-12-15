@@ -23,6 +23,16 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #7FBF5A; -we
 #stage { position: absolute; left: 0; top: 0; overflow: hidden; }
 #world { position: absolute; left: 0; top: 0; display: block; }
 #ui { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0; }
+/* The game is played with a keyboard and a mouse. A device with only a touch screen gets a note; a tap hides it. */
+#touch-note { display: none; }
+@media (hover: none) and (pointer: coarse) {
+  #touch-note { display: flex; align-items: center; gap: 12px; position: fixed; z-index: 10; left: 12px; right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px)); max-width: 460px; margin: 0 auto; padding: 10px 12px 10px 16px;
+    border: 2px solid #dbbd8f; border-radius: 16px; background: #fff6e3; color: #5a3a22; box-shadow: 0 4px 0 rgba(62, 38, 20, 0.28);
+    font: 600 15px/1.35 "Fredoka", ui-rounded, system-ui, sans-serif; }
+  #touch-note b { flex: none; width: 30px; height: 30px; border-radius: 50%; background: #5a3a22; color: #fff6e3;
+    font: 600 20px/30px system-ui, sans-serif; text-align: center; }
+}
 /*%CSS%*/
 </style>
 </head>
@@ -32,6 +42,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #7FBF5A; -we
   <canvas id="world" data-testid="game-canvas" aria-label="Capy Duel arena"></canvas>
   <div id="ui"></div>
 </div>
+<div id="touch-note" role="note" onclick="this.remove()"><span>Capy Duel is played with a keyboard and a mouse. Open capyduel.com on a computer to duel.</span><b aria-hidden="true">&times;</b></div>
 <noscript>Capy Duel needs JavaScript to run.</noscript>
 <script>
 /*%JS%*/
