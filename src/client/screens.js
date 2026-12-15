@@ -38,6 +38,10 @@ const ICONS = {
 const MODE_ICONS = { training: 'dummy', friend: 'heart', quick: 'sword' };
 const WEAPON_ICONS = { sword: 'sword', mace: 'mace' };
 
+export function weaponIconMarkup(name) {
+  return `<svg class="icon-${name}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+}
+
 function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {

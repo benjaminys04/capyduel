@@ -1,3 +1,5 @@
+import { createTouchControls } from './touch.js';
+
 const controls = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space',
 ]);
@@ -15,16 +17,30 @@ export function createInput(stage, canvas, playing = () => true) {
   let resetAt = performance.now();
   let clientX, clientY;
 
-  function release() {
+  function releaseKeys() {
     keys.clear();
     held = pressed = false;
   }
 
+  const touch = createTouchControls({
+    canvas, playing,
+    onModeChange() {
+      releaseKeys();
+      pointer = null;
+    },
+  });
+
+  function release() {
+    releaseKeys();
+    touch.release();
+  }
+
   function reset() {
-    release();
+    releaseKeys();
     pointer = null;
     firstPress = true;
     resetAt = performance.now();
+    touch.reset();
   }
 
   function keydown(event) {
@@ -32,6 +48,7 @@ export function createInput(stage, canvas, playing = () => true) {
     if (event.key === 'Meta' || event.key === 'OS') return keys.clear();
     const { code } = event;
     if (!controls.has(code)) return;
+    if (!event.repeat && !event.metaKey) touch.useKeys();
     // Allow native keyboard activation of focused menu buttons.
     if (code === 'Space' && !playing() && event.target !== document.body) return;
     if (code === 'Space' || code.startsWith('Arrow')) event.preventDefault();
@@ -53,14 +70,17 @@ export function createInput(stage, canvas, playing = () => true) {
   }
 
   function move(event) {
+    if (touch.ghost(event) || touch.mode === 'touch') return;
     if (held && (event.buttons & 1) === 0) held = false;
     point(event);
   }
 
   function down(event) {
-    if (event.button !== 0) return;
     const { target } = event;
     if (target !== canvas && target !== document.body && target !== document.documentElement) return;
+    if (touch.ghost(event)) return;
+    touch.useKeys();
+    if (event.button !== 0) return;
     // Always drop the first continuation, even after the double-click window.
     if (resetAt !== null && event.detail > 1 && (firstPress || performance.now() - resetAt < 500)) {
       firstPress = false;
@@ -72,10 +92,12 @@ export function createInput(stage, canvas, playing = () => true) {
   }
 
   function up(event) {
+    if (touch.ghost(event) || touch.mode === 'touch') return;
     if (event.button === 0) held = false;
   }
 
-  function frame(originX, originY, fallbackAim) {
+  function frame(originX, originY, fallbackAim, target) {
+    if (touch.mode === 'touch') return touch.frame(originX, originY, fallbackAim, target);
     const right = keys.has('KeyD') || keys.has('ArrowRight');
     const left = keys.has('KeyA') || keys.has('ArrowLeft');
     const down = keys.has('KeyS') || keys.has('ArrowDown');
@@ -103,7 +125,9 @@ export function createInput(stage, canvas, playing = () => true) {
   window.addEventListener('mousedown', down, options);
   for (const type of ['contextmenu', 'selectstart', 'dragstart']) {
     window.addEventListener(type, event => {
-      if (!isNameField(event)) event.preventDefault();
+      if (isNameField(event)) return;
+      if (type !== 'dragstart' && event.target.closest?.('[data-testid="invite-link"]')) return;
+      event.preventDefault();
     }, options);
   }
   const unsubscribe = stage.onResize(() => {
@@ -114,7 +138,8 @@ export function createInput(stage, canvas, playing = () => true) {
     listeners.abort();
     unsubscribe();
     reset();
+    touch.destroy();
   }
 
-  return { frame, reset, release, destroy };
+  return { frame, reset, release, destroy, touch };
 }

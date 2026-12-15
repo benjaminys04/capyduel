@@ -795,9 +795,10 @@ await test('D15', 'The built file is one self-contained file: no external refere
   const external = findExternalReferences(html);
   expect(external.length === 0, `external references: ${external.join('; ')}`);
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  expect(scripts.length === 1 && !/\bsrc\s*=/.test(scripts[0][1]) && !/type\s*=\s*["']?module/.test(scripts[0][1]), 'expected exactly one inline classic script');
+  // Two inline classic scripts: the old-browser check (SPEC 6.5) and the game.
+  expect(scripts.length === 2 && scripts.every((m) => !/\bsrc\s*=/.test(m[1]) && !/type\s*=\s*["']?module/.test(m[1])), `expected two inline classic scripts, found ${scripts.length}`);
   expect(!/<link\b(?![^>]*\bhref\s*=\s*["']data:)/i.test(html), 'a <link> without a data: href');
-  const js = scripts[0][2];
+  const js = scripts.map((m) => m[2]).join('\n');
   for (const api of ['fetch(', 'XMLHttpRequest', 'EventSource', 'sendBeacon', 'import(']) expect(!js.includes(api), `the script contains "${api}"`);
   const sockets = js.split('new WebSocket(').length - 1;
   expect(sockets === 1, `the script contains ${sockets} WebSocket constructors, expected exactly one (the online modes' connection)`);

@@ -10,7 +10,9 @@ A 1v1 melee duel between two capybaras, in the browser. Play it at **[capyduel.c
 - **Quick Match.** Get paired with the next player who is waiting.
 - **Training Arena.** Practice on a wooden dummy and watch your damage numbers. Works offline.
 
-Move with `W` `A` `S` `D` or the arrow keys, aim with the mouse, swing with a left click or `Space`.
+**On a computer:** move with `W` `A` `S` `D` or the arrow keys, aim with the mouse, swing with a left click or `Space`.
+
+**On a phone or tablet:** hold the phone sideways. The left thumb moves (a stick appears wherever it lands), the right thumb swings (tap, or hold to keep swinging), and your capybara faces its opponent by itself. A phone and a computer can duel each other.
 
 | Class | Weapon | Health | Base damage | Armor |
 |---|---|---|---|---|
@@ -37,11 +39,11 @@ src/config.js      every gameplay number
 src/core/          the simulation: movement, swings, hits, damage (shared by client and server)
 src/net/           protocol helpers and the client-side predictor (no DOM)
 src/render/        the art: pure Canvas drawing code
-src/client/        screens, input, the frame loop, the WebSocket connection
+src/client/        screens, keyboard, mouse and touch input, the frame loop, the WebSocket connection
 server/            arena rules, the Quick Match queue, the Cloudflare Worker
 tests/unit/        simulation, protocol and predictor tests
 tests/server/      arena and queue rules; whole fights through a simulated network with lag
-tests/e2e/         Playwright playtests: real browsers, real keyboard and mouse, two players
+tests/e2e/         Playwright playtests: real browsers, real keyboard, mouse and multi-touch, two players
 tools/             the build (one HTML file), the link preview picture, art review sheets
 ```
 
@@ -57,6 +59,7 @@ npm run test:server   # arena and queue rules, fights with simulated lag
 npm run dev           # the game and its server on http://127.0.0.1:8787
 npm run e2e           # browser playtest of Training (Chrome, WebKit, Firefox)
 npm run e2e:online    # two browsers duel through the local server
+npm run e2e:touch     # an emulated phone plays by touch, alone and against the local server
 npm run deploy        # build and publish to Cloudflare
 ```
 

@@ -13,7 +13,7 @@ function p95(samples) {
   return sorted[Math.ceil(sorted.length * 0.95) - 1];
 }
 
-export function installDebug(stage, tags, getOnline) {
+export function installDebug(stage, tags, getOnline, touch) {
   const history = [];
   const intervals = [];
   const work = [];
@@ -62,6 +62,7 @@ export function installDebug(stage, tags, getOnline) {
     net: () => structuredClone(getOnline().inspect()),
     lag: ms => getOnline().lag(ms),
     tags: () => structuredClone(tags),
+    touch: () => structuredClone(touch.inspect()),
     toWorld: stage.toWorld,
     toClient: stage.toClient,
     perf, perfReset,

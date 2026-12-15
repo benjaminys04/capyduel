@@ -550,6 +550,7 @@
 #ui .invite-panel { width: 100%; padding-top: 14px; border-top: 2px dashed var(--capy-line); }
 #ui .invite-heading { margin-bottom: 12px; font-size: 17px; color: var(--capy-ink-soft); }
 #ui .invite-link {
+  -webkit-touch-callout: default;
   flex: 1;
   min-width: 0;
   padding: 10px;
@@ -580,3 +581,19 @@
 #ui [data-testid="btn-rematch"] { min-width: 210px; height: 56px; font-size: 24px; }
 #ui .btn:disabled { opacity: 0.65; cursor: default; transform: none; }
 #ui .result .online-row:last-child { margin: 20px 0 0; }
+
+/* In touch mode the lower corners are reserved for the two thumbs. */
+html[data-input="touch"] #ui .hint,
+html[data-input="touch"] #ui .armor-key { display: none; }
+html[data-input="touch"] #ui .hud-buttons .btn { height: 72px; font-size: 18px; }
+html[data-input="touch"] #ui .side { padding: 6px 8px; }
+html[data-input="touch"] #ui .last-hit { height: 76px; }
+html[data-input="touch"] #ui .last-hit-value { margin-top: 17px; font-size: 48px; line-height: 44px; }
+html[data-input="touch"] #ui .last-hit-value[data-tier="none"] { margin-top: 8px; font-size: 36px; }
+html[data-input="touch"] #ui .last-hit-empty { bottom: 10px; }
+html[data-input="touch"] #ui .tiles { margin-top: 5px; }
+html[data-input="touch"] #ui .tile { padding: 2px 4px; }
+html[data-input="touch"] #ui .tile-value { font-size: 23px; line-height: 24px; }
+html[data-input="touch"] #ui .armor-head { margin-top: 5px; padding-top: 0; border-top: 0; }
+html[data-input="touch"] #ui .toggle { margin-top: 4px; }
+html[data-input="touch"] #ui .toggle-option { height: 56px; }

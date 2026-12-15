@@ -14,13 +14,16 @@ This file is the design of the game: the rules, the constants, the module contra
 |---|---|---|
 | 1 Spec | This file | Done |
 | 2 Demo | `capy-duel-demo.html`: title screen, class select, Training Arena | Done. The owner approved it on 14 Dec 2026 |
-| 3 PvAI | PvAI Arena | Not started. The owner asked for online PvP first |
+| 3 PvAI | PvAI Arena | Dropped by the owner on 14 Dec 2026. Sections 4.5, 8.2 and 10.3 and `CONFIG.bot` are kept for reference only |
 | 4 PvP | Online 1v1 on capyduel.com: friend arenas by invite link, Quick Match, authoritative server | Live on capyduel.com since 14 Dec 2026 |
+| 5 Touch | Touch controls, so that phones and tablets can play every mode | In progress (14 Dec 2026) |
 
 **What the owner asked for on 14 Dec 2026** (after approving the demo): swap the two classes' damage and armor (2.3);
 build online PvP into the next version of the same file, played by sending a friend a link; let players enter a name that
 shows as a tag above their capybara; deploy it on the owner's personal Cloudflare account at capyduel.com. Section 8.3 and
-section 9 are the confirmed design for that. The PvAI sections (4.5, 8.2, 10.3) stay as the plan for a later phase.
+section 9 are the confirmed design for that.
+
+**Later on 14 Dec 2026**, with the game live, the owner asked for touch controls for phone players (2.2, the touch parts of 6.4 and 6.5, 7.8, 10.6), confirmed the 120 s fight limit, and said that no word filter for names and no PvAI Arena are needed.
 
 ---
 
@@ -49,13 +52,15 @@ section 9 are the confirmed design for that. The PvAI sections (4.5, 8.2, 10.3) 
 
 ### 2.2 Controls
 
-| Action | Input |
-|---|---|
-| Move | W A S D or arrow keys (diagonals are normalised) |
-| Aim | Mouse position |
-| Swing | Left mouse button or Space (holding repeats) |
-| Back | Esc |
-| Toggle dummy armor (Training) | T, or the side panel toggle |
+| Action | Keyboard and mouse | Touch screen |
+|---|---|---|
+| Move | W A S D or arrow keys (eight directions; diagonals are normalised) | Left thumb: a stick that appears where the thumb lands on the left half of the arena (any direction, at full walking speed) |
+| Aim | Mouse position | Automatic: the capybara faces its opponent (the dummy in Training) |
+| Swing | Left mouse button or Space (holding repeats) | Right thumb: a touch on the right half of the arena (holding repeats) |
+| Back | Esc | The Back, Menu and Leave buttons |
+| Toggle dummy armor (Training) | T, or the side panel toggle | The side panel toggle |
+
+The page is in one of two input modes, `keys` or `touch` (6.4). Both produce the same thing, an input frame (a move vector, an aim and an attack bit), and the simulation and the server treat every frame alike: the rules of a fight do not depend on the device. A phone plays in landscape; held upright it shows a prompt to turn it (6.4). "The arena" in the touch column means what 6.4 calls a game touch: the grass, the bank around it and the two touch controls, while a fight or Training is running. A touch on a panel or a button is a tap on that panel or button and nothing else.
 
 ### 2.3 Classes (locked)
 
@@ -368,7 +373,9 @@ capyduel/
       screens.js                 DOM screens: title, class select, Training HUD, queue, arena HUD
       main.js                    boot, screen flow, key shortcuts, fixed-step loop
       stage.js                   stage scaling, client ↔ world coordinates
-      input.js                   keyboard and mouse → input frames
+      input.js                   keyboard and mouse → input frames; hands over to touch.js in touch mode
+      touch.js                   touch mode: the move stick, the swing touch, auto-aim, the rotate prompt
+      touch.css                  the touch layer (sizes in CSS px, not scaled with the stage)
       training.js                Training Arena controller
       net.js                     the WebSocket connection: addresses, messages, ping
       online.js                  arena controller for the online modes
@@ -385,6 +392,7 @@ capyduel/
     server/*.test.js             node --test: arena and queue rules with fake sockets
     e2e/demo.e2e.mjs             Playwright playtest of the built file (Training)
     e2e/online.e2e.mjs           Playwright: two pages against a local or the live server
+    e2e/touch.e2e.mjs            Playwright: an emulated phone plays Training and an online fight by touch
     fixtures/alt-config.js       an alternate CONFIG for test D14c
   tools/
     build.mjs                    bundle + inline → capy-duel-demo.html and dist/index.html
@@ -584,17 +592,65 @@ The base and shore layers are painted when the renderer is created, when the bac
 
 ### 6.4 `src/client/`: client contracts
 
-**`stage.js`:** `STAGE = { width: 1280, height: 720 }`; `createStage(stageEl, canvas, uiRoot)` handles resizing and returns `{ scale, dpr, toWorld(clientX, clientY) → { x, y }, toClient(x, y) → { x, y }, applyWorldTransform(ctx), onResize(fn) }` (`scale` and `dpr` are live values).
+**`stage.js`:** `STAGE = { width: 1280, height: 720 }`; `createStage(stageEl, canvas, uiRoot)` handles resizing and returns `{ scale, dpr, toWorld(clientX, clientY) → { x, y }, toClient(x, y) → { x, y }, applyWorldTransform(ctx), onResize(fn), checkSize() }` (`scale` and `dpr` are live values; `checkSize` is the window-size check described with the touch controls below).
 
-**`input.js`:** `createInput(stage, canvas, playing)` → `{ frame(originX, originY, fallbackAim) → InputFrame, reset(), release(), destroy() }`. `playing()` returns true while the current screen is an arena screen (`training`; later `duel`) and false on the title and the class select.
+**`input.js`:** `createInput(stage, canvas, playing)` → `{ frame(originX, originY, fallbackAim, target) → InputFrame, reset(), release(), destroy(), touch }`. `target` is `{ x, y }` in world units, the thing the fighter is fighting (the opponent online, the dummy in Training), or `null`; only touch mode uses it. `touch` is the touch controller of **`touch.js`** below. In touch mode `frame`, `reset` and `release` act on the touch controls; everything in the list below describes keys mode. `playing()` is true in Training, and online from the first snapshot of a round (the countdown included) until its `end` message or a connection error. It is false on the title, the class select and the queue, while an arena waits for its second player, and while a result or error panel is up.
 
 - `frame` returns the current move vector, attack state and the aim from `(originX, originY)` to the mouse. If the mouse position is not known (the mouse has not moved since the last `reset()`), or is on the origin, the aim is `fallbackAim` (the fighter's current aim).
 - **Press latch:** if a left mouse press or a Space keydown happened since the previous `frame()` call, that call returns `attack = true` even if the button was already released. A quick click is never lost.
 - A swing starts only from a `mousedown` with button 0 on the arena, or from Space. The arena is the game canvas and the page background around the stage (the letterbox bands look like the bank and the aim follows the mouse there, so a click there must work too); a press on a UI panel or control is not on the arena. Mouse movement and release are tracked on `window`. If a mouse move arrives with the left button up while the game holds it down, the button is released (a lost `mouseup` heals itself).
 - Space and arrow keys never scroll the page (`preventDefault`). While `playing()` is false a Space keydown on a focused control is left to the browser, so menu buttons keep their keyboard activation. Key repeat is ignored.
 - **Nothing sticks.** Losing window focus, or the page becoming hidden, calls `release()`: it releases all keys, the button and the latch, and keeps the mouse position (it is still true). `reset()`, called on every screen change, does the same and also forgets the mouse position, so after Start the fighter keeps its spawn facing until the mouse moves. macOS sends no `keyup` for a key that is released while Cmd is down: a keydown or keyup of the Meta key therefore releases every key, and a key pressed while Meta is down is ignored.
-- **No browser interference.** `contextmenu`, `selectstart` and `dragstart` are cancelled on `window`: no browser menu opens over the game (a menu would swallow the mouse release), nothing can be selected, and no native drag starts (a drag delivers no mouse move and no release). The page shell also sets `user-select: none` on `html` and `body`, with the `-webkit-` prefix that Safari needs.
+- **No browser interference.** `contextmenu`, `selectstart` and `dragstart` are cancelled on `window`: no browser menu opens over the game (a menu would swallow the mouse release), nothing can be selected, and no native drag starts (a drag delivers no mouse move and no release). Two exceptions, in both input modes: none of the three is cancelled in the name field (it is edited like any text), and `contextmenu` and `selectstart` are not cancelled on the invite link, so that a player can always copy the link by hand (a long press on a phone, a selection or a right click on a computer) when the Copy button cannot reach the clipboard. The link is only on screen while an arena waits for its second player, when nothing is played. The page shell also sets `user-select: none` on `html` and `body`, with the `-webkit-` prefix that Safari needs.
+- **Made-up mouse events.** After a tap a browser sends mouse events of its own making (`mousemove`, `mousedown`, `mouseup`, `click`). The three mouse handlers ignore, in either mode, a mouse event that the browser marks as made from a touch (`event.sourceCapabilities.firesTouchEvents`, where the browser says so) and every mouse event that arrives less than `TOUCH.ghostMouse` (1 s) after the last touch event. Such an event never moves the aim, never swings, never releases a held button and never changes the mode.
 - **Double clicks.** After a `reset()`, a press on the arena that continues a click sequence (`event.detail > 1`) is the tail of the double click on the button that opened the screen, and must not swing: the first such press is always dropped, and later ones are dropped while less than 0.5 s have passed since the `reset()`. The first press that is accepted ends the rule until the next `reset()`, so a player who keeps clicking in place after Start swings from 0.5 s on. For the same reason `main.js` swallows, in the capture phase, a `click` with `detail > 1` that arrives within 0.5 s of a screen change, so a double click on a menu button never acts on the screen it opened.
+
+**`touch.js`** (touch mode). The page is always in exactly one input mode, written to `document.documentElement.dataset.input` as `keys` or `touch`.
+
+- **Mode.** The page starts in `touch` when `matchMedia('(hover: none) and (pointer: coarse)')` matches, else in `keys`. A switch releases everything the mode being left was holding: keys, the mouse button and the latch, or every tracked touch.
+  - **To touch.** Every `touchstart` leads to touch mode. An arena touch switches at once. A touch that lands on a panel or a control switches as that tap ends: in the capture phase of the first `click` after it, or 400 ms after the finger lifts or is cancelled, whichever comes first (and at once if an arena touch starts in the meantime). The HUD is laid out differently in touch mode, and a control must not move away under the finger that is pressing it: the tap would land on something else.
+  - **To keys.** A fresh `keydown` of a game key (W, A, S, D, an arrow or Space) outside the name field: not a repeat of a held key and not with Meta held, the two cases that the key rules above ignore. Or a `mousedown` on the arena that is not a made-up one (see "Made-up mouse events" above), with any button.
+- **Arena touch.** A touch whose `touchstart` target is the game canvas, `document.body`, `document.documentElement` (the same places as the mouse rule) or an element of the touch layer (the stick or the swing button). A touch on a UI panel or control is never an arena touch; it is left alone and gives its normal click.
+- **Game touch.** An arena touch that starts while `playing()` is true and the rotate prompt is not shown. `touchstart` is listened to with `{ passive: false }`, and `preventDefault()` is called on the `touchstart` of every game touch and on the later `touchmove` and `touchend` of the touches it tracks, so the browser neither scrolls nor zooms and sends no made-up mouse events or click for them. It is called only on an event that is cancelable (a `touchcancel` never is, and Chrome delivers a `touchstart` as not cancelable while the page is busy); the game handles such a touch all the same, and the made-up mouse events that may follow it are ignored by the mode rule above. No other touch is prevented.
+- **The two halves.** A game touch with `clientX < innerWidth / 2` is a stick touch; any other game touch is a swing touch.
+- **Move stick.** One touch at a time: the first stick touch while none is tracked. Further touches on the left half are ignored until it ends.
+  - The stick's **origin** is the point where the thumb came down. It is never moved to fit the window: a thumb that lands at the very edge of the screen must not walk before it moves.
+  - `offset` = finger − origin. When `|offset|` is larger than `travel`, the origin is dragged along by the excess, so `|offset|` never stays above `travel` and a thumb that drifts keeps control.
+  - Drawing: the ring is drawn centred on the origin, pushed inside the window where ring or knob would stick out (its drawn centre at least `travel + knob / 2 + 8` px, 78 px, from every edge; in a window too small for that, in the middle), and the knob is drawn at the ring's drawn centre plus `offset`. The knob therefore sits in the middle of its ring until the thumb moves, wherever the thumb landed, and never leaves the window. The drawing is worked out from the origin and the current window size every time it is read, so it stays inside a window that changes size under a thumb that is down; the origin, the offset and the movement do not change with the window.
+  - `|offset| < deadZone`: no movement (`moveX = moveY = 0`). Otherwise `(moveX, moveY) = offset / |offset|`: a unit vector in any direction, so the fighter always walks at full speed. Screen down is world +y, as for the keys.
+  - `touchend` or `touchcancel` of that touch stops the movement and puts the ring back at its rest place.
+- **Swing.** `attack` is true while at least one swing touch is down. Every swing `touchstart` also sets the press latch of the mouse rule: a tap that begins and ends between two frames still gives one frame with `attack = true`.
+- **Tap guard.** A swing touch that starts less than 0.4 s after a `reset()` is ignored: it is the second tap of a double tap on the button that opened the screen.
+- **Second-finger taps.** Browsers send no `click` for a tap made while another finger is on the screen, so a player who keeps a thumb on the stick could not tap the armor toggle, Menu or Leave. In touch mode `touch.js` completes such a tap itself. A touch qualifies when it is not a game touch, its `touchstart` target is inside a `button` that is not disabled, another finger was on the screen at some moment between its start and its end, it never moved more than `tapSlop` (10 px) from where it started, it was not cancelled, and it ends over the same button (`document.elementFromPoint`) with the button still enabled and connected. Then `preventDefault()` is called on that `touchend` (when cancelable) and the button's `click()` is called once. A trusted `click` that still arrives within 700 ms and 30 px of such a tap is swallowed in the capture phase, so no tap acts twice. A tap with one finger alone is left to the browser as before.
+- **Aim.** In touch mode the aim is the direction from `(originX, originY)` to `target`. Without a target, or with the target on the origin, it is `fallbackAim`. The mouse position is not used.
+- **Nothing sticks.** `release()` (window blur, page hidden, the rotate prompt appearing, leaving touch mode, the end of a fight, a connection error) and `reset()` (every screen change and every round start) forget every tracked touch: the stick stops, the swing ends, the latch clears. A finger that is still down afterwards does nothing until it is lifted and put down again, exactly as a held key does nothing after `reset()`.
+- **Rotate prompt.** Shown in touch mode while `innerHeight > innerWidth` and `innerWidth < 600` (a phone held upright; a tablet is wide enough to play either way). It covers the whole window on every screen, takes every tap, and reads "Turn your phone sideways to play" and, smaller, below it: "Screen not turning? Switch off rotation lock, or open this page in Safari or Chrome." (a phone with rotation lock on, or an app's built-in browser that never turns, would otherwise be stuck). It is re-evaluated on `resize` and `orientationchange`, on every mode switch and by the window-size check below. While it is shown the client does not send the automatic `ready` of 9.2 (`controls.rotate` is true). Browsers do not agree on the order in which they report a turn of the phone and a return to the page, so this rule is built from states and not from events. First, the check that decides about `ready` runs the window-size check below before it reads the prompt: it sees the window as it is now, not as the last `resize` left it. Second, a `ready` that the prompt held back stays owed: the online module remembers it, and `main.js` asks it on every frame drawn without the prompt to send what is owed (`online.recheck()`, which does nothing when nothing is owed). No order of `resize`, `visibilitychange`, `room` messages and frames can therefore start a countdown behind the prompt that the window size already calls for, or leave both players waiting.
+- **Window size.** Some phone browsers report the old size in the `resize` event that follows a rotation and send no second event. While the page is visible, `stage.js` therefore compares `innerWidth` and `innerHeight` every 500 ms, and on `orientationchange` and `pageshow`, with the size it last fitted the stage to; when they differ it dispatches a `resize` event on `window`, so the stage, the touch layer and the mouse position are all brought up to date by the code that already handles a resize. The same check is `stage.checkSize()`; the event is dispatched synchronously, so a caller reads the new layout as soon as it returns.
+- **Page behaviour in touch mode.** A `gesturestart` event is cancelled (Safari's page pinch). When the name field loses the focus the window is scrolled back to `(0, 0)`, at once and again 350 ms later (iOS can leave the page shifted after the on-screen keyboard has closed). A `resize` scrolls it back too, except while the name field has the focus: the browser may have moved the page to keep the field in view above the keyboard.
+- **Pure parts.** The arithmetic and the bookkeeping have no DOM, so they run under `node --test`:
+
+```js
+TOUCH = { ring: 112, knob: 52, travel: 44, deadZone: 10, stickInset: 84, button: 96, buttonInset: 76,
+          phoneWidth: 600, tapGuard: 0.4, ghostMouse: 1.0, tapSlop: 10 }   // CSS px and seconds; UI numbers, not gameplay numbers
+stickVector(dx, dy, deadZone = TOUCH.deadZone) → { moveX, moveY }        // zeros inside the dead zone, else a unit vector
+dragRing(origin, finger, travel = TOUCH.travel) → { x, y }               // the origin after it has followed the finger
+clampRing(point, width, height, inset = TOUCH.travel + TOUCH.knob / 2 + 8) → { x, y }   // where a ring centred on `point` is drawn: at least `inset` from every edge
+wantsRotate(mode, width, height) → boolean
+createTouchTracker({ width, height, now = () => performance.now() }) → tracker
+tracker.start(id, x, y) → 'stick' | 'swing' | null     // what the touch became; null = not taken (second stick touch, tap guard)
+tracker.move(id, x, y), tracker.end(id)                // unknown ids are ignored
+tracker.release(), tracker.reset()                     // reset = release + start of the tap guard
+tracker.resize(width, height)
+tracker.frame(originX, originY, fallbackAim, target) → InputFrame        // consumes the press latch
+tracker.stick → { active, x, y, knobX, knobY, moveX, moveY }             // the ring's and the knob's centres as drawn, client px; null positions while not active
+tracker.swing → { held }
+```
+
+- **The layer.** `touch.js` builds its elements once and appends them to `document.body` after `#stage`: `#touch` (`data-testid="touch-layer"`, `aria-hidden="true"`, `position: fixed`, the whole window, itself `pointer-events: none`) holding the stick (`touch-stick`, with the knob `touch-knob` inside) and the swing button (`touch-swing`, with `data-weapon` `sword` or `mace` for the class in play and `data-held` `true` or `false`), both `pointer-events: auto` so that a thumb on the picture always plays, whatever lies under it; and beside the layer the rotate prompt (`touch-rotate`, `role="status"`). `touch-layer` lacks the `hidden` attribute exactly when the mode is `touch`, `playing()` is true and the rotate prompt is not shown (it follows `playing()` within one rendered frame); `touch-rotate` lacks it exactly when the rotate rule holds. `touch.css` styles these elements and nothing else; their sizes are CSS px from `TOUCH` and do not scale with the stage (a thumb does not shrink with the window). Rest places: the stick's centre is `stickInset` (84 px) from the left and the bottom edge of the window, the swing button's centre `buttonInset` (76 px) from the right and the bottom edge. A safe-area inset (`env(safe-area-inset-*)`: a notch, the home bar) is not added to these distances; it only pushes a control in as far as is needed for the whole control to sit 8 px inside the safe edge: the distances are `max(stickInset, inset + ring / 2 + 8px)` and `max(buttonInset, inset + button / 2 + 8px)`. Adding the insets would lift the controls into the side panel on a short phone. The controller also has `rotate` (true while the rotate prompt is shown). Look: 7.8.
+- **HUD in touch mode** (`ui.css`, every rule under `html[data-input="touch"] #ui`; nothing changes in keys mode):
+  - The two controls hints (`controls-hint`, `duel-controls`) and the "Press T" hint are not displayed. That leaves the lower part of the left column free for the thumb.
+  - The arena buttons `btn-change-class`, `btn-menu` and `btn-leave` are at least 72 px tall with text of 18 px or more.
+  - The Training side panel is compact: smaller last-hit box and tiles, armor toggles at least 56 px tall, and its bottom edge at or above stage y 408. With that, in every landscape window at least 600 px wide and 300 px tall, with a bottom inset up to 24 px and side insets up to 24 px (44 px from 640 px of width, 62 px from 800 px), the stick and the swing button at rest overlap no panel and stay outside the arena circle. A smaller window still plays; where a control lies over a panel there, the control takes the touch.
 
 **Pointer rule:** `#ui` and every screen container have `pointer-events: none`; only panels and controls have `pointer-events: auto`. A click on a UI control therefore never reaches the canvas and never swings. UI buttons give up focus after a click (`blur()`), so Space never re-activates them.
 
@@ -669,7 +725,7 @@ window.__capy = {
 - **Name and class memory.** The name field and the chosen class are kept in `localStorage` (`capyduel.name`, `capyduel.class`), read at boot and written when they change. Storage that throws (private windows, some file pages) is ignored. The name is cleaned with `cleanName` as it is typed (the field never holds a character the server would drop) and limited to `net.maxNameLength`.
 - **Typing a name must not play the game:** while the name field has the focus, key presses go to the field only (W, A, S, D, T, Space and the arrows type or move the caret, Esc leaves the field).
 - **While waiting in an arena** the client draws the seated players from the `room` message: each at its spawn, idle, facing the centre, with its name tag. There is no simulation state yet and no movement.
-- **Ready.** For the first fight of a pairing the client sends `ready` by itself, once three things hold together: it has a seat, the other seat is taken, and the page is visible (`document.visibilityState`). If the page is hidden when the other player arrives, it sends `ready` when the page becomes visible. A pairing ends when the other seat empties; the next player to take it starts a new pairing. For every later fight of the same pairing only the Rematch button sends `ready`.
+- **Ready.** For the first fight of a pairing the client sends `ready` by itself, once three things hold together: it has a seat, the other seat is taken, and the player can see the arena: the page is visible (`document.visibilityState`) and the rotate prompt of 6.4 is not shown. If one of the two fails when the other player arrives, it sends `ready` as soon as both hold. A pairing ends when the other seat empties; the next player to take it starts a new pairing. For every later fight of the same pairing only the Rematch button sends `ready`.
 - **Page title.** While the page is hidden and the other seat becomes taken, or a fight is waiting for this player, the document title changes to `Your friend is here! · Capy Duel`; it returns to `Capy Duel` when the page is visible.
 - **Copy link** writes the invite link with `navigator.clipboard.writeText`, falling back to selecting the link text; the button reads "Copied!" for 2 s.
 - **Errors.** A closed socket or an `error` message shows a panel with the reason in plain words and **Back to Menu**: `noRoom` "This arena has closed.", `full` "This arena is full.", `badVersion` "Please reload the page.", `idle` "The arena closed because nothing happened for a while.", a dropped connection "Connection lost."
@@ -698,16 +754,22 @@ net()                  // null when no connection was ever opened, else
                        //     lastError: null | { code, message } }
 tags()                 // [{ id, text, x, y, local }]: the name tags drawn in the last frame, world coordinates
 lag(ms)                // tests only: delays every message this page sends and receives by ms (0 turns it off)
+touch()                // { mode: 'keys' | 'touch', visible, rotate,
+                       //   stick: { active, x, y, knobX, knobY, moveX, moveY },   x, y: centre of the ring as drawn, client px (its rest place while not active)
+                       //   swing: { held, x, y } }                                x, y: centre of the swing button, client px
+                       //   The four positions are null while the layer is hidden. active, held, moveX and moveY are the tracker's values now;
+                       //   the positions are those of the last rendered frame.
 ```
 
 ### 6.5 Page shell and build
 
 - `index.template.html` body: `<div id="stage"><canvas id="world" data-testid="game-canvas"></canvas><div id="ui"></div></div>`. Its own `<style>` sets the page margin, overflow and background, `user-select: none` on `html` and `body` (with the `-webkit-` prefix), and the base positioning of `#stage`, `#world` and `#ui`. `main.js` calls `createStage(#stage, #world, #ui)` and `createUI(#ui, handlers)`.
 - `tools/build.mjs` writes the page twice with identical bytes, `capy-duel-demo.html` and `dist/index.html`. The page shell carries a description and link-preview tags (`og:title`, `og:description`, `og:image` = `https://capyduel.com/og.jpg`, `og:url`, `twitter:card`); these are addresses for other sites to read, and the page itself loads none of them.
-- `tools/build.mjs` bundles `src/client/main.js` with esbuild (`bundle`, `format: 'iife'`, `target: 'es2020'`, not minified) and fills four markers in the template: `%TITLE%`, `/*%FONT%*/` (an `@font-face` rule with the base64 font), `/*%CSS%*/` (`ui.css`) and `/*%JS%*/` (the bundle). The font bytes come from the devDependency `@fontsource-variable/fredoka` (`files/fredoka-latin-wght-normal.woff2`, weights 300 to 700); a one-line credit goes into an HTML comment and the licence text travels inside the font data.
+- `tools/build.mjs` bundles `src/client/main.js` with esbuild (`bundle`, `format: 'iife'`, `target: 'es2020'`, not minified) and fills four markers in the template: `%TITLE%`, `/*%FONT%*/` (an `@font-face` rule with the base64 font), `/*%CSS%*/` (the style sheets) and `/*%JS%*/` (the bundle). The font bytes come from the devDependency `@fontsource-variable/fredoka` (`files/fredoka-latin-wght-normal.woff2`, weights 300 to 700); a one-line credit goes into an HTML comment and the licence text travels inside the font data.
 - `node tools/build.mjs --config <file> --out <file>` builds with a different config module in place of `src/config.js` (test D14c).
 - At boot `main.js` waits for `document.fonts.load('600 16px Fredoka')` (at most 1 s) before the first canvas text is drawn.
-- **Touch screens.** The game is played with a keyboard and a mouse; there are no touch controls. On a device whose only pointer is a touch screen (`(hover: none) and (pointer: coarse)`) the page shell shows one note at the bottom of the window, outside the stage: "Capy Duel is played with a keyboard and a mouse. Open capyduel.com on a computer to duel." A tap removes it. The note is plain HTML and CSS in the shell and never shows on a computer.
+- **Touch screens.** The viewport tag is `width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover` (no zoom when the name field takes the focus; the meadow reaches under a phone's notch). `html` and `body` carry `touch-action: none`, `overscroll-behavior: none`, `-webkit-touch-callout: none` and a transparent `-webkit-tap-highlight-color`, so the page never pans, zooms, bounces or shows a callout; taps on buttons and typing are not affected. The rest places of the touch controls keep clear of `env(safe-area-inset-*)` (6.4, "The layer"). The page needs `Object.hasOwn`, `structuredClone` and the canvas `roundRect` (Safari 16.4, Chrome 99, Firefox 112 or newer): a small script of its own, placed before the game's script and written in old syntax, shows the line "Capy Duel needs a newer browser. Please update this one, or open capyduel.com on another phone or computer." (`data-testid="old-browser"`) in place of the game when one of them is missing, hides `#stage` and sets `window.__capyOld`; `main.js` then does not boot.
+- The `/*%CSS%*/` marker receives `ui.css` followed by `touch.css`.
 
 ---
 
@@ -797,6 +859,15 @@ A stationary wooden stick figure: a post planted in the ground, a crossbar for a
 - **HUD regions** (stage coordinates): apart from the fight clock, the countdown and the result, invite and error panels (which sit in the middle on purpose), no UI element overlaps the arena circle, x 296 to 984. The left column is x 16 to 280 and the right column is x 1000 to 1264. The player's top bar is at the top of the left column; the opponent's or dummy's top bar is at the top of the right column; the Training side panel sits under it; buttons, the ping readout and the controls hint are in the left column. Title and class select are full-stage overlays above the live arena.
 - No sound unless the owner asks for it.
 
+### 7.8 Touch controls
+
+Drawn in code (CSS and inline SVG), in the same warm style as the buttons. They sit in the corners, over the bank and the lower ends of the HUD columns, and at their rest places they cover neither a panel nor the arena circle in the windows that 6.4 names ("HUD in touch mode").
+
+- **Move stick:** a round ring, 112 px across: the panel colour at about a third opacity with a 3 px outline in the line colour, and four small chevrons (up, right, down, left) as the hint. The knob, 52 px across, is a small orange button (the accent colour with its lighter top and darker rim) that follows the thumb up to 44 px from the centre. At rest the stick waits in the lower left corner (its centre 84 px from the left and the bottom edge; farther in where a notch or the home bar needs it, 6.4) at about half opacity; while a thumb is on it, it sits under the thumb at full strength (at a window edge the ring stays inside the window, 6.4).
+- **Swing button:** a round orange button, 96 px across, in the lower right corner (its centre 76 px from the right and the bottom edge; farther in where a notch or the home bar needs it), with the weapon icon of the class in play (the sword or the mace of the HUD badges) at about 44 px. It is a picture of where to tap, not the only place: the whole right half swings. While a swing touch is down it looks pressed (`data-held="true"`: sunk by 3 px and a shade darker).
+- **Rotate prompt:** the whole window in the meadow colour; in the middle a panel card with a small phone outline that turns from upright to sideways in a slow loop (no loop when the system asks for reduced motion) the line "Turn your phone sideways to play" at 20 px, and under it at 14 px, in a softer ink, "Screen not turning? Switch off rotation lock, or open this page in Safari or Chrome."
+- The touch layer never shows in keys mode, on the menus, or while a result or waiting panel is up (`playing()` is false).
+
 ---
 
 ## 8. Modes
@@ -809,7 +880,7 @@ A stationary wooden stick figure: a post planted in the ground, a crossbar for a
 - **Side panel:** Last hit, Total damage, Hit count, and the dummy armor toggle (0 or 5). Before the first hit, Last hit shows a dash.
 - **Top bars:** the player's health (always full in Training: nothing attacks the player) and the dummy's health and armor.
 - Buttons: Change class (back to class select), Menu (back to title). Esc acts as Change class.
-- A controls hint is always visible.
+- A controls hint is always visible in keys mode (touch mode hides it, 6.4).
 - The class select has a name field. A player who entered a name sees it on the top bar and as a name tag above their capybara (7.7); otherwise the top bar says `You` and there is no tag.
 - All three damage numbers of the game are visible here: Knight against armor 0 shows 10, Knight against armor 5 shows 5, Barbarian against armor 0 shows 15, Barbarian against armor 5 shows 10.
 
@@ -846,7 +917,7 @@ Two ways into an online fight. Both end in the same arena and the same fight.
 - The server is authoritative for positions, hits, health and the result. Clients send input frames only.
 - A disconnect or a Leave during the countdown or the fight is a forfeit: the other player wins.
 - **Time limit.** `duel.timeLimit` seconds after "Fight!" the fighter with more health wins (reason `time`); equal health is a draw.
-- **Ready rule.** A player is ready for the first fight against a new opponent as soon as both are in the arena *and the player's page is visible*; for every later fight against the same opponent, when they press Rematch. A host who is in another tab sending the link is therefore not thrown into a countdown: the fight starts when they come back, and the guest sees "Waiting for Benjamin Shi to come back…" until then.
+- **Ready rule.** A player is ready for the first fight against a new opponent as soon as both are in the arena *and the player can see it* (the page is visible, and a phone is not showing the prompt to turn it sideways); for every later fight against the same opponent, when they press Rematch. A host who is in another tab sending the link is therefore not thrown into a countdown: the fight starts when they come back, and the guest sees "Waiting for Hazel to come back…" until then. The same holds for a phone that came back from the messages app still upright: the countdown waits until it is turned. A fight that is already running does not wait for anybody.
 - **Leave.** The Leave button (and Esc) asks once more during the countdown and the fight ("Leave and forfeit?"); otherwise it leaves at once. Leaving returns to the title.
 - **Names.** Guest display names only: no accounts, and the server stores nothing (no database, no cookie, no file). A player who entered no name is called `Capy-` and four digits. Every fighter carries its name as a tag (7.7).
 - The game never fills a seat with a bot and never presents a local simulation as an online fight.
@@ -1000,10 +1071,12 @@ A phase is done when every test of that phase passes on the build that is delive
 
 - **unit:** `npm test` (Node, `node --test`), the simulation.
 - **e2e:** `npm run e2e` (Playwright driving the built file in a real browser with real keyboard and mouse events, reading the DOM through `data-testid` and the game through `window.__capy`).
+- **e2e, online** (phase 4): `npm run e2e:online` (two real browser pages duel through the local server of `npm run dev`; `--live` runs it against capyduel.com).
+- **e2e, touch** (phase 5): `npm run e2e:touch` (an emulated phone, 874 × 402 CSS px with a touch screen, plays with real multi-touch input sent through the browser's input pipeline; its online tests use the same local server).
 - **server** (phase 4): `npm run test:server` (`node --test "tests/server/*.test.js"`: the arena and queue rules with fake connections and a clock the test advances).
 - **look:** the look review of 10.5.
 
-E2e runs keep the page visible. The viewport is 1280 × 720, except in two checks of D18 that need another window: the letterbox check (a window that is not 16:9) and the pixel-grid check (several window sizes). Every timing assertion in an e2e test is made in simulation ticks read from the hook (`state().tick` and the `tick` of events), never in wall-clock time, except the work-time, frame-rate and frame-time limits of the performance test (D13, repeated in A9), which can only be wall-clock; waits are "until the tick reaches n", with a wall-clock timeout only as a failure guard.
+E2e runs keep the page visible. The viewport is 1280 × 720, except in two checks of D18 that need another window: the letterbox check (a window that is not 16:9) and the pixel-grid check (several window sizes), and in the touch tests of 10.6, which name their own sizes. The touch rules that are defined in milliseconds (the tap guard, the made-up mouse window, the deferred mode switch) are tested in wall-clock time. Every timing assertion in an e2e test is made in simulation ticks read from the hook (`state().tick` and the `tick` of events), never in wall-clock time, except the work-time, frame-rate and frame-time limits of the performance test (D13, repeated in A9), which can only be wall-clock; waits are "until the tick reaches n", with a wall-clock timeout only as a failure guard.
 
 ### 10.1 Phase 1: Spec
 
@@ -1041,7 +1114,7 @@ E2e runs keep the page visible. The viewport is 1280 × 720, except in two check
 | D14a | unit | Unit tests exist and pass for each rule: the four damage values (dummy and fighter pairs); the arc and reach limits; the first hit 9 ticks after the swing start; swing starts 36 ticks apart when held; the press buffer limit (8 ticks early works, 9 does not); aim lock; knockback total and curve; simultaneous hits and a draw; dummy break and reset 72 ticks apart; fence and body limits; input sanitising; determinism; plain JSON state |
 | D14b | unit | For every tunable number used in phase 2, a test runs the simulation with a modified copy of the config and sees the behaviour follow it |
 | D14c | e2e | A second bundle built with `tests/fixtures/alt-config.js` (different class stats, cooldown, dummy health and armor options) shows the altered values on the class cards, in the damage and swing spacing, and in the dummy's health: nothing in the client is a hard-coded copy |
-| D15 | static | In the built file no `src`, `href`, `url()` or `@import` points at anything but a `data:` URI, and the script contains no `fetch(`, `XMLHttpRequest`, `EventSource`, `sendBeacon` or `import(`, and exactly one `new WebSocket(` (the online modes' connection, 9.1). (The SVG namespace string and the link-preview addresses in `<meta>` tags are not resource references) |
+| D15 | static | In the built file no `src`, `href`, `url()` or `@import` points at anything but a `data:` URI, and its two inline scripts (the old-browser check of 6.5 and the game) contain no `fetch(`, `XMLHttpRequest`, `EventSource`, `sendBeacon` or `import(`, and exactly one `new WebSocket(` (the online modes' connection, 9.1). (The SVG namespace string and the link-preview addresses in `<meta>` tags are not resource references) |
 | D16 | e2e | On entering Training the fighter is at `training.playerSpawn` and `stat-last-hit` shows the dash. `controls-hint` is visible. T flips the dummy armor, as does each toggle, and neither changes the dummy's health, the statistics or `swing.count`. Clicking any UI control does not start a swing. No `hit` ever targets the player. Space and the arrow keys do not scroll the page |
 | D17 | e2e | The navigation, one hit of each damage value, and D1 also pass in WebKit and Firefox |
 | D18 | e2e | Input edge cases, in Chrome, WebKit and Firefox: a double click on a mode button keeps the preselected class, a double click on Start does not swing, and clicks that follow in place swing once half a second has passed; with the cursor resting after Start the fighter keeps its spawn aim until the mouse moves; a right click opens no browser menu and the next left click still swings; a key that was down when Cmd was pressed, or pressed under Cmd, does not stay held; T works by letter and by key position, and not with Cmd, Ctrl or Alt; Select All selects nothing, and a held press that is then dragged still releases; after the window loses focus the aim still follows the resting cursor; a click in a letterbox band swings and a click on a HUD control does not; the stage box and the backing store sit on the pixel grid at several window sizes |
@@ -1101,6 +1174,36 @@ Server tests (`npm run test:server`) drive `server/room.js` and `server/lobby.js
 
 ---
 
+### 10.6 Touch controls
+
+Unit tests run the pure parts of `touch.js` under `node --test`. The e2e tests run in Chrome with phone emulation (a touch screen, `(hover: none) and (pointer: coarse)`, 874 × 402 CSS px unless stated) and send real multi-touch input through the browser's own input pipeline; one smoke test repeats the basics in WebKit with an iPhone profile.
+
+| # | Kind | Test |
+|---|---|---|
+| U-T1 | unit | `stickVector`: zeros inside the dead zone; outside it a vector of length 1 (within 1e-12) in the finger's direction for 360 directions; the four axes are exact |
+| U-T2 | unit | `dragRing`: the origin follows by exactly the excess over `travel`, never moves inside it and the argument is not changed (out to (200,100) from (100,100) → (156,100); back to (140,100) → no change; on to (100,100) → (144,100)). `clampRing`: a ring centred on any point is drawn at least 78 px from every edge, and in the middle of an axis shorter than 156 px |
+| U-T3 | unit | `wantsRotate`: true only in touch mode, upright and narrower than 600 px |
+| U-T4 | unit | Tracker halves: a touch left of the centre line becomes the stick, any other the swing; a second left touch is not taken while the first is down and is taken after it ended |
+| U-T5 | unit | Tracker stick: movement is zero in the dead zone, a unit vector outside it, zero again after `end`; a far drag moves the origin; unknown ids are ignored. A thumb that lands at an edge or in a corner of the window gives no movement until it moves, its ring is drawn inside the window and its knob in the middle of the ring; after it moves, the knob is drawn at the ring's drawn centre plus the offset. A window that shrinks under a held stick keeps the movement and draws ring and knob inside the new window |
+| U-T6 | unit | Tracker swing: `attack` is true while a swing touch is down; a tap that starts and ends between two `frame()` calls gives exactly one frame with `attack = true`; two fingers hold it until the last one lifts |
+| U-T7 | unit | Tracker aim: toward the target; `fallbackAim` without a target or with the target on the origin |
+| U-T8 | unit | `release()` and `reset()` forget every touch, and later moves and ends of those ids do nothing; a swing touch inside the tap guard after `reset()` is not taken, one after it is; a stick touch is taken at once |
+| M1 | e2e | An upright phone (402 × 874) shows the rotate prompt, with both lines, on the title and in an arena, and a tap on the place of a button below it does nothing; turned sideways the prompt is gone and the page is in touch mode. Turning the phone upright with both thumbs down stops the fighter and the swing, and turning it back does not start them again until the thumbs are lifted and put down |
+| M2 | e2e | The whole path by taps: title → Training Arena → class → Start. In the arena the touch layer is visible, the stick and the swing button are inside the window in their corners, and the two controls hints are not displayed. At 874 × 402, 844 × 390, 667 × 375, 667 × 325 and 640 × 304, and with safe-area insets at 874 × 350 (62 px each side, 21 px bottom), 640 × 328 (44 px, 21 px) and 640 × 304 (bottom 24 px), neither control overlaps a panel or the arena circle, and each sits at least 8 px inside the safe edges |
+| M3 | e2e | The stick: dragging in 16 directions moves the fighter in that direction at `fighter.moveSpeed` (within 2%), the knob follows, and lifting the thumb or a cancelled touch stops the fighter within one tick. A thumb that lands at the edge of the window does not walk until it moves |
+| M4 | e2e | The swing: one tap gives exactly one swing whose angle is the direction to the dummy; holding gives swings exactly one cooldown apart; next to the dummy every swing hits with the damage of 2.4, and the side panel counts it |
+| M5 | e2e | Two thumbs: with the stick held, a tap on the right swings while the fighter keeps walking: tick by tick at `moveSpeed × swingMoveFactor` during the windup and the hit window and at `moveSpeed` before and after. With the stick still held, a tap of the other thumb on an armor toggle sets the armor, and one on Menu leaves the arena, each exactly once |
+| M6 | e2e | Taps on the HUD work and play nothing: the armor toggles, Change class and Menu do their job; none of them swings or moves the fighter; a double tap on Start does not swing. No console error in the whole run (a touch that the browser reports as not cancelable must not be prevented) |
+| M7 | e2e | Online, against the local server: a phone page opens an arena by taps, a second phone page joins through the link, and the host walks to the guest with the stick and wins by tapping; every hit is the damage of 2.4 for its attacker and target; both pages show the same hits and the same result; the result panel and Rematch work by taps. A host whose phone is upright when the guest arrives gets no countdown until it is turned sideways |
+| M8 | e2e | A phone against a computer page (keyboard and mouse) in the same arena: both fight, both see the same result |
+| M9 | e2e | Mode switches on a computer with a touch screen: a touch on the arena gives touch mode and its layer, a game key gives keys mode back and hides it; the made-up mouse events after a tap on a button do not leave touch mode. The first touch of a page in keys mode, on an armor toggle, sets the armor (the toggle does not move away under the finger). A repeat of a held key does not leave touch mode; a fresh key press does. A real mouse press on the arena is ignored less than 1 s after a touch and switches to keys mode after that |
+| M10 | e2e | WebKit with an iPhone profile: the path of M2, the stick and a tap on the right work, and the run has no page error |
+| M12 | e2e | A browser without `roundRect` (removed before the page loads) shows the old-browser line and no page error; an ordinary browser never shows it |
+| M13 | e2e | Online, against the local server, the two orders in which a browser may report a host's return from another app (visibility and, where the order matters, the window size are simulated in the page). "Visible" before the new size: the window is already upright when the page becomes visible and no `resize` has said so: no countdown starts, the guest reads the waiting line, and the countdown starts once the window is sideways again, found by the size check alone. The sideways size between "visible" and the first frame, after the window had turned upright while the page was hidden: the countdown starts (nobody is left waiting) |
+| M11 | e2e | Every test of 10.2 and 10.4 still passes on the new build: on a computer the page is in keys mode, the touch layer is hidden and nothing looks different |
+
+What these tests cannot show, and what a person with a real phone must check: the stage size inside Safari's and Chrome's own bars, the on-screen keyboard over the name field, the notch side, the feel of the stick, and the frame rate on the phone.
+
 ## 11. Verification and reporting
 
 Before a phase is reported as done:
@@ -1139,10 +1242,16 @@ Before a phase is reported as done:
 | 18 | The game server is a Cloudflare Worker with one Durable Object per arena | The owner named Cloudflare and the domain is there. A Durable Object gives each arena one authoritative simulation in memory, with nothing to keep running between fights |
 | 19 | Two online modes: friend arenas by invite link, and a Quick Match queue | The owner asked for link play; the brief asked for random matchmaking |
 | 20 | The client predicts the whole fight forward from each snapshot (its own inputs, the opponent's last input held for at most 12 ticks) instead of drawing the opponent in the past | What a player sees when swinging is then what the server will test, so hits land as seen. Corrections are blended over 0.1 s |
-| 21 | An online fight is decided on health after 120 s | Open question 2 was not answered; without a limit two idle players would hold an arena open. One number in the config |
+| 21 | An online fight is decided on health after 120 s | Without a limit two idle players would hold an arena open. One number in the config. The owner confirmed it on 14 Dec 2026 |
 | 22 | The first fight in an arena waits until both pages are visible | The host is usually in another tab or app sending the link when the guest arrives |
 | 23 | Names are optional and show as a tag above the fighter | The owner asked for name tags on 14 Dec 2026 |
-| 24 | Online PvP is built before the PvAI Arena | The owner's direction on 14 Dec 2026 |
+| 24 | Online PvP is built before the PvAI Arena | The owner's direction on 14 Dec 2026. The owner then dropped the PvAI Arena the same day |
+| 25 | Touch controls are a move stick for the left thumb and a swing touch for the right, and the capybara faces its opponent by itself | The owner asked for touch controls on 14 Dec 2026. Two thumbs cannot move, aim and swing at once without a third control; facing the one opponent is what a player wants to aim at anyway, and the swing still has to be timed and in reach |
+| 26 | The stick moves in any direction at full speed; the keys keep their eight directions | A stick that snaps to eight directions feels stuck under a thumb. The simulation and the server always took any direction; speed is the same for everyone |
+| 27 | A phone plays in landscape and is asked to turn when upright; tablets play either way | The stage is 16:9: upright on a phone it would be a strip 226 px tall |
+| 28 | The stick appears where the thumb lands and the whole right half swings | Nobody looks at their thumbs while fighting; fixed small targets get missed |
+| 29 | The countdown of a first fight waits for a phone that is still upright | A host shares the link from the messages app, which is upright, and comes back to the prompt to turn the phone; the fight must not start behind it |
+| 30 | A tap made while the other thumb rests on the stick is completed by the game | Browsers send no click for it, and a thumb on the stick is how the game is held |
 
 **Notes carried to phase 3 and phase 4** (found by the phase 2 reviews; none can be reached in phase 2):
 
@@ -1150,11 +1259,9 @@ Before a phase is reported as done:
 - `createTraining()` and `createTraining(null)` (no options object at all) throw a `TypeError` while `createDuel()` throws a `RangeError`; name one error for both when the 6.2 contract is next opened.
 - The bot's windup signal (`pose.telegraph`) is drawn but not yet shown by any screen: judge it in the phase 3 look review, at game size.
 
+**Answered by the owner on 14 Dec 2026:** the 120 s limit stays (decision 21); no word filter for names in Quick Match; no PvAI Arena; touch controls are wanted (decisions 25 to 28).
+
 **Open questions for the owner:**
 
-1. **Fight length:** online fights are decided on health after 120 s (decision 21). Keep, change or remove the limit?
-2. **Sound:** should later phases add sound effects?
-3. **Names in Quick Match:** strangers see each other's names. A word filter is not built; say if one is wanted.
-4. **Cloudflare plan:** the personal account is on the Free plan, which allows about 8 hours of fighting a day across all players (100,000 Durable Object requests a day, incoming messages counted 20 to 1) and about 28 hours of open arenas a day. Beyond that the arenas stop until midnight UTC; the Workers Paid plan (5 USD a month) lifts it.
-5. **PvAI Arena (phase 3):** still wanted, and when?
-6. **Phones:** the game needs a keyboard and a mouse; a phone gets a note (6.5). Touch controls are not built; say if they are wanted.
+1. **Sound:** should the game get sound effects?
+2. **Cloudflare plan:** the personal account is on the Free plan, which allows about 8 hours of fighting a day across all players (100,000 Durable Object requests a day, incoming messages counted 20 to 1) and about 28 hours of open arenas a day. Beyond that the arenas stop until midnight UTC; the Workers Paid plan (5 USD a month) lifts it.

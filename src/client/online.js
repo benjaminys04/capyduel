@@ -15,9 +15,9 @@ const reasons = {
 };
 
 export function createOnline({ input, debug, show, banner, notify, inviteOrigin, openSocket = connect,
-  visible = () => document.visibilityState === 'visible', now = () => performance.now() }) {
+  visible = () => document.visibilityState === 'visible', blocked = () => false, now = () => performance.now() }) {
   let socket, screen, invitation, inviteStatus, watching, joining, profile, kind;
-  let room, you, paired, readySent, friendLeft, lastError;
+  let room, you, paired, readySent, owed, friendLeft, lastError;
   let predictor, animation, result, effects = createEffects();
   let round, q, timeLeft, revealAt, confirmUntil, resuming;
   let batch, lastAttack;
@@ -46,7 +46,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     profile = player;
     lastError = room = you = invitation = null;
     round = 0;
-    paired = readySent = friendLeft = watching = joining = false;
+    paired = readySent = owed = friendLeft = watching = joining = false;
   }
 
   function enter(id) {
@@ -64,7 +64,9 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
   }
 
   function fail(code = 'lost', message) {
+    owed = false;
     lastError = { code, message: reasons[code] || message || reasons.lost };
+    input.release();
     socket.close();
     notify(false);
     if (watching && (code === 'noRoom' || code === 'full' || code === 'idle')) {
@@ -140,7 +142,9 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
   function checkReady() {
     const foe = you != null && room?.seats[1 - you];
     notify(Boolean(!visible() && foe && (!paired || (result && foe.ready && !readySent))));
-    if (visible() && foe && !paired && !predictor) ready();
+    const wanted = Boolean(visible() && foe && !paired && !predictor);
+    owed = wanted && blocked();
+    if (wanted && !owed) ready();
   }
 
   function updateRoom(msg) {
@@ -159,7 +163,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     if (you == null) return join();
     const foe = room.seats[1 - you];
     if (!foe && hadFoe) {
-      paired = readySent = false;
+      paired = readySent = owed = false;
       friendLeft = true;
     }
     if (foe && !hadFoe && !paired) {
@@ -178,7 +182,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
   function beginRound(msg) {
     clearFight();
     paired = true;
-    readySent = false;
+    readySent = owed = false;
     round = msg.round;
     you = msg.you;
     input.reset();
@@ -217,7 +221,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     revealAt = now() + (msg.reason === 'forfeit' ? 0 : CONFIG.duel.resultDelay * 1000);
     batch = null;
     confirmUntil = 0;
-    readySent = false;
+    readySent = owed = false;
     input.release();
   }
 
@@ -237,7 +241,8 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
 
   function sendInput(flush = false, neutral = false) {
     const me = predictor.state.fighters[you];
-    const frame = neutral ? { moveX: 0, moveY: 0, aim: me.aim, attack: false } : input.frame(me.x, me.y, me.aim);
+    const frame = neutral ? { moveX: 0, moveY: 0, aim: me.aim, attack: false }
+      : input.frame(me.x, me.y, me.aim, predictor.state.fighters[1 - you]);
     const { s, packed } = predictor.tick(frame);
     batch ??= { t: 'in', s, f: [] };
     batch.f.push(packed);
@@ -247,6 +252,11 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     }
     lastAttack = frame.attack;
     animation.advance();
+  }
+
+  function recheck() {
+    if (!owed || socket?.status !== 'open' || watching) return;
+    checkReady();
   }
 
   function visibility() {
@@ -327,7 +337,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
   }
 
   return {
-    watch, opensNew, start, close, leave, visibility, advance, view, inspect, pick,
+    watch, opensNew, start, close, leave, visibility, recheck, advance, view, inspect, pick,
     rematch() { if (result && !lastError) ready(); },
     queue() { start('quick', profile); },
     lag(ms) { latency = Number.isFinite(ms) ? Math.max(0, ms) : 0; },

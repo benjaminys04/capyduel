@@ -24,7 +24,7 @@ function snap(k = 0) {
 function setup() {
   const sockets = [];
   const events = [];
-  const page = { visible: true, time: 0, attack: false };
+  const page = { visible: true, blocked: false, blockedCalls: 0, time: 0, attack: false };
   function openSocket(path, handlers) {
     const sent = [];
     const socket = {
@@ -46,6 +46,7 @@ function setup() {
   const game = createOnline({
     input, debug, openSocket, inviteOrigin: 'http://localhost:8000',
     visible: () => page.visible, now: () => page.time,
+    blocked() { page.blockedCalls++; return page.blocked; },
     banner(status, name) { page.banner = [status, name]; },
     show(id) { page.screen = id; if (id === 'title') game.close(); },
     notify(flag) { page.alert = flag; },
@@ -102,6 +103,134 @@ test('host joins on room, shows one idle tag, waits while hidden, readies once p
   socket.receive({ ...room, seats: [host, null] });
   socket.receive(room);
   assert.deepEqual(socket.sent.slice(2), [{ t: 'ready' }]);
+});
+
+test('the rotate prompt delays automatic ready until the arena is visible, then sends it once', () => {
+  const { game, page, sockets } = setup();
+  game.start('friend', profile);
+  const [socket] = sockets;
+  socket.open();
+  socket.receive({ ...room, seats: [host, null] });
+  page.blocked = true;
+  socket.receive(room);
+  game.visibility();
+  game.recheck();
+  assert.deepEqual(socket.sent, []);
+  page.blocked = false;
+  game.recheck();
+  game.recheck();
+  socket.receive(room);
+  assert.deepEqual(socket.sent, [{ t: 'ready' }]);
+});
+
+function openFriendRoom() {
+  const { game, page, sockets } = setup();
+  game.start('friend', profile);
+  const [socket] = sockets;
+  socket.open();
+  return { game, page, socket };
+}
+
+test('recheck skips the rotate prompt and sends nothing when no ready is owed', () => {
+  const { game, page, socket } = openFriendRoom();
+  function assertIdle() {
+    const calls = page.blockedCalls;
+    const sent = socket.sent.length;
+    game.recheck();
+    assert.equal(page.blockedCalls, calls);
+    assert.equal(socket.sent.length, sent);
+  }
+
+  socket.receive({ ...room, seats: [host, null] });
+  assertIdle();
+  socket.receive(room);
+  assert.deepEqual(socket.sent, [{ t: 'ready' }]);
+  assertIdle();
+  socket.receive(start);
+  socket.receive(snap(ticks(CONFIG.duel.countdown)));
+  assert.equal(game.view().phase, 'fight');
+  assertIdle();
+  socket.receive({ t: 'end', winner: 0, reason: 'ko', wins: [1, 0] });
+  page.time += CONFIG.duel.resultDelay * 1000;
+  assert.equal(game.view().phase, 'result');
+  assertIdle();
+});
+
+test('the first unblocked recheck sends the owed ready exactly once', () => {
+  const { game, page, socket } = openFriendRoom();
+  page.blocked = true;
+  socket.receive(room);
+  assert.deepEqual(socket.sent, []);
+  page.blocked = false;
+  game.recheck();
+  assert.deepEqual(socket.sent, [{ t: 'ready' }]);
+  const calls = page.blockedCalls;
+  game.recheck();
+  game.recheck();
+  assert.equal(page.blockedCalls, calls);
+  socket.receive(room);
+  assert.deepEqual(socket.sent, [{ t: 'ready' }]);
+});
+
+test('hiding the page defers an owed ready until the page becomes visible', () => {
+  const { game, page, socket } = openFriendRoom();
+  page.blocked = true;
+  socket.receive(room);
+  page.visible = false;
+  game.visibility();
+  page.blocked = false;
+  game.recheck();
+  assert.deepEqual(socket.sent, []);
+  page.visible = true;
+  game.visibility();
+  assert.deepEqual(socket.sent, [{ t: 'ready' }]);
+});
+
+test('an opponent leaving cancels the owed ready and a new opponent triggers ready immediately', () => {
+  const { game, page, socket } = openFriendRoom();
+  page.blocked = true;
+  socket.receive(room);
+  socket.receive({ ...room, seats: [host, null] });
+  page.blocked = false;
+  game.recheck();
+  assert.deepEqual(socket.sent, []);
+  socket.receive({ ...room, seats: [host, { ...guest, name: 'Maple' }] });
+  assert.deepEqual(socket.sent, [{ t: 'ready' }]);
+});
+
+test('ready skips the rotate prompt when the other seat is empty or the page is hidden', () => {
+  const { game, page, socket } = openFriendRoom();
+  socket.receive({ ...room, seats: [host, null] });
+  game.visibility();
+  assert.equal(page.blockedCalls, 0);
+  page.visible = false;
+  socket.receive(room);
+  game.visibility();
+  assert.equal(page.blockedCalls, 0);
+  assert.deepEqual(socket.sent, []);
+});
+
+test('rechecking during a fight sends nothing and leaves prediction running', () => {
+  const { game, socket, page } = fight();
+  socket.receive(snap(ticks(CONFIG.duel.countdown)));
+  const before = socket.sent.length;
+  const tick = game.state.tick;
+  page.visible = false;
+  game.recheck();
+  page.visible = true;
+  game.recheck();
+  assert.equal(socket.sent.length, before);
+  game.advance();
+  assert.equal(game.state.tick, tick + 1);
+});
+
+test('a connection error releases input and ends play', () => {
+  const { game, socket, input } = fight();
+  let releases = 0;
+  input.release = () => { releases++; };
+  socket.drop();
+  assert.equal(releases, 1);
+  assert.equal(game.playing, false);
 });
 
 test('invite watches until Enter, reconnects a dropped watcher and can replace a full room', () => {

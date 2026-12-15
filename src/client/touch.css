@@ -1,0 +1,128 @@
+/* These controls live outside the scaled stage. The dimensions come from TOUCH. */
+#touch, #touch-rotate {
+  --panel: #fff6e3;
+  --ink: #5a3a22;
+  --line: #dbbd8f;
+  --accent: #f08a3c;
+  --accent-hi: #ffb36b;
+  --accent-lo: #c4621e;
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  touch-action: none;
+}
+#touch[hidden], #touch-rotate[hidden] { display: none; }
+#touch { pointer-events: none; }
+#touch-stick, #touch-knob, #touch-swing {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  touch-action: none;
+}
+#touch-stick {
+  left: max(var(--stickInset), env(safe-area-inset-left, 0px) + var(--ring) / 2 + 8px);
+  top: calc(100% - max(var(--stickInset), env(safe-area-inset-bottom, 0px) + var(--ring) / 2 + 8px));
+  width: var(--ring);
+  height: var(--ring);
+  border: 3px solid var(--line);
+  background: rgba(255, 246, 227, 0.34);
+  box-shadow: 0 3px 0 rgba(90, 58, 34, 0.3);
+  opacity: 0.55;
+}
+#touch-stick[data-active] { opacity: 1; }
+#touch-stick svg {
+  display: block;
+  width: 100%;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#touch-knob, #touch-swing {
+  border: 3px solid var(--accent-lo);
+  background: linear-gradient(var(--accent-hi), var(--accent) 60%);
+  box-shadow: inset 0 3px 0 rgba(255, 246, 227, 0.42), 0 5px 0 var(--accent-lo), 0 8px 0 rgba(90, 58, 34, 0.22);
+}
+#touch-knob {
+  left: 50%;
+  top: 50%;
+  width: var(--knob);
+  height: var(--knob);
+  box-shadow: inset 0 2px 0 rgba(255, 246, 227, 0.42), 0 3px 0 var(--accent-lo);
+}
+#touch-swing {
+  left: calc(100% - max(var(--buttonInset), env(safe-area-inset-right, 0px) + var(--button) / 2 + 8px));
+  top: calc(100% - max(var(--buttonInset), env(safe-area-inset-bottom, 0px) + var(--button) / 2 + 8px));
+  width: var(--button);
+  height: var(--button);
+  display: grid;
+  place-items: center;
+}
+#touch-swing[data-held="true"] {
+  transform: translate(-50%, calc(-50% + 3px));
+  filter: brightness(0.9);
+  box-shadow: 0 2px 0 var(--accent-lo), 0 5px 0 rgba(90, 58, 34, 0.22);
+}
+#touch-swing svg {
+  width: 48px;
+  height: 48px;
+  stroke: var(--ink);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#touch-swing[data-weapon="sword"] .icon-mace,
+#touch-swing[data-weapon="mace"] .icon-sword { display: none; }
+#touch .i-pale, #touch .i-wood { fill: var(--panel); }
+#touch .i-gold { fill: #ffe27a; }
+#touch .i-dark { fill: #ad7044; }
+#touch .i-shine { fill: none; stroke: var(--panel); }
+
+#touch-rotate {
+  z-index: 11;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: #7fbf5a;
+  color: var(--ink);
+  font: 600 20px/1.25 "Fredoka", ui-rounded, system-ui, sans-serif;
+  text-align: center;
+  pointer-events: auto;
+}
+#touch-rotate div {
+  max-width: 320px;
+  padding: 22px 20px 26px;
+  border: 3px solid var(--line);
+  border-radius: 24px;
+  background: var(--panel);
+  box-shadow: 0 6px 0 rgba(90, 58, 34, 0.22);
+}
+#touch-rotate [data-testid="touch-rotate-help"] {
+  display: block;
+  margin-top: 10px;
+  color: #7f5c3c;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+#touch-rotate svg {
+  display: block;
+  margin: 0 auto 12px;
+  width: 72px;
+  height: 72px;
+  stroke: var(--ink);
+  stroke-width: 4;
+  stroke-linecap: round;
+  fill: var(--accent-hi);
+  animation: turn-phone 3.4s ease-in-out infinite;
+}
+@keyframes turn-phone {
+  0%, 15%, 100% { transform: rotate(0deg); }
+  48%, 80% { transform: rotate(-90deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #touch-rotate svg { animation: none; transform: rotate(-90deg); }
+}

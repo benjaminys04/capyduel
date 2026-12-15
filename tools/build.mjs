@@ -51,7 +51,7 @@ export function findExternalReferences(html) {
 export async function buildPage({
   entry = 'src/client/main.js',
   template = 'src/client/index.template.html',
-  css = 'src/client/ui.css',
+  css = ['src/client/ui.css', 'src/client/touch.css'], // one file or a list; a file that does not exist adds nothing
   out = 'capy-duel-demo.html',
   title = 'Capy Duel',
   define = {},
@@ -96,7 +96,12 @@ export async function buildPage({
   // Keep the HTML parser from ending the inline script early.
   const js = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
 
-  const [tpl, cssText, font] = await Promise.all([readFile(abs(template), 'utf8'), readOptional(css), readFile(abs(FONT_FILE))]);
+  const [tpl, sheets, font] = await Promise.all([
+    readFile(abs(template), 'utf8'),
+    Promise.all([].concat(css).map(readOptional)),
+    readFile(abs(FONT_FILE)),
+  ]);
+  const cssText = sheets.filter(Boolean).join('\n');
   const fontFace =
     '@font-face{font-family:"Fredoka";font-style:normal;font-weight:300 700;font-display:block;' +
     `src:url(data:font/woff2;base64,${font.toString('base64')}) format("woff2");}`;

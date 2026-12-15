@@ -11,7 +11,7 @@ export function startTraining(classId, input, debug, name) {
   const effects = createEffects();
 
   function advance() {
-    const frame = input.frame(player.x, player.y, player.aim);
+    const frame = input.frame(player.x, player.y, player.aim, dummy);
     const events = step(state, { 0: frame });
     animation.advance();
     effects.advance(events, dummy);

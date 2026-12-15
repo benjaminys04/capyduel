@@ -12,16 +12,19 @@ export function createStage(stageEl, canvas, uiRoot) {
   const { width, height } = STAGE;
   const listeners = new Set();
   let boxWidth, boxHeight, dpr;
+  let windowWidth, windowHeight;
 
   function resize() {
-    const fit = Math.min(window.innerWidth / width, window.innerHeight / height);
+    windowWidth = window.innerWidth;
+    windowHeight = window.innerHeight;
+    const fit = Math.min(windowWidth / width, windowHeight / height);
     const density = window.devicePixelRatio || 1;
     const step = gridStep(density);
     const down = value => Math.floor(value / step + 1e-9) * step;
     const w = Math.max(step, down(width * fit));
     const h = Math.max(step, down(height * fit));
-    stageEl.style.left = Math.max(0, down((window.innerWidth - w) / 2)) + 'px';
-    stageEl.style.top = Math.max(0, down((window.innerHeight - h) / 2)) + 'px';
+    stageEl.style.left = Math.max(0, down((windowWidth - w) / 2)) + 'px';
+    stageEl.style.top = Math.max(0, down((windowHeight - h) / 2)) + 'px';
     if (boxWidth !== w || boxHeight !== h) {
       boxWidth = w;
       boxHeight = h;
@@ -43,7 +46,18 @@ export function createStage(stageEl, canvas, uiRoot) {
     query.addEventListener('change', watchDensity, { once: true });
     resize();
   }
+
+  // A phone can deliver its only resize before the new dimensions are available.
+  function checkSize() {
+    if (windowWidth !== window.innerWidth || windowHeight !== window.innerHeight) {
+      window.dispatchEvent(new Event('resize'));
+    }
+  }
+
   window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', checkSize);
+  window.addEventListener('pageshow', checkSize);
+  setInterval(() => { if (!document.hidden) checkSize(); }, 500);
   watchDensity();
 
   return {
@@ -70,5 +84,6 @@ export function createStage(stageEl, canvas, uiRoot) {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+    checkSize,
   };
 }

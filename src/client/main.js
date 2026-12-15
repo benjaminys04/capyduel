@@ -57,9 +57,10 @@ async function boot() {
   let request;
 
   const input = createInput(stage, canvas, () => screen === 'training' || (screen === 'duel' && online.playing));
-  const debug = installDebug(stage, renderer.tags, () => online);
+  const debug = installDebug(stage, renderer.tags, () => online, input.touch);
   const online = createOnline({
     input, debug, inviteOrigin: addresses(location).invite,
+    blocked: () => { stage.checkSize(); return input.touch.rotate; },
     show(id) { if (id === 'title') title(); else show(id); },
     banner(status, host) { ui.setBanner(status, host); },
     notify(waiting) { document.title = waiting ? 'Your friend is here! · Capy Duel' : 'Capy Duel'; },
@@ -114,8 +115,10 @@ async function boot() {
   }
 
   function updateView() {
-    if (screen === 'training') ui.setTraining(game.view());
-    else ui.setOnline(game.view());
+    const view = game.view();
+    if (screen === 'training') ui.setTraining(view);
+    else ui.setOnline(view);
+    return view.me?.classId ?? classId;
   }
 
   function title() {
@@ -156,11 +159,13 @@ async function boot() {
     if (document.hidden) return;
     const start = performance.now();
     request = requestAnimationFrame(frame);
+    if (!input.touch.rotate) online.recheck();
     const interval = previous === null ? null : now - previous;
     previous = now;
     const elapsed = Math.min((interval ?? 0) / 1000, 0.1);
     time += elapsed;
 
+    let localClass = classId;
     if (game) {
       accumulator += elapsed;
       for (let i = 0; i < 5 && accumulator >= dt; i++) {
@@ -170,10 +175,11 @@ async function boot() {
       if (accumulator >= dt) accumulator = dt / 4;
       const alpha = accumulator / dt;
       renderer.draw(time, game.sample(time, alpha), game.effects, alpha);
-      updateView();
+      localClass = updateView();
     } else {
       renderer.draw(time);
     }
+    input.touch.update({ weapon: CONFIG.classes[localClass].weapon.toLowerCase() });
     ui.tick(time);
     debug.frame(interval, performance.now() - start);
   }
@@ -196,4 +202,4 @@ async function boot() {
   if (!document.hidden) request = requestAnimationFrame(frame);
 }
 
-boot();
+if (!window.__capyOld) boot();
