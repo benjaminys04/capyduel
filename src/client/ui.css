@@ -1,0 +1,582 @@
+/* Capy Duel UI: menus and arena HUDs (SPEC.md 6.4, 7.1, 7.7).
+   The #ui layer is 1280 x 720 px and is scaled as a whole, so every size here is in px.
+   Only descendants of #ui are styled, and #ui itself is never positioned, sized or transformed.
+   Pointer rule: #ui and the screens take no pointer events; only panels and controls do. */
+#ui {
+  /* the fixed UI values of SPEC 7.1 */
+  --capy-panel: #fff6e3;
+  --capy-ink: #5a3a22;
+  --capy-accent: #f08a3c;
+  --capy-good: #6cc24a;
+  --capy-warn: #f2b33d;
+  --capy-bad: #e5533d;
+  --capy-hit-big: #ff6b4a;
+  --capy-hit-mid: #ffb23e;
+  --capy-hit-small: #ffe27a;
+  --capy-meadow: #7fbf5a; /* the bank of the arena, which is also the page background */
+  --capy-font: "Fredoka", ui-rounded, "Arial Rounded MT Bold", system-ui, sans-serif;
+  /* tints and shades of them */
+  --capy-panel-hi: #fffcf4;
+  --capy-panel-lo: #f9e9c8;
+  --capy-line: #dbbd8f;
+  --capy-line-lo: #c39c69;
+  --capy-ink-soft: #7f5c3c;
+  --capy-ink-deep: #3e2614;
+  --capy-accent-hi: #ffb36b;
+  --capy-accent-lo: #c4621e;
+  --capy-accent-wash: #ffe3bf;
+  --capy-good-hi: #b4e19a;
+  --capy-good-lo: #4a9430;
+  --capy-warn-lo: #b47c14;
+  --capy-bad-hi: #ffc4b8;
+  --capy-bad-lo: #a8321f;
+  --capy-wood: #cf9d68;
+  --capy-wood-lo: #7a5232;
+  /* the colour stops of one small daisy, for the grass under the capybaras */
+  --capy-daisy: var(--capy-warn) 0 2px, var(--capy-panel-hi) 2.5px 5px, rgba(255, 252, 244, 0) 5.5px;
+
+  font-family: var(--capy-font);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--capy-ink);
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#ui *, #ui *::before, #ui *::after { box-sizing: border-box; }
+#ui h1, #ui h2, #ui p { margin: 0; }
+#ui kbd { font: inherit; }
+
+#ui .screen { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; pointer-events: none; }
+#ui [hidden] { display: none !important; }
+
+/* ---- icons */
+#ui .icon { display: block; flex: none; width: 24px; height: 24px; }
+#ui .icon svg { display: block; width: 100%; height: 100%; overflow: visible; }
+#ui .icon svg * { stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+#ui .i-red { fill: var(--capy-bad); stroke: var(--capy-bad-lo); }
+#ui .i-orange { fill: var(--capy-accent); stroke: var(--capy-accent-lo); }
+#ui .i-gold { fill: var(--capy-warn); stroke: var(--capy-warn-lo); }
+#ui .i-wood { fill: var(--capy-wood); stroke: var(--capy-wood-lo); }
+#ui .i-pale { fill: var(--capy-panel-hi); stroke: var(--capy-wood-lo); }
+#ui .i-dark { fill: var(--capy-ink-soft); stroke: var(--capy-ink-deep); }
+#ui .i-glow { fill: rgba(255, 252, 244, 0.55); stroke: none; }
+#ui .i-ground { fill: rgba(90, 58, 34, 0.25); stroke: none; }
+#ui .i-shine { fill: none; stroke: rgba(255, 252, 244, 0.7); }
+#ui .i-line { fill: none; stroke: var(--capy-wood-lo); }
+#ui .i-solid { fill: currentColor; stroke: none; }
+#ui .icon svg .i-mark { fill: none; stroke: currentColor; stroke-width: 3.4; }
+#ui .icon svg .i-mark-edge { fill: none; stroke: var(--capy-accent-lo); stroke-width: 6.4; }
+
+/* ---- panels, buttons and key caps */
+#ui .panel {
+  pointer-events: auto;
+  background: var(--capy-panel);
+  border: 3px solid var(--capy-line);
+  border-radius: 20px;
+  box-shadow: 0 5px 0 rgba(90, 58, 34, 0.22);
+}
+#ui .panel-title { font-size: 16px; font-weight: 600; line-height: 22px; }
+#ui .label { font-size: 16px; color: var(--capy-ink-soft); }
+
+#ui .btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  margin: 0;
+  padding: 0 18px;
+  border: 3px solid var(--capy-line-lo);
+  border-radius: 16px;
+  background: var(--capy-panel);
+  box-shadow: 0 5px 0 var(--capy-line-lo);
+  color: var(--capy-ink);
+  font: 600 18px/1 var(--capy-font);
+  cursor: pointer;
+  transition: transform 80ms ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+/* hover: the outline of a cream control turns orange (a pressed chip or toggle, styled further down, keeps its own) */
+#ui .btn:hover { border-color: var(--capy-accent); background: var(--capy-panel-hi); transform: translateY(-1px); }
+#ui .btn:active { transform: translateY(4px); box-shadow: 0 1px 0 var(--capy-line-lo); }
+#ui button:focus { outline: none; }
+#ui button:focus-visible { outline: 3px solid var(--capy-ink); outline-offset: 3px; }
+
+#ui .btn-primary {
+  border-color: var(--capy-accent-lo);
+  background: var(--capy-accent) linear-gradient(rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 60%);
+  box-shadow: 0 6px 0 var(--capy-accent-lo);
+  color: var(--capy-ink-deep);
+}
+#ui .btn-primary:hover { border-color: var(--capy-accent-lo); background-color: var(--capy-accent-hi); }
+#ui .btn-primary:active { transform: translateY(5px); box-shadow: 0 1px 0 var(--capy-accent-lo); }
+#ui .btn-small { height: 44px; padding: 0 12px; font-size: 16px; }
+
+#ui .key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  border: 2px solid var(--capy-line-lo);
+  border-radius: 7px;
+  background: var(--capy-panel-hi);
+  box-shadow: 0 2px 0 var(--capy-line-lo);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* ---- the board of the two menu screens: one rounded, outlined sheet of pale glass over the live arena.
+   Around it the stage is plain meadow, the colour of the page, so in a letterboxed window the board lies
+   on one unbroken green and the bands above and below it do not show. */
+#ui .screen-title::before, #ui .screen-select::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  width: 1256px;
+  height: 696px;
+  border: 3px solid var(--capy-line);
+  border-radius: 34px;
+  background: radial-gradient(closest-side, rgba(255, 253, 246, 0.4), rgba(255, 253, 246, 0)), rgba(255, 251, 240, 0.74);
+  /* the lip of the board, then the meadow out to the edges of the stage */
+  box-shadow: 0 5px 0 rgba(90, 58, 34, 0.22), 0 0 0 40px var(--capy-meadow);
+}
+#ui .screen-select::before { background-color: rgba(255, 251, 240, 0.88); }
+
+/* ---- title */
+#ui .title-main { position: absolute; left: 0; top: 34px; width: 1280px; height: 670px; display: flex; flex-direction: column; align-items: center; }
+
+#ui .wordmark { position: relative; font-size: 140px; font-weight: 700; line-height: 1.25; white-space: nowrap; }
+#ui .wm-layer { display: block; }
+#ui .wm-edge, #ui .wm-line { position: absolute; left: 0; top: 0; }
+#ui .wm-fill { position: relative; }
+#ui .wm-letter { display: inline-block; }
+#ui .wm-gap { display: inline-block; width: 38px; }
+/* The stroke is wide enough to close the small counters of "a" and "p". */
+#ui .wm-edge { color: var(--capy-ink-deep); -webkit-text-stroke: 20px var(--capy-ink-deep); transform: translateY(9px); }
+#ui .wm-line { color: var(--capy-ink); -webkit-text-stroke: 20px var(--capy-ink); }
+#ui .wm-fill .wm-letter {
+  background: linear-gradient(var(--capy-accent-wash) 22%, var(--capy-accent-hi) 46%, var(--capy-accent) 50%, var(--capy-accent-lo) 110%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+#ui .wm-fill .wm-word-2 { background-image: linear-gradient(var(--capy-panel-hi) 22%, var(--capy-panel) 46%, var(--capy-accent-wash) 50%, var(--capy-line) 125%); }
+#ui .wm-sparkle { position: absolute; }
+#ui .wm-sparkle-1 { left: -40px; top: 34px; width: 36px; height: 36px; }
+#ui .wm-sparkle-2 { right: -34px; top: 104px; width: 28px; height: 28px; }
+#ui .wm-sparkle-3 { left: 300px; top: 2px; width: 22px; height: 22px; }
+
+#ui .tagline { position: relative; z-index: 0; margin-top: -10px; font-size: 19px; line-height: 24px; color: var(--capy-panel); }
+/* the ribbon has a rim darker than the outline of the letters, so the feet of "Capy" keep their edge where they stand on it */
+#ui .tagline span { position: relative; display: block; padding: 4px 23px 5px; border: 3px solid var(--capy-ink-deep); border-radius: 10px; background: var(--capy-ink); }
+#ui .tagline::before, #ui .tagline::after { content: ""; position: absolute; z-index: -1; top: 8px; width: 34px; height: 100%; background: var(--capy-ink-deep); }
+#ui .tagline::before { left: -20px; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 11px 50%); }
+#ui .tagline::after { right: -20px; clip-path: polygon(0 0, 100% 0, calc(100% - 11px) 50%, 100% 100%, 0 100%); }
+
+#ui .modes { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 17px; width: 410px; }
+#ui .mode { justify-content: flex-start; gap: 16px; height: 108px; padding: 10px 18px; border-radius: 24px; text-align: left; }
+#ui .mode-icon { flex: none; width: 64px; height: 64px; padding: 8px; border: 3px solid var(--capy-accent-lo); border-radius: 20px; background: var(--capy-panel); }
+#ui .mode-icon .icon { width: 100%; height: 100%; }
+#ui .mode-text { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+#ui .mode-label { font-size: 30px; font-weight: 700; line-height: 34px; }
+#ui .mode-blurb { font-size: 16px; font-weight: 500; line-height: 20px; }
+#ui .mode-go { flex: none; width: 44px; height: 44px; padding: 11px 9px 11px 13px; border-radius: 50%; background: var(--capy-ink-deep); color: var(--capy-panel); }
+#ui .mode-go .icon { width: 100%; height: 100%; }
+
+#ui .title-fighter { position: absolute; top: 596px; width: 0; height: 0; }
+#ui .title-fighter-left { left: 204px; }
+#ui .title-fighter-right { left: 1076px; }
+#ui .title-fighter .fighter { position: absolute; }
+#ui .title-base {
+  position: absolute;
+  left: -165px;
+  top: -36px;
+  width: 330px;
+  height: 80px;
+  border: 3px solid var(--capy-good-lo);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 7% 52%, var(--capy-daisy)),
+    radial-gradient(circle at 14% 70%, var(--capy-daisy)),
+    radial-gradient(circle at 93% 56%, var(--capy-daisy)),
+    radial-gradient(ellipse at 50% 30%, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 70%),
+    var(--capy-good-hi);
+  box-shadow: 0 9px 0 var(--capy-line-lo);
+}
+#ui .title-nameplate {
+  position: absolute;
+  top: 36px;
+  left: 0;
+  transform: translateX(-50%);
+  padding: 4px 16px 5px;
+  border-radius: 10px;
+  background: var(--capy-ink);
+  box-shadow: 0 4px 0 var(--capy-ink-deep);
+  color: var(--capy-panel);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+/* ---- class select */
+#ui .select-heading { position: absolute; left: 0; top: 16px; width: 1280px; display: flex; align-items: center; justify-content: center; gap: 14px; font-size: 40px; font-weight: 700; line-height: 48px; }
+#ui .select-heading .icon { width: 26px; height: 26px; }
+#ui .cards { position: absolute; left: 0; top: 86px; width: 1280px; display: flex; justify-content: center; gap: 40px; }
+
+#ui .card {
+  position: relative;
+  pointer-events: auto;
+  width: 404px;
+  height: 472px;
+  border: 4px solid var(--capy-line);
+  border-radius: 24px;
+  background: var(--capy-panel);
+  box-shadow: 0 6px 0 var(--capy-line-lo);
+  text-align: center;
+}
+#ui .card:hover { border-color: var(--capy-accent-hi); }
+/* the chosen card: its face rises and its base grows by as much, so the foot of both cards stays on one line.
+   Both change in one frame (a transition of the lift alone would leave the two bases apart while it runs). */
+#ui .card[aria-pressed="true"] { border-color: var(--capy-accent); box-shadow: 0 12px 0 var(--capy-accent-lo); transform: translateY(-6px); }
+#ui .card-pick { position: absolute; z-index: 2; left: 0; top: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 20px; background: none; cursor: pointer; }
+#ui .card-pick:focus-visible { outline-width: 4px; outline-offset: 6px; }
+
+#ui .card-stage { position: relative; z-index: 0; height: 270px; overflow: hidden; border-radius: 20px 20px 0 0; background: linear-gradient(var(--capy-panel), var(--capy-panel-lo)); }
+#ui .card-stage::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: var(--ground, 180px);
+  width: 760px;
+  height: 760px;
+  margin: -430px 0 0 -380px;
+  border-radius: 50%;
+  /* a pale halo behind the capybara, then the rays: the figure stands on a calm ground and the rays begin around it */
+  background:
+    radial-gradient(closest-side, rgba(255, 252, 244, 0.92) 0, rgba(255, 252, 244, 0.7) 20%, rgba(255, 252, 244, 0) 40%),
+    repeating-conic-gradient(rgba(255, 255, 255, 0.34) 0deg 9deg, rgba(255, 255, 255, 0) 9deg 18deg);
+}
+#ui .card-stage::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: var(--ground, 180px);
+  width: 350px;
+  height: 180px;
+  margin: -28px 0 0 -175px;
+  border: 3px solid var(--capy-good-lo);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 15% 27%, var(--capy-daisy)),
+    radial-gradient(circle at 23% 36%, var(--capy-daisy)),
+    radial-gradient(circle at 84% 25%, var(--capy-daisy)),
+    radial-gradient(ellipse at 50% 12%, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 60%),
+    var(--capy-good-hi);
+}
+/* the preview ends where the name plate begins, so the plate never covers a pose */
+#ui .card-stage .fighter { position: absolute; z-index: 1; left: 0; top: 0; width: 100%; height: 248px; }
+#ui .card[aria-pressed="true"] .card-stage { background: linear-gradient(var(--capy-accent-wash), var(--capy-accent-hi) 250%); }
+
+#ui .card-badge {
+  position: absolute;
+  z-index: 3;
+  top: -10px;
+  right: -14px;
+  width: 50px;
+  height: 50px;
+  padding: 9px;
+  border: 4px solid var(--capy-accent-lo);
+  border-radius: 50%;
+  background: var(--capy-accent);
+  color: var(--capy-panel-hi);
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.4);
+  transition: transform 160ms cubic-bezier(0.3, 1.6, 0.5, 1), opacity 80ms linear;
+}
+#ui .card-badge .icon { width: 100%; height: 100%; }
+#ui .card[aria-pressed="true"] .card-badge { opacity: 1; transform: scale(1); }
+
+/* the name plate straddles the edge of the picture, like the plates under the title capybaras */
+#ui .card-name {
+  position: relative;
+  z-index: 1;
+  display: inline-block;
+  margin-top: -22px;
+  padding: 6px 22px 7px;
+  border-radius: 12px;
+  background: var(--capy-ink);
+  box-shadow: 0 4px 0 var(--capy-ink-deep);
+  color: var(--capy-panel);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 30px;
+}
+#ui .card-weapon { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 10px; font-size: 17px; line-height: 24px; }
+#ui .card-weapon-label { color: var(--capy-ink-soft); }
+#ui .card-weapon-value { font-weight: 600; }
+#ui .stats { display: flex; gap: 8px; margin: 10px 16px 0; }
+#ui .stat { flex: 1; padding: 6px 4px 7px; border-radius: 14px; background: var(--capy-panel-lo); }
+#ui .stat-top { display: flex; align-items: center; justify-content: center; gap: 6px; }
+#ui .stat-value { font-size: 24px; font-weight: 700; line-height: 28px; }
+#ui .stat-label { font-size: 15px; line-height: 18px; color: var(--capy-ink-soft); }
+
+#ui .chips { position: relative; z-index: 3; display: flex; justify-content: center; gap: 6px; margin-top: 12px; }
+#ui .chip {
+  pointer-events: auto;
+  height: 32px;
+  margin: 0;
+  padding: 0 12px;
+  border: 2px solid var(--capy-line-lo);
+  border-radius: 16px;
+  background: var(--capy-panel-hi);
+  box-shadow: 0 3px 0 var(--capy-line-lo);
+  color: var(--capy-ink);
+  font: 600 16px/1 var(--capy-font);
+  cursor: pointer;
+  transition: transform 80ms ease-out;
+}
+#ui .chip:hover { border-color: var(--capy-accent); transform: translateY(-1px); }
+#ui .chip[aria-pressed="true"] { border-color: var(--capy-ink-deep); background: var(--capy-ink); box-shadow: 0 1px 0 var(--capy-ink-deep); color: var(--capy-panel); transform: translateY(2px); }
+
+#ui .rule { position: absolute; left: 0; top: 576px; width: 1280px; display: flex; justify-content: center; }
+#ui .rule-line { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 18px; border: 2px dashed var(--capy-line-lo); border-radius: 18px; background: var(--capy-panel); font-size: 17px; line-height: 1; }
+#ui .rule-part { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+#ui .rule-part .icon { width: 22px; height: 22px; }
+#ui .rule-sign { color: var(--capy-ink-soft); }
+
+#ui .actions { position: absolute; left: 0; top: 624px; width: 1280px; display: flex; align-items: flex-start; justify-content: center; gap: 20px; }
+#ui .btn-back { height: 54px; margin-top: 4px; padding: 0 22px 0 14px; font-size: 20px; }
+#ui .btn-start { height: 62px; min-width: 250px; border-radius: 20px; font-size: 28px; font-weight: 700; }
+#ui .btn-start .icon { width: 26px; height: 26px; }
+
+/* ---- training HUD: left column x 16 to 280, right column x 1000 to 1264, nothing over the arena */
+#ui .hud-column { position: absolute; top: 16px; width: 264px; height: 688px; display: flex; flex-direction: column; }
+#ui .hud-left { left: 16px; }
+#ui .hud-right { left: 1000px; }
+
+#ui .topbar { padding: 12px 14px 14px; }
+#ui .topbar-head { display: flex; align-items: center; gap: 10px; }
+#ui .badge { flex: none; width: 46px; height: 46px; padding: 7px; border: 3px solid var(--capy-accent); border-radius: 50%; background: var(--capy-accent-wash); }
+#ui .badge .icon { width: 100%; height: 100%; }
+/* the player's badge holds both weapon icons; data-weapon on the bar names the one to show */
+#ui .badge .icon-mace, #ui .topbar[data-weapon="mace"] .icon-sword { display: none; }
+#ui .topbar[data-weapon="mace"] .icon-mace { display: block; }
+#ui .badge-dummy { border-color: var(--capy-line-lo); background: var(--capy-panel-lo); }
+#ui .badge-dummy .icon { transition: transform 220ms cubic-bezier(0.3, 1.5, 0.5, 1); }
+#ui .topbar-names { min-width: 0; }
+#ui .topbar-name { overflow: hidden; font-size: 22px; font-weight: 700; line-height: 26px; text-overflow: ellipsis; white-space: nowrap; }
+#ui .topbar-sub { display: flex; align-items: center; gap: 5px; font-size: 16px; line-height: 20px; color: var(--capy-ink-soft); }
+#ui .topbar-sub .icon { width: 18px; height: 18px; }
+#ui .armor-value { font-weight: 700; color: var(--capy-ink); }
+
+#ui .health { margin-top: 8px; }
+#ui .health-line { display: flex; align-items: center; gap: 5px; height: 26px; }
+#ui .health-line .icon { width: 18px; height: 18px; }
+#ui .health-number { display: flex; align-items: baseline; gap: 4px; margin-left: auto; font-size: 16px; color: var(--capy-ink-soft); }
+#ui .health-value { font-size: 22px; font-weight: 700; line-height: 26px; color: var(--capy-ink); }
+#ui .bar { position: relative; height: 22px; margin-top: 3px; overflow: hidden; border: 3px solid var(--capy-ink); border-radius: 11px; background: var(--capy-panel-lo); }
+#ui .bar-fill, #ui .bar-trail { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 50%; }
+#ui .bar-fill { background: var(--capy-good); transition: transform 280ms cubic-bezier(0.3, 0.9, 0.3, 1); }
+#ui .bar-trail { background: var(--capy-panel-hi); transition: transform 500ms ease-out 180ms; }
+#ui .bar::after { content: ""; position: absolute; left: 6px; right: 6px; top: 2px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.4); }
+#ui .bar[data-level="warn"] .bar-fill { background: var(--capy-warn); }
+#ui .bar[data-level="bad"] .bar-fill { background: var(--capy-bad); }
+
+/* the dummy is broken: striped bar, a tag, a red zero and a toppled badge */
+#ui .broken-tag { display: none; height: 22px; margin-left: 3px; padding: 0 9px; border-radius: 11px; background: var(--capy-bad-lo); color: var(--capy-panel-hi); font-size: 14px; font-weight: 600; line-height: 22px; }
+#ui .is-broken .broken-tag { display: block; }
+#ui .is-broken .bar { border-color: var(--capy-bad-lo); background: repeating-linear-gradient(-45deg, var(--capy-bad-hi) 0 8px, var(--capy-panel) 8px 16px); }
+#ui .is-broken .bar-fill, #ui .is-broken .bar-trail, #ui .is-broken .bar::after { opacity: 0; }
+#ui .is-broken .health-value { color: var(--capy-bad-lo); }
+#ui .is-broken .badge-dummy .icon { transform: translateY(3px) rotate(80deg); }
+#ui .is-broken .badge-dummy .i-ground { opacity: 0; }
+
+#ui .hud-buttons { display: flex; gap: 8px; margin-top: 12px; }
+#ui .hud-buttons .btn { flex: auto; }
+
+#ui .hint { margin-top: auto; padding: 12px 14px 14px; }
+#ui .hint-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 16px; line-height: 24px; }
+#ui .hint-action { font-weight: 600; white-space: nowrap; }
+#ui .hint-keys { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; color: var(--capy-ink-soft); }
+#ui .hint-keys .icon { width: 22px; height: 22px; }
+#ui .hint-more { flex-basis: 100%; text-align: right; }
+
+#ui .side { margin-top: 12px; padding: 12px; }
+#ui .last-hit {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  height: 112px;
+  border-radius: 16px;
+  background: var(--capy-ink-deep);
+  text-align: center;
+}
+#ui .last-hit::after { content: ""; position: absolute; left: 5px; top: 5px; right: 5px; bottom: 5px; border: 2px dashed rgba(255, 246, 227, 0.2); border-radius: 12px; }
+#ui .last-hit-label { position: absolute; left: 14px; top: 10px; font-size: 16px; font-weight: 600; line-height: 20px; color: var(--capy-line); }
+/* The number's box is only as wide as its digits and lower than the plaque, and it takes no pointer events,
+   so the whole box stays inside the plaque while it pops to 1.4 times its size. */
+#ui .last-hit-value { margin-top: 32px; font-size: 68px; font-weight: 700; line-height: 64px; color: var(--capy-line); pointer-events: none; }
+#ui .last-hit-value[data-tier="none"] { margin-top: 20px; font-size: 44px; font-weight: 500; }
+#ui .last-hit-value[data-tier="big"] { color: var(--capy-hit-big); }
+#ui .last-hit-value[data-tier="mid"] { color: var(--capy-hit-mid); }
+#ui .last-hit-value[data-tier="small"] { color: var(--capy-hit-small); }
+#ui .last-hit-empty { position: absolute; left: 0; bottom: 16px; width: 100%; font-size: 16px; line-height: 20px; color: var(--capy-line); }
+#ui .last-hit-value:not([data-tier="none"]) + .last-hit-empty { display: none; }
+#ui .tiles { display: flex; gap: 8px; margin-top: 8px; }
+#ui .tile { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 6px 4px 7px; border-radius: 14px; background: var(--capy-panel-lo); }
+#ui .tile-value { font-size: 26px; font-weight: 700; line-height: 30px; }
+#ui .tile-label { font-size: 15px; line-height: 18px; color: var(--capy-ink-soft); }
+#ui .armor-head { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; padding-top: 12px; border-top: 2px dashed var(--capy-line); }
+#ui .armor-key { display: flex; align-items: center; gap: 6px; font-size: 16px; color: var(--capy-ink-soft); }
+#ui .toggle { display: flex; gap: 8px; margin-top: 8px; padding-bottom: 5px; }
+#ui .toggle-option { flex: 1; height: 44px; font-size: 22px; font-weight: 700; }
+#ui .toggle-option[aria-pressed="true"] { border-color: var(--capy-ink-deep); background: var(--capy-ink); box-shadow: 0 1px 0 var(--capy-ink-deep); color: var(--capy-panel); transform: translateY(4px); }
+
+/* ---- Firefox only. Where the rounded lower corners of a border meet the lip under it (a box-shadow of the same
+   colour), Firefox lets a hairline of whatever lies behind show through. A thin outline in the colour of the lip
+   covers that seam. Other browsers do not need it, and Safari before 16.4 would draw the outline square.
+   The cover is repeated for :focus because the rule further up that hides the ring of a mouse click (button:focus)
+   would hide the cover too while a control is held down. */
+@supports (-moz-appearance: none) {
+  #ui .btn, #ui .chip, #ui .key, #ui .btn:focus, #ui .chip:focus { outline: 1px solid var(--capy-line-lo); outline-offset: -0.5px; }
+  #ui .btn:hover, #ui .chip:hover { outline-color: var(--capy-accent); }
+  #ui .btn-primary, #ui .btn-primary:hover, #ui .btn-primary:focus { outline-color: var(--capy-accent-lo); }
+  #ui .chip[aria-pressed="true"], #ui .toggle-option[aria-pressed="true"] { outline-color: var(--capy-ink-deep); }
+  #ui .btn:focus-visible, #ui .chip:focus-visible { outline: 3px solid var(--capy-ink); outline-offset: 3px; }
+}
+
+/* Class select */
+#ui .invite-banner {
+  position: absolute;
+  top: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 24px;
+  border-radius: 18px;
+  background: var(--capy-ink);
+  color: var(--capy-panel);
+  font-size: 26px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+#ui .name-label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 60px;
+  padding: 0 14px 0 18px;
+  border: 3px solid var(--capy-line);
+  border-radius: 18px;
+  background: var(--capy-panel);
+  font-size: 19px;
+  font-weight: 600;
+  pointer-events: auto;
+}
+#ui .name-input {
+  width: 224px;
+  height: 40px;
+  padding: 0 10px;
+  border: 2px solid var(--capy-line-lo);
+  border-radius: 12px;
+  background: var(--capy-panel-hi);
+  font: 500 19px/1 var(--capy-font);
+  color: var(--capy-ink);
+  -webkit-user-select: text;
+  user-select: text;
+}
+#ui .name-input:focus { outline: 3px solid var(--capy-accent); outline-offset: 1px; }
+#ui .name-input::placeholder { color: var(--capy-ink-soft); opacity: 0.75; }
+
+/* Online HUD */
+#ui .wins { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 16px; }
+#ui .wins .icon { width: 20px; height: 20px; }
+#ui .wins span:last-child { margin-left: auto; font-size: 20px; font-weight: 700; }
+#ui .topbar[data-weapon=""] .badge { visibility: hidden; }
+#ui .hud-buttons .ping { display: grid; place-items: center; min-width: 74px; padding: 0 6px; font-size: 16px; }
+#ui .hud-buttons [data-testid="btn-leave"] { height: 44px; padding: 0 6px; font-size: 17px; }
+#ui .fight-clock {
+  position: absolute;
+  left: 592px;
+  top: 6px;
+  width: 96px;
+  height: 34px;
+  font-size: 22px;
+  font-weight: 700;
+  text-align: center;
+}
+#ui .countdown {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 102px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--capy-panel);
+  -webkit-text-stroke: 10px var(--capy-ink);
+  paint-order: stroke fill;
+  text-shadow: 0 10px 0 var(--capy-ink-deep);
+}
+
+/* Waiting, error and result panels */
+#ui .dialog {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 514px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 24px 22px 30px;
+  text-align: center;
+  font-size: 22px;
+}
+#ui [data-phase="waiting"] .dialog:not([role="alert"]) { top: 520px; }
+#ui .dialog h1 { font-size: 42px; line-height: 48px; }
+#ui .online-row, #ui .invite-row { display: flex; align-items: center; justify-content: center; gap: 12px; }
+#ui .invite-panel { width: 100%; padding-top: 14px; border-top: 2px dashed var(--capy-line); }
+#ui .invite-heading { margin-bottom: 12px; font-size: 17px; color: var(--capy-ink-soft); }
+#ui .invite-link {
+  flex: 1;
+  min-width: 0;
+  padding: 10px;
+  border: 2px solid var(--capy-line);
+  border-radius: 14px;
+  background: var(--capy-panel-hi);
+  font-size: 18px;
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+}
+#ui .result { width: 100%; }
+#ui .result h1 { font-size: 54px; line-height: 58px; }
+#ui .result [data-testid="result-reason"] { font-size: 20px; color: var(--capy-ink-soft); }
+#ui .score {
+  margin: 14px 0 18px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--capy-ink);
+  color: var(--capy-panel);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+#ui .result .online-row { margin: 10px 0 6px; }
+#ui .next-class { flex: 1; padding: 0 6px; font-size: 17px; }
+#ui .next-class[aria-pressed="true"] { background: var(--capy-accent-wash); border-color: var(--capy-accent); box-shadow: 0 5px 0 var(--capy-accent-lo); }
+#ui [data-testid="rematch-status"] { min-height: 24px; margin: 18px 0 8px; font-size: 18px; }
+#ui [data-testid="btn-rematch"] { min-width: 210px; height: 56px; font-size: 24px; }
+#ui .btn:disabled { opacity: 0.65; cursor: default; transform: none; }
+#ui .result .online-row:last-child { margin: 20px 0 0; }

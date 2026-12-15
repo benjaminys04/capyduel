@@ -1,0 +1,7 @@
+node_modules/
+dist/
+capy-duel-demo.html
+out/
+logs/
+.wrangler/
+.DS_Store

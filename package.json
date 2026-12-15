@@ -1,0 +1,27 @@
+{
+  "name": "capy-duel",
+  "private": true,
+  "version": "0.4.0",
+  "description": "Capy Duel (capyduel.com): a 1v1 melee arena duel between two capybaras.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node tools/build.mjs && node tools/og.mjs",
+    "test": "node --test \"tests/unit/*.test.js\"",
+    "test:server": "node --test \"tests/server/*.test.js\"",
+    "e2e": "node tests/e2e/demo.e2e.mjs",
+    "e2e:online": "node tests/e2e/online.e2e.mjs",
+    "dev": "npm run build && wrangler dev --port 8787 --ip 127.0.0.1",
+    "deploy": "npm run build && wrangler deploy",
+    "sheet": "node tools/sheet.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/fredoka": "5.3.1",
+    "@napi-rs/canvas": "1.2.1",
+    "esbuild": "0.28.2",
+    "playwright": "1.61.1"
+  }
+}

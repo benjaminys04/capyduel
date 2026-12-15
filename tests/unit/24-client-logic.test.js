@@ -1,0 +1,326 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { CONFIG } from '../../src/config.js';
+import { createDuel, ticks } from '../../src/core/sim.js';
+import { PATHS, PROTOCOL_VERSION } from '../../src/net/protocol.js';
+import { addresses, connect } from '../../src/client/net.js';
+import { createOnline } from '../../src/client/online.js';
+import { startTraining } from '../../src/client/training.js';
+import { createAnimation } from '../../src/client/anim.js';
+
+const profile = { classId: 'knight', name: 'Hazel' };
+const host = { ...profile, wins: 0, ready: false };
+const guest = { name: 'Biscuit', classId: 'barbarian', wins: 0, ready: false };
+const room = { t: 'room', phase: 'open', code: 'ABCDE', kind: 'friend', round: 0, you: 0, seats: [host, guest] };
+const versions = { v: PROTOCOL_VERSION, cv: CONFIG.version };
+const start = { t: 'start', round: 1, you: 0, players: room.seats };
+
+function snap(k = 0) {
+  const state = createDuel({ fighters: room.seats });
+  return { t: 'snap', k, q: 1, ack: 0, cd: Math.max(0, state.countdownLeft - k), tl: ticks(CONFIG.duel.timeLimit),
+    f: state.fighters, in: [null, null], ev: [] };
+}
+
+function setup() {
+  const sockets = [];
+  const events = [];
+  const page = { visible: true, time: 0, attack: false };
+  function openSocket(path, handlers) {
+    const sent = [];
+    const socket = {
+      path, status: 'connecting', sent, rtt: null,
+      open() { this.status = 'open'; handlers.open(); },
+      send(msg) { sent.push(structuredClone(msg)); },
+      close() { this.status = 'closed'; },
+      drop() { this.close(); handlers.close(); },
+      receive: handlers.message,
+    };
+    sockets.push(socket);
+    return socket;
+  }
+  const input = {
+    frame: (x, y, aim) => ({ moveX: 1, moveY: 0, attack: page.attack, aim }),
+    reset() {}, release() {},
+  };
+  const debug = { record(list) { events.push(...list); }, clearEvents() { events.length = 0; } };
+  const game = createOnline({
+    input, debug, openSocket, inviteOrigin: 'http://localhost:8000',
+    visible: () => page.visible, now: () => page.time,
+    banner(status, name) { page.banner = [status, name]; },
+    show(id) { page.screen = id; if (id === 'title') game.close(); },
+    notify(flag) { page.alert = flag; },
+  });
+  return { sockets, page, game, events, debug, input };
+}
+
+function fight() {
+  const app = setup();
+  app.game.start('friend', { ...profile });
+  const [socket] = app.sockets;
+  socket.open();
+  socket.receive({ ...room, you: null, seats: [null, null] });
+  socket.receive(room);
+  socket.receive(start);
+  socket.receive(snap());
+  return { ...app, socket };
+}
+
+test('socket host overrides do not change the invite base', () => {
+  const file = { protocol: 'file:', search: '?server=127.0.0.1:8787' };
+  const invite = 'https://' + CONFIG.net.host;
+  assert.deepEqual(addresses(file), { socket: 'ws://127.0.0.1:8787', invite });
+  assert.equal(addresses({ ...file, search: '' }).socket, 'wss://' + CONFIG.net.host);
+  assert.equal(addresses({ ...file, search: '?server=example.org' }).socket, 'wss://example.org');
+  const origin = 'http://localhost:8787';
+  assert.deepEqual(addresses({ protocol: 'http:', host: 'localhost:8787', origin }),
+    { socket: 'ws://localhost:8787', invite: origin });
+});
+
+test('host joins on room, shows one idle tag, waits while hidden, readies once per new pairing', () => {
+  const { game, page, sockets } = setup();
+  assert.equal(game.inspect(), null);
+  game.start('friend', profile);
+  const [socket] = sockets;
+  assert.equal(socket.path, PATHS.newRoom);
+  socket.open();
+  assert.equal(socket.sent.length, 0);
+  socket.receive({ ...room, you: null, seats: [null, null] });
+  assert.deepEqual(socket.sent[0], { t: 'join', ...versions, ...profile });
+  socket.receive({ ...room, seats: [host, null] });
+  assert.equal(game.state, null);
+  assert.equal(game.view().link, 'http://localhost:8000/r/ABCDE');
+  assert.deepEqual(game.sample(0, 0).map(item => [item.tag, item.ring]), [[host.name, true]]);
+  page.visible = false;
+  socket.receive(room);
+  assert.equal(page.alert, true);
+  assert.equal(socket.sent.length, 1);
+  page.visible = true;
+  game.visibility();
+  socket.receive(room);
+  assert.equal(page.alert, false);
+  assert.deepEqual(socket.sent.slice(1), [{ t: 'ready' }]);
+  socket.receive({ ...room, seats: [host, null] });
+  socket.receive(room);
+  assert.deepEqual(socket.sent.slice(2), [{ t: 'ready' }]);
+});
+
+test('invite watches until Enter, reconnects a dropped watcher and can replace a full room', () => {
+  const { game, page, sockets } = setup();
+  game.watch(room.code);
+  const [socket] = sockets;
+  socket.open();
+  socket.receive({ ...room, you: null, seats: [host, null] });
+  assert.deepEqual(page.banner, ['open', host.name]);
+  assert.deepEqual(socket.sent, []);
+  socket.drop();
+  game.start('invited', profile);
+  assert.equal(sockets[1].path, PATHS.room + room.code);
+  sockets[1].open();
+  sockets[1].receive({ ...room, you: null, seats: [host, null] });
+  assert.deepEqual(sockets[1].sent, [{ t: 'join', ...versions, ...profile }]);
+  game.watch(room.code);
+  sockets[2].open();
+  sockets[2].receive({ ...room, you: null });
+  assert.equal(page.banner[0], 'full');
+  game.start('invited', profile);
+  assert.equal(sockets[3].path, PATHS.newRoom);
+});
+
+test('Quick Match times out, retries, ignores the old close and joins the matched arena', () => {
+  const { game, page, sockets } = setup();
+  game.start('quick', profile);
+  sockets[0].open();
+  assert.deepEqual(sockets[0].sent, [{ t: 'queue', ...versions }]);
+  sockets[0].receive({ t: 'error', code: 'noMatch' });
+  assert.ok(game.view().retry);
+  game.queue();
+  sockets[1].open();
+  sockets[1].receive({ t: 'matched', code: room.code });
+  sockets[1].drop();
+  assert.equal(page.screen, 'duel');
+  assert.equal(sockets[2].path, PATHS.room + room.code);
+  sockets[2].open();
+  sockets[2].receive({ ...room, kind: 'quick', you: null, seats: [null, null] });
+  assert.deepEqual(sockets[2].sent, [{ t: 'join', ...versions, ...profile }]);
+  sockets[2].drop();
+  assert.equal(game.view().error.message, 'Connection lost.');
+});
+
+test('batches pairs, flushes attack edges and neutral input on hide, resumes on next snapshot', () => {
+  const { game, page, socket } = fight();
+  const packets = () => socket.sent.filter(msg => msg.t === 'in');
+  game.advance();
+  assert.equal(packets().length, 0);
+  game.advance();
+  page.attack = true;
+  game.advance();
+  page.attack = false;
+  game.advance();
+  assert.deepEqual(packets().map(msg => [msg.s, msg.f.length]), [[1, 2], [3, 1], [4, 1]]);
+  page.visible = false;
+  game.visibility();
+  assert.deepEqual(packets().at(-1).f, [[0, 0, 0, 0]]);
+  socket.receive(snap(6));
+  page.visible = true;
+  game.visibility();
+  game.advance();
+  assert.equal(game.state.tick, 6);
+  socket.receive(snap(8));
+  assert.equal(game.inspect().pending, 0);
+  game.advance();
+  game.advance();
+  assert.equal(packets().at(-1).s, 6);
+});
+
+test('server events create damage numbers, result waits for animation, rematch is manual', () => {
+  const { game, events, page, socket } = fight();
+  const msg = snap(ticks(CONFIG.duel.countdown));
+  const damage = CONFIG.classes.knight.baseDamage - CONFIG.classes.barbarian.armor;
+  msg.ev = [{ type: 'hit', x: 25, y: 0, damage, targetId: 1 }];
+  socket.receive(msg);
+  assert.equal(game.view().countdown, 'Fight!');
+  assert.deepEqual(events, msg.ev);
+  assert.equal(game.effects.snapshot().numbers[0].value, damage);
+  socket.receive({ t: 'end', winner: 0, reason: 'ko', wins: [1, 0] });
+  socket.receive({ ...room, round: 1, seats: [{ ...host, wins: 1 }, { ...guest, ready: true }] });
+  const before = socket.sent.length;
+  game.advance();
+  assert.equal(game.view().result, null);
+  page.time += CONFIG.duel.resultDelay * 1000;
+  assert.equal(game.view().result.score, 'You 1 – 0 Biscuit');
+  assert.equal(game.view().rematch, 'Biscuit wants a rematch');
+  assert.equal(socket.sent.length, before);
+  game.pick('barbarian');
+  game.rematch();
+  assert.deepEqual(socket.sent.slice(before), [{ t: 'class', classId: 'barbarian' }, { t: 'ready' }]);
+  socket.receive({ ...start, round: 2 });
+  socket.receive(snap());
+  assert.deepEqual(events, []);
+  assert.equal(game.view().phase, 'countdown');
+  assert.equal(game.effects.snapshot().numbers.length, 0);
+});
+
+test('forfeit preserves the final score and restores the invite before the next pairing', () => {
+  const { game, socket } = fight();
+  socket.receive({ t: 'end', winner: 0, reason: 'forfeit', wins: [2, 1] });
+  socket.receive({ ...room, seats: [host, null] });
+  assert.equal(game.view().phase, 'result');
+  assert.equal(game.view().result.score, 'You 2 – 1 Biscuit');
+  assert.equal(game.view().foe, null);
+  assert.ok(game.view().link);
+  socket.receive(room);
+  assert.equal(game.view().phase, 'waiting');
+  assert.equal(socket.sent.filter(msg => msg.t === 'ready').length, 2);
+});
+
+test('Leave asks twice in a fight and confirmation expires', () => {
+  const { game, socket, page } = fight();
+  game.leave();
+  assert.equal(game.view().confirm, true);
+  page.time += 3001;
+  assert.equal(game.view().confirm, false);
+  game.leave();
+  game.leave();
+  assert.equal(page.screen, 'title');
+  assert.equal(socket.sent.at(-1).t, 'leave');
+  assert.equal(socket.status, 'closed');
+});
+
+test('late opponent windup begins at zero, then rejoins the actual active pose', () => {
+  const state = createDuel({ fighters: room.seats });
+  const foe = state.fighters[1];
+  Object.assign(foe.swing, { count: 1, phase: 'windup', elapsed: foe.windupTicks - 2 });
+  const animation = createAnimation(state, { you: 0 });
+  const pose = () => animation.sample(0, 0)[1].pose.swing;
+  assert.equal(pose().t, 0);
+  foe.swing.elapsed++;
+  assert.equal(pose().t, 0.5);
+  foe.swing.elapsed++;
+  foe.swing.phase = 'active';
+  assert.equal(pose().phase, 'active');
+  assert.equal(pose().t, 0);
+});
+
+test('Training retains You without a tag and shows a named player without an online ring', () => {
+  const { input, debug } = setup();
+  const plain = startTraining('knight', input, debug);
+  assert.equal(plain.view().playerName, 'You');
+  assert.ok(!plain.sample(0, 0)[0].tag);
+  const named = startTraining('knight', input, debug, host.name);
+  assert.equal(named.view().playerName, host.name);
+  assert.equal(named.sample(0, 0)[0].tag, host.name);
+  assert.equal(named.sample(0, 0)[0].ring, false);
+});
+
+test('an authoritative hit still flashes when pending input replay outlasts the reaction', () => {
+  const { game, socket } = fight();
+  const msg = snap(ticks(CONFIG.duel.countdown));
+  const target = msg.f[1];
+  target.flashLeft = ticks(CONFIG.hit.flashTime);
+  target.hitReactLeft = ticks(CONFIG.hit.reactTime);
+  for (let i = 0; i <= target.hitReactLeft; i++) game.advance();
+  msg.ev = [{ type: 'hit', targetId: target.id, x: target.x, y: target.y, damage: 0 }];
+  socket.receive(msg);
+  assert.equal(game.state.fighters[1].flashLeft, 0);
+  const { pose } = game.sample(0, 0)[1];
+  assert.equal(pose.flash, 1);
+  assert.equal(pose.hit, 1);
+  for (let i = 0; i < target.hitReactLeft; i++) game.advance();
+  game.sample(0, 0);
+  assert.equal(pose.flash, 0);
+  assert.equal(pose.hit, 0);
+});
+
+test('connection preserves packet order across lag changes and measures the last five pongs', t => {
+  const globals = ['location', 'WebSocket', 'setTimeout', 'setInterval', 'clearInterval'];
+  const original = new Map(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  t.after(() => {
+    for (const [key, descriptor] of original) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+  let clock = 0, socket, ping, interval, delay = 100;
+  const sent = [], received = [], timeouts = [];
+  t.mock.method(performance, 'now', () => clock);
+  Object.assign(globalThis, {
+    location: { protocol: 'file:', search: '' },
+    WebSocket: class {
+      static OPEN = 1;
+      readyState = 1;
+      constructor() { socket = this; }
+      send(text) { sent.push(JSON.parse(text)); }
+      close() { this.readyState = 3; }
+    },
+    setTimeout(fn, ms) { timeouts.push({ fn, ms }); },
+    setInterval(fn, ms) { ping = fn; interval = ms; return 1; },
+    clearInterval() { ping = null; },
+  });
+  const net = connect(PATHS.queue, {
+    open() {}, message(msg) { received.push(msg); }, error: assert.fail, close: assert.fail,
+  }, () => delay);
+  socket.onopen();
+  assert.equal(interval, CONFIG.net.pingInterval * 1000);
+  for (const n of [1, 2]) {
+    net.send({ t: 'ping', c: n });
+    socket.onmessage({ data: JSON.stringify({ t: 'queued', n }) });
+    delay = 0;
+  }
+  assert.equal(sent.length + received.length, 0);
+  clock = 100;
+  for (const { fn, ms } of timeouts.reverse()) {
+    assert.equal(ms, 100);
+    fn();
+  }
+  assert.deepEqual(sent.map(msg => msg.c), [1, 2]);
+  assert.deepEqual(received.map(msg => msg.n), [1, 2]);
+  for (const rtt of [900, 29, 70, 30, 11, 31]) {
+    ping();
+    clock += rtt;
+    socket.onmessage({ data: JSON.stringify({ t: 'pong', c: sent.at(-1).c }) });
+  }
+  assert.equal(net.rtt, 30);
+  net.close();
+  assert.equal(ping, null);
+  assert.equal(net.status, 'closed');
+});

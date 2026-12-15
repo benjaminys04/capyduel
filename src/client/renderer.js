@@ -1,0 +1,160 @@
+import { CONFIG } from '../config.js';
+import { STYLE } from '../render/style.js';
+import { drawArenaBase, drawArenaWater, drawArenaShore, drawFence } from '../render/arena.js';
+import { drawFighterShadow, drawFighter, FIGHTER_METRICS } from '../render/capybara.js';
+import { drawDummyShadow, drawDummy, DUMMY_METRICS } from '../render/dummy.js';
+import { taggedBar } from './fx.js';
+import { STAGE } from './stage.js';
+
+const view = {
+  left: -STAGE.width / 2, right: STAGE.width / 2,
+  top: -STAGE.height / 2, bottom: STAGE.height / 2,
+};
+const arena = CONFIG.arena;
+const noShadow = { shadow: false };
+const empty = [];
+const { ui } = STYLE.palette;
+
+function depth(a, b) {
+  if (a.y !== b.y) return a.y - b.y;
+  if (a.dummy || b.dummy) return Number(a.dummy) - Number(b.dummy);
+  return a.body.id - b.body.id;
+}
+
+function drawBody(ctx, item, shadow) {
+  const { x, y, dummy, body, pose } = item;
+  ctx.save();
+  ctx.translate(x, y);
+  if (shadow) {
+    if (dummy) drawDummyShadow(ctx, pose);
+    else drawFighterShadow(ctx, pose);
+  } else if (dummy) {
+    drawDummy(ctx, pose, noShadow);
+  } else {
+    drawFighter(ctx, body.classId, pose, noShadow);
+  }
+  ctx.restore();
+}
+
+function healthBar(ctx, { body, dummy, x, y, tag }) {
+  if (dummy && body.broken) return;
+  const metrics = dummy ? DUMMY_METRICS : FIGHTER_METRICS;
+  const fraction = body.health / body.maxHealth;
+  const color = fraction > 0.5 ? ui.good : fraction > 0.25 ? ui.warn : ui.bad;
+  ctx.save();
+  const bar = tag && taggedBar(x, y, body.id);
+  ctx.translate(bar ? bar.x : x, bar ? bar.y : y + metrics.barY);
+  ctx.fillStyle = ui.ink;
+  ctx.beginPath();
+  ctx.roundRect(-23, -5, 46, 10, 5);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.roundRect(-21, -3, 42, 6, 3);
+  ctx.clip();
+  ctx.fillStyle = ui.panel;
+  ctx.fillRect(-21, -3, 42, 6);
+  ctx.fillStyle = color;
+  ctx.fillRect(-21, -3, 42 * fraction, 6);
+  ctx.fillStyle = 'rgba(255,255,255,0.3)';
+  ctx.fillRect(-21, -3, 42 * fraction, 2);
+  ctx.restore();
+}
+
+function drawTags(ctx, items, tags) {
+  tags.length = 0;
+  ctx.save();
+  ctx.font = `600 14px ${STYLE.font}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 2;
+  for (const item of items) {
+    if (!item.tag) continue;
+    const { tag: text, local, body } = item;
+    const bar = taggedBar(item.x, item.y, body.id);
+    tags.push({ id: body.id, text, x: bar.x, y: bar.y - 19, local });
+  }
+
+  const widths = tags.map(tag => Math.ceil(ctx.measureText(tag.text).width) + 16);
+  // Keep overlapping names readable when the fighters stand shoulder to shoulder.
+  if (tags.length === 2 && Math.abs(tags[0].y - tags[1].y) < 24) {
+    const gap = Math.abs(tags[0].x - tags[1].x);
+    const shift = Math.max(0, ((widths[0] + widths[1]) / 2 + 4 - gap) / 2);
+    const direction = tags[0].x < tags[1].x ? -1 : 1;
+    tags[0].x += direction * shift;
+    tags[1].x -= direction * shift;
+  }
+  for (const [i, tag] of tags.entries()) {
+    const { text, x, y, local } = tag;
+    ctx.beginPath();
+    ctx.roundRect(x - widths[i] / 2, y - 10, widths[i], 20, 9);
+    ctx.fillStyle = local ? ui.accent : ui.panel;
+    ctx.fill();
+    ctx.strokeStyle = ui.ink;
+    ctx.stroke();
+    ctx.fillStyle = ui.ink;
+    ctx.fillText(text, x, y);
+  }
+  ctx.restore();
+}
+
+export function createRenderer(stage, canvas) {
+  const tags = [];
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const base = document.createElement('canvas');
+  const shore = document.createElement('canvas');
+  const baseCtx = base.getContext('2d', { alpha: false });
+  const shoreCtx = shore.getContext('2d');
+  let shoreX;
+
+  function sizeLayer(layer, width) {
+    if (layer.width !== width) layer.width = width;
+    if (layer.height !== canvas.height) layer.height = canvas.height;
+  }
+
+  function cache() {
+    sizeLayer(base, canvas.width);
+    stage.applyWorldTransform(baseCtx);
+    drawArenaBase(baseCtx, arena, view);
+
+    // Crop both margins at whole backing pixels, keeping the game canvas's grid.
+    shoreX = Math.floor(canvas.width * (STAGE.width - STAGE.height) / (2 * STAGE.width));
+    sizeLayer(shore, canvas.width - 2 * shoreX);
+    shoreCtx.resetTransform();
+    shoreCtx.clearRect(0, 0, shore.width, shore.height);
+    shoreCtx.setTransform(canvas.width / STAGE.width, 0, 0, canvas.height / STAGE.height,
+      shore.width / 2, shore.height / 2);
+    drawArenaShore(shoreCtx, arena);
+  }
+  cache();
+  for (const layer of [canvas, base, shore]) layer.addEventListener('contextrestored', cache);
+  stage.onResize(() => {
+    if (base.width !== canvas.width || base.height !== canvas.height) cache();
+  });
+
+  function draw(time, items = empty, effects, alpha) {
+    ctx.resetTransform();
+    ctx.drawImage(base, 0, 0);
+    stage.applyWorldTransform(ctx);
+    drawArenaWater(ctx, arena, time);
+    ctx.resetTransform();
+    ctx.drawImage(shore, shoreX, 0);
+    stage.applyWorldTransform(ctx);
+
+    for (const item of items) drawBody(ctx, item, true);
+    effects?.ground(ctx, items);
+    items.sort(depth);
+    let from = -Infinity;
+    for (const item of items) {
+      drawFence(ctx, arena, from, item.y);
+      drawBody(ctx, item, false);
+      from = item.y;
+    }
+    drawFence(ctx, arena, from, Infinity);
+    for (const item of items) healthBar(ctx, item);
+    if (items.some(item => item.tag)) drawTags(ctx, items, tags);
+    else tags.length = 0;
+    effects?.foreground(ctx, alpha);
+  }
+
+  return { draw, tags };
+}
