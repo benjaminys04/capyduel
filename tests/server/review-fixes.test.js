@@ -42,7 +42,7 @@ for (const [label, config] of [['default', CONFIG], ['alternate', ALT]]) {
       for (const frames of [[tap], [idle, tap]]) {
         const h = liveRoom(config);
         h.input(id, max - (frames.length - 1), ...frames);
-        h.advance(interval);
+        h.advance(Math.ceil(frames.length / interval) * interval);
         const snap = h.last(id, 'snap');
         assert.equal(h.last(id, 'error'), undefined);
         assert.equal(snap.ack, max);
@@ -55,7 +55,8 @@ for (const [label, config] of [['default', CONFIG], ['alternate', ALT]]) {
       const p = createPredictor({ you: id, config });
       const initial = h.last(id, 'snap');
       p.reset(initial);
-      h.advance(interval, i => {
+      const count = 2 * interval;
+      h.advance(count, i => {
         const frame = neutralInput();
         if (i > 1) frame.attack = frame.roll = 2;
         const { s, packed } = p.tick(frame);
@@ -64,7 +65,7 @@ for (const [label, config] of [['default', CONFIG], ['alternate', ALT]]) {
       const snap = h.last(id, 'snap');
       assert.equal(h.last(id, 'error'), undefined);
       assert.ok(h.game.fighting);
-      assert.equal(snap.ack, interval);
+      assert.equal(snap.ack, count);
       assert.equal(snap.k, p.state.tick);
       assert.equal(snap.f[id].aim, initial.f[id].aim);
       assert.equal(snap.f[id].swing.count, 0);

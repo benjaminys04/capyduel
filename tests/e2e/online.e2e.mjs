@@ -16,6 +16,8 @@ import { chromium, webkit, firefox } from 'playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { get as httpsGet } from 'node:https';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { CONFIG } from '../../src/config.js';
 import { ticks } from '../../src/core/sim.js';
 
@@ -605,6 +607,18 @@ async function test(id, title, fn) {
 }
 
 const pin = flag('resolve');
+// One request with exactly the Accept-Encoding given (or none), and the bytes as they arrived.
+function rawGet(url, accept) {
+  const headers = { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' };
+  if (accept) headers['Accept-Encoding'] = accept;
+  return new Promise((resolve, reject) => {
+    httpsGet(url, { headers }, (res) => {
+      const parts = [];
+      res.on('data', (part) => parts.push(part));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts) }));
+    }).on('error', reject);
+  });
+}
 const chrome = await chromium.launch({ channel: 'chrome', headless: true, args: pin ? [`--host-resolver-rules=MAP ${pin.replace('=', ' ')}`] : [] });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -662,6 +676,21 @@ await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names
     const missing = await context.request.get(`${base}/no-such-page`);
     expect(missing.status() === 404 && (missing.headers()['x-robots-tag'] || '').includes('noindex'), `${base}/no-such-page answered ${missing.status()}`);
     expect((await context.request.get(`${base}/site.json`)).status() === 404, 'the build file site.json is served');
+    // The page travels compressed, in the form each client asks for, and every form is the same page (SPEC 9.7).
+    expect(home.headers['content-encoding'] === 'br' && /accept-encoding/i.test(home.headers.vary || ''), `${base}/ reaches a browser with Content-Encoding "${home.headers['content-encoding']}" and Vary "${home.headers.vary}"`);
+    if (!pin) {
+      const sizes = [];
+      for (const [accept, encoding] of [['br', 'br'], ['gzip', 'gzip'], ['gzip, deflate, br', 'br'], [null, undefined]]) {
+        const raw = await rawGet(`${base}/`, accept);
+        const text = (encoding === 'br' ? brotliDecompressSync(raw.body) : encoding === 'gzip' ? gunzipSync(raw.body) : raw.body).toString();
+        expect(raw.status === 200 && raw.headers['content-encoding'] === encoding, `${base}/ asked with Accept-Encoding "${accept}" answered ${raw.status} with Content-Encoding "${raw.headers['content-encoding']}"`);
+        expect(text === home.text, `${base}/ as ${encoding || 'plain'} does not decode to the page a browser gets`);
+        sizes.push(`${encoding || 'plain'} ${raw.body.length}`);
+        if (encoding === 'br') expect(raw.body.length < 110000, `${base}/ as Brotli is ${raw.body.length} bytes`);
+      }
+      expect((await context.request.get(`${base}/index.html.br`)).status() === 404, 'the build file index.html.br is served');
+      note(`the game page on the wire, in bytes: ${[...new Set(sizes)].join(', ')}`);
+    }
     await context.close();
     note('health answers on both hosts; www and http end on https://capyduel.com; the page carries its security headers; /r/CODE is noindex; the guide, robots.txt, sitemap.xml, llms.txt and the icons are served');
   }

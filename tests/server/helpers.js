@@ -20,9 +20,9 @@ export function host({ config = CONFIG, kind = 'friend', openRoom } = {}) {
     : createRoom({ config, kind, code: 'ABC23', send, close, random: () => 0.0042 });
   game.tick(now());
 
-  function connect(id) {
+  function connect(id, region) {
     sent.set(id, []);
-    game.connect(id, now());
+    game.connect(id, now(), region);
   }
 
   function message(id, msg) {
@@ -42,16 +42,20 @@ export function host({ config = CONFIG, kind = 'friend', openRoom } = {}) {
     assert.ok(game.fighting);
   }
 
+  function tickAt(time) {
+    clock = time;
+    game.tick(clock);
+  }
+
   function advance(count = 1, beforeTick) {
     for (let i = 1; i <= count; i++) {
       beforeTick?.(i);
-      clock += 1000 / config.tickRate;
-      game.tick(now());
+      tickAt(clock + 1000 / config.tickRate);
     }
   }
 
   return {
-    game, connect, message, join, start, advance, closed, now,
+    game, connect, message, join, start, advance, tickAt, closed, now,
     raw: (id, text) => game.message(id, text, now()),
     disconnect: id => game.disconnect(id, now()),
     all: (id, type) => type ? sent.get(id).filter(m => m.t === type) : sent.get(id),

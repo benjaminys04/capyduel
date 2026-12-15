@@ -1,5 +1,6 @@
 import { CONFIG } from '../src/config.js';
 import { PATHS, PROTOCOL_VERSION } from '../src/net/protocol.js';
+import { regionOf } from './region.js';
 
 const day = new Set(['/og.jpg', '/favicon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/site.webmanifest']);
 const hour = new Set(['/robots.txt', '/sitemap.xml', '/llms.txt']);
@@ -46,30 +47,61 @@ async function rateLimited(request, env, path) {
   return !!(ip && limiter && !(await limiter.limit({ key: ip })).success);
 }
 
+function pageEncoding(request) {
+  // At the edge the header may have been rewritten. Prefer the browser's original list, even when empty.
+  const accept = request.cf?.clientAcceptEncoding ?? request.headers.get('Accept-Encoding') ?? '';
+  let gzip = false;
+  for (const item of accept.toLowerCase().split(',')) {
+    const match = /^(br|gzip|x-gzip)(?:\s*;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/.exec(item.trim());
+    if (!match || Number(match[2]) === 0) continue;
+    if (match[1] === 'br') return 'br';
+    gzip = true;
+  }
+  return gzip ? 'gzip' : null;
+}
+
+async function htmlAsset(request, env, url, game) {
+  const encoding = pageEncoding(request);
+  if (encoding) {
+    url.pathname = (game ? '/index.html' : '/about.html') + (encoding === 'br' ? '.br' : '.gz');
+    const asset = await env.ASSETS.fetch(new Request(url, request));
+    if (asset.status !== 404) {
+      // These bytes are already compressed. Keep the selected file's ETag and skip runtime compression.
+      const response = new Response(asset.body, {
+        status: asset.status, statusText: asset.statusText, headers: asset.headers, encodeBody: 'manual',
+      });
+      response.headers.set('Content-Encoding', encoding);
+      return response;
+    }
+  }
+  url.pathname = game ? '/' : '/about';
+  const asset = await env.ASSETS.fetch(new Request(url, request));
+  return new Response(asset.body, asset);
+}
+
 async function page(request, env, url, hashes) {
   const path = url.pathname;
   const invite = path.startsWith(PATHS.invite);
   const game = invite || path === '/';
   const guide = path === '/about';
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
-  if (invite) {
-    url.pathname = '/';
-    request = new Request(url, request);
-  }
-  // Only serve public build outputs. In particular, site.json is a Worker input.
-  if (game || guide || day.has(path) || hour.has(path)) {
+  // Only public paths may select the HTML files. Their compressed variants and site.json are private.
+  if (game || guide) {
+    const response = await htmlAsset(request, env, url, game);
+    if (response.status !== 404) {
+      if (invite) response.headers.set('X-Robots-Tag', 'noindex, follow');
+      response.headers.set('Content-Type', 'text/html; charset=utf-8');
+      response.headers.set('Vary', 'Accept-Encoding');
+      response.headers.set('Content-Security-Policy', policy(game ? hashes.game : hashes.about, local, game));
+      // no-transform: edge rewrites such as an analytics script would break the policy's hashes.
+      response.headers.set('Cache-Control', 'no-cache, no-transform');
+      return response;
+    }
+  } else if (day.has(path) || hour.has(path)) {
     const asset = await env.ASSETS.fetch(request);
     if (asset.status !== 404) {
       const response = new Response(asset.body, asset);
-      if (invite) response.headers.set('X-Robots-Tag', 'noindex, follow');
-      if (game || guide) {
-        response.headers.set('Content-Security-Policy', policy(game ? hashes.game : hashes.about, local, game));
-        // no-transform: the page must arrive byte for byte. Its policy allows scripts and styles by hash, and an
-        // edge that rewrites HTML (to add an analytics script, say) would otherwise change what a browser gets.
-        response.headers.set('Cache-Control', 'no-cache, no-transform');
-      } else {
-        response.headers.set('Cache-Control', day.has(path) ? 'public, max-age=86400' : 'public, max-age=3600');
-      }
+      response.headers.set('Cache-Control', day.has(path) ? 'public, max-age=86400' : 'public, max-age=3600');
       return response;
     }
   }
@@ -103,7 +135,9 @@ async function route(request, env, url, real, hashes, socket) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
   }
-  if (path === PATHS.health) return Response.json({ ok: true, v: PROTOCOL_VERSION, cv: CONFIG.version });
+  if (path === PATHS.health) {
+    return Response.json({ ok: true, v: PROTOCOL_VERSION, cv: CONFIG.version, region: regionOf(request.cf) });
+  }
   return page(request, env, url, hashes);
 }
 

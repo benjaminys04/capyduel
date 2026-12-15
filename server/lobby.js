@@ -1,18 +1,26 @@
 import { CONFIG } from '../src/config.js';
 import { CLOSE } from '../src/net/protocol.js';
+import { arenaRegion, isRegion, regionDistance } from './region.js';
 import { createReceiver, timedOut } from './room.js';
 
 export function createLobby({ config = CONFIG, send, close, openRoom }) {
   const connections = new Map();
   const waiting = new Set();
-  let reserving = false;
+  let queueOrder = 0;
+  // A reservation may finish after several more messages or ticks.
+  let clock = 0;
 
-  function connect(id, now) {
-    connections.set(id, { receive: createReceiver(config, 'lobby', now), connectedAt: now });
+  function connect(id, now, region) {
+    clock = now;
+    connections.set(id, {
+      id, receive: createReceiver(config, 'lobby', now), connectedAt: now,
+      region: isRegion(region, config) ? region : null,
+    });
   }
 
-  function disconnect(id, now) {
-    waiting.delete(id);
+  function disconnect(id, now = clock) {
+    clock = now;
+    waiting.delete(connections.get(id));
     connections.delete(id);
   }
 
@@ -26,57 +34,92 @@ export function createLobby({ config = CONFIG, send, close, openRoom }) {
     close(id, CLOSE.error, code);
   }
 
-  async function match() {
-    if (reserving) return;
-    reserving = true;
-    try {
-      while (waiting.size >= 2) {
-        let code;
-        try {
-          code = await openRoom();
-        } catch {
-          code = null;
-        }
-        // During the reservation a socket can close or time out. Take the
-        // oldest two still waiting, leaving a lone survivor in first place.
-        if (waiting.size < 2) break;
-        const [first, second] = waiting;
-        for (const id of [first, second]) {
-          if (!code) {
-            reject(id, 'noMatch');
-            continue;
-          }
-          disconnect(id);
-          send(id, { t: 'matched', code });
-          close(id, CLOSE.done, 'matched');
-        }
+  function opponent(player, line) {
+    const anyRegion = timedOut(clock, player.queuedAt, config.net.regionWait * 1000);
+    let nearest = null;
+    let best = Infinity;
+    for (const other of line) {
+      if (other === player || !waiting.has(other)) continue;
+      if (other.region === player.region) return other;
+      if (!anyRegion) continue;
+      const distance = player.region === null || other.region === null
+        ? Infinity : regionDistance(player.region, other.region, config);
+      if (!nearest || distance < best) {
+        nearest = other;
+        best = distance;
       }
-    } finally {
-      reserving = false;
+    }
+    return nearest;
+  }
+
+  async function reserve(first, second) {
+    let code;
+    try {
+      code = await openRoom(arenaRegion(first.region, second.region, config));
+    } catch {
+      code = null;
+    }
+    const present = [first, second].filter(player => connections.get(player.id) === player);
+    if (code && present.length === 1) {
+      waiting.add(present[0]);
+      return match();
+    }
+    for (const { id } of present) {
+      if (!code) {
+        reject(id, 'noMatch');
+        continue;
+      }
+      disconnect(id);
+      send(id, { t: 'matched', code });
+      close(id, CLOSE.done, 'matched');
     }
   }
 
+  function match() {
+    if (waiting.size < 2) return;
+    // Restored players keep their queue order even if several queued in the same millisecond.
+    const line = [...waiting].sort((a, b) => a.queuedAt - b.queuedAt || a.order - b.order);
+    const pending = [];
+    for (const first of line) {
+      if (!waiting.has(first)) continue;
+      const second = opponent(first, line);
+      if (!second) continue;
+      waiting.delete(first);
+      waiting.delete(second);
+      pending.push(reserve(first, second));
+    }
+    if (pending.length) return Promise.all(pending);
+  }
+
   function message(id, text, now) {
+    clock = now;
     const connection = connections.get(id);
     if (!connection) return;
     const { msg, error } = connection.receive(text, now);
     if (error) return reject(id, error);
-    if (msg.t === 'ping' && waiting.has(id)) return send(id, { t: 'pong', c: msg.c });
-    if (msg.t !== 'queue' || waiting.has(id)) return reject(id, 'badMessage');
+    if (connection.queuedAt !== undefined) {
+      if (msg.t !== 'ping') return reject(id, 'badMessage');
+      send(id, { t: 'pong', c: msg.c });
+      return;
+    }
+    if (msg.t !== 'queue') return reject(id, 'badMessage');
     connection.queuedAt = now;
-    waiting.add(id);
+    connection.order = queueOrder++;
+    waiting.add(connection);
     send(id, { t: 'queued' });
     return match();
   }
 
   function tick(now) {
+    clock = now;
     for (const [id, connection] of connections) {
-      if (waiting.has(id)) {
-        if (timedOut(now, connection.queuedAt, config.net.queueTimeout * 1000)) reject(id, 'noMatch');
-      } else if (timedOut(now, connection.connectedAt, config.net.idleTimeout * 1000)) {
-        reject(id, 'badMessage'); // No initial queue message.
+      if (connection.queuedAt === undefined) {
+        if (timedOut(now, connection.connectedAt, config.net.idleTimeout * 1000)) reject(id, 'badMessage');
+      } else if (waiting.has(connection) && timedOut(now, connection.queuedAt, config.net.queueTimeout * 1000)) {
+        reject(id, 'noMatch');
       }
     }
+    return match();
   }
 
   return { connect, message, disconnect, tick };

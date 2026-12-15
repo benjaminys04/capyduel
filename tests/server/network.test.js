@@ -54,7 +54,7 @@ test('N7 malformed, binary, oversized UTF-8, missing and mistyped fields close o
 test('N7 version checks, name cleaning, deterministic guest name and same-name seats', () => {
   const h = host();
   h.connect(0);
-  for (const old of [{ v: 1 }, { cv: 2 }]) {
+  for (const old of [{ v: 1 }, { cv: 2 }, { cv: 3 }]) {
     h.connect('old');
     h.message('old', { ...join, ...old });
     checkError(h, 'old', 'badVersion');
@@ -113,77 +113,6 @@ test('N7 size before rate before parse, bucket refills per connection', () => {
   }
 });
 
-test('N8 Quick Match FIFO, matched close, queue cancellation, wait timeout despite pings', async () => {
-  const codes = ['ABC23', 'DEF45'];
-  const h = host({ openRoom: async () => codes.shift() });
-  for (const id of [0, 1, 2, 3, 4, 5]) h.connect(id);
-  for (const id of [2, 0, 1]) await h.message(id, queue);
-  for (const id of [2, 0]) {
-    assert.deepEqual(h.all(id), [{ t: 'queued' }, { t: 'matched', code: 'ABC23' }]);
-  }
-  assert.deepEqual(h.closed.map(c => [c.id, c.code]), [[2, CLOSE.done], [0, CLOSE.done]]);
-  assert.deepEqual(h.last(1), { t: 'queued' });
-  h.disconnect(1);
-  await h.message(3, queue);
-  assert.deepEqual(h.last(3), { t: 'queued' });
-  await h.message(4, queue);
-  assert.equal(h.last(3).code, 'DEF45');
-  assert.deepEqual(h.last(3), h.last(4));
-  assert.equal(h.all(1).length, 1);
-  await h.message(5, queue);
-  h.advance(ticks(CONFIG.net.queueTimeout) - 1, i => {
-    if (i % CONFIG.tickRate === 0) h.ping(5);
-  });
-  assert.equal(h.last(5).t, 'pong');
-  h.advance();
-  checkError(h, 5, 'noMatch');
-});
-
-test('N8 departures during pending reservation leave the survivor first in line', async () => {
-  const reservations = [];
-  const h = host({ openRoom: () => new Promise(resolve => reservations.push(resolve)) });
-  for (const id of [0, 1, 2, 3, 4]) h.connect(id);
-  await h.message(0, queue);
-  const pending = h.message(1, queue);
-  h.disconnect(0);
-  reservations.shift()('ABC23');
-  await pending;
-  assert.deepEqual(h.last(1), { t: 'queued' });
-  const next = h.message(2, queue);
-  h.message(3, queue);
-  h.message(4, queue);
-  assert.equal(reservations.length, 1);
-  reservations.shift()('DEF45');
-  await Promise.resolve();
-  assert.equal(h.last(1).code, 'DEF45');
-  assert.equal(h.last(2).code, 'DEF45');
-  assert.equal(h.last(3).t, 'queued');
-  reservations.shift()('GHJ67');
-  await next;
-  assert.equal(h.last(3).code, 'GHJ67');
-  assert.equal(h.last(4).code, 'GHJ67');
-  assert.equal(h.all(0).length, 1);
-});
-
-test('N8 lobby enforces queue first, version, shape, rate and reservation failure', async () => {
-  const h = host({ openRoom: async () => null });
-  for (const id of [0, 1, 2, 3, 4, 5]) h.connect(id);
-  h.ping(0);
-  checkError(h, 0, 'badMessage');
-  h.message(1, { ...queue, cv: 0 });
-  checkError(h, 1, 'badVersion');
-  h.message(2, join);
-  checkError(h, 2, 'badMessage');
-  await h.message(3, queue);
-  for (let i = 0; i < CONFIG.net.rateBurst; i++) h.ping(3);
-  checkError(h, 3, 'rateLimited');
-  await h.message(4, queue);
-  await h.message(5, queue);
-  assert.deepEqual(h.all(4).map(m => m.t), ['queued', 'error']);
-  assert.equal(h.last(4).code, 'noMatch');
-  checkError(h, 5, 'noMatch');
-});
-
 function live() {
   const config = structuredClone(CONFIG);
   config.duel.countdown = 0;
@@ -203,7 +132,7 @@ test('N9 burst cap, post-consume trim, duplicate frames, per-seat ack and q', ()
   h.input(0, 8, tap, [0, 0, 9, 0, 0]);
   h.advance(3);
   const snaps = h.all(0, 'snap').slice(1);
-  assert.deepEqual(snaps.map(s => [s.in[0][2], s.ack, s.q]), [[3, 6, 2], [7, 7, 2], [8, 8, 1], [9, 9, 0]]);
+  assert.deepEqual(snaps.map(s => [s.in[0][2], s.ack, s.q]), [[3, 7, 1], [8, 8, 1], [9, 9, 0], [9, 9, 0]]);
   for (const [i, snap] of snaps.entries()) {
     assert.deepEqual(h.all(1, 'snap')[i + 1], { ...snap, ack: 0, q: 0 });
   }
@@ -219,7 +148,9 @@ for (const overflow of [true, false]) {
     } else {
       h.input(0, 1, still, tap, still, still);
     }
-    h.advance(3);
+    h.advance(2);
+    h.input(0, 8, still);
+    h.advance();
     assert.deepEqual(h.all(0, 'snap').slice(1).map(s => s.in[0][3]), overflow ? [1, 0, 0] : [0, 1, 0]);
     assert.deepEqual(h.events(), [{ type: 'swing', tick: overflow ? 1 : 2, id: 0, angle: 0 }]);
   });
@@ -257,7 +188,9 @@ for (const overflow of [true, false]) {
     } else {
       h.input(0, 1, still, roll, still, still);
     }
-    h.advance(3);
+    h.advance(2);
+    h.input(0, 8, still);
+    h.advance();
     assert.deepEqual(h.all(0, 'snap').slice(1).map(s => s.in[0][4]), overflow ? [1, 0, 0] : [0, 1, 0]);
     assert.deepEqual(h.events(), [{ type: 'roll', tick: overflow ? 1 : 2, id: 0, angle: 0 }]);
   });

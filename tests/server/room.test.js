@@ -105,18 +105,18 @@ test('N2 start: two fresh ready flags, phase and class changes, tick zero then c
   assert.equal(h.last(1).tl, limit);
   assert.equal(h.last(1).f[1].classId, 'barbarian');
   assert.equal(h.last(0, 'room').seats[1].ready, false);
-  assert.equal(h.all(0, 'snap').length, 1 + countdown / 2);
+  assert.equal(h.all(0, 'snap').length, 1 + countdown);
 });
 
 test('N2 clock catches up, caps a late call, and preserves partial ticks', () => {
   const h = host();
   h.start();
   h.game.tick(1000);
-  assert.equal(h.last(0).k, 14);
+  assert.equal(h.last(0).k, 15);
   h.game.tick(1000 + 1000 / tickRate);
   assert.equal(h.last(0).k, 16);
   h.game.tick(1050);
-  assert.deepEqual(h.all(0, 'snap').map(s => s.k), [0, 2, 4, 6, 8, 10, 12, 14, 16, 18]);
+  assert.deepEqual(h.all(0, 'snap').map(s => s.k), Array.from({ length: 19 }, (_, k) => k));
 });
 
 for (const id of Object.keys(CONFIG.kits)) {
@@ -242,7 +242,8 @@ test('N4 simultaneous knockouts preserve both defeats, draw and unchanged scores
 });
 
 test('N5 a forfeit between ordinary snapshots flushes the pending swing once', () => {
-  const h = host();
+  const config = { ...CONFIG, net: { ...net, snapshotRate: tickRate / 2 } };
+  const h = host({ config });
   h.start();
   h.advance(countdown);
   h.input(0, 1, [1, 0, 0, 1, 0]);
@@ -255,6 +256,19 @@ test('N5 a forfeit between ordinary snapshots flushes the pending swing once', (
   assert.equal(h.all(0)[h.all(0).indexOf(snap) + 1].t, 'end');
   h.advance(10);
   assert.equal(h.events().filter(e => e.type === 'swing').length, 1);
+});
+
+test('N5 forfeiting after a per-tick snapshot does not send its swing twice', () => {
+  const h = host();
+  h.start();
+  h.advance(countdown);
+  h.input(0, 1, [1, 0, 0, 1, 0]);
+  h.advance();
+  const swing = h.last(0, 'snap');
+  assert.deepEqual(swing.ev, [{ type: 'swing', tick: countdown + 1, id: 0, angle: 0 }]);
+  h.disconnect(1);
+  assert.deepEqual(h.last(0, 'snap'), { ...swing, ev: [] });
+  assert.equal(h.last(0, 'end').reason, 'forfeit');
 });
 
 for (const live of [false, true]) {

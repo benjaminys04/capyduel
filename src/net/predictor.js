@@ -5,6 +5,7 @@ import { packFrame, unpackFrame } from './protocol.js';
 export function createPredictor({ you, config = CONFIG }) {
   const foe = 1 - you;
   const { extrapolationMax, smoothTime, snapDistance } = config.net;
+  const drySnapshots = Math.round(config.net.dryTime * config.net.snapshotRate);
   const decay = 0.1 ** (1 / ticks(smoothTime, config));
   const pending = [];
   const offsets = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
@@ -101,7 +102,7 @@ export function createPredictor({ you, config = CONFIG }) {
   }
 
   function wantsExtraTick() {
-    if (zeros < 10) return false;
+    if (zeros < drySnapshots) return false;
     zeros = 0;
     return true;
   }

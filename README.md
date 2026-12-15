@@ -36,7 +36,7 @@ There is no fence: a hit that pushes a fighter across the shore puts them in the
 
 - **One page, no assets.** The whole game is a single self-contained HTML file. Every capybara, weapon, ripple and lily pad is drawn in code on Canvas 2D; there are no image files. The same file runs from capyduel.com or from a double click.
 - **One simulation, two homes.** A deterministic 60 Hz simulation (`src/core/`) has no DOM and no clock. The browser runs it for Training and for prediction; the server runs it for the real fight.
-- **Authoritative server.** Online fights run on Cloudflare Workers, one Durable Object per arena (`server/`). Clients send input frames only. The server owns positions, hits, health and the result, and sends snapshots 30 times a second.
+- **Authoritative server.** Online fights run on Cloudflare Workers, one Durable Object per arena (`server/`). Clients send input frames only. The server owns positions, hits, health and the result, and sends a snapshot after every tick. Quick Match pairs players from the same part of the world first and creates their arena there.
 - **Prediction.** The client redraws the fight from each snapshot forward with its own unacknowledged inputs, so your capybara answers your keys at once, and blends corrections away over a tenth of a second. Hits and health are never predicted: a damage number on screen is always one the server sent.
 - **Nothing stored.** No accounts, no cookies, no database. A display name lives only in the arena it is used in.
 - **Locked down.** Every page is served with a strict Content-Security-Policy (scripts and styles by hash only), no framing, HSTS, and per-address limits on new connections.

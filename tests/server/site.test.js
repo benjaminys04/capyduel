@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { brotliCompressSync, brotliDecompressSync, gzipSync, gunzipSync } from 'node:zlib';
 import { CONFIG } from '../../src/config.js';
 import { PROTOCOL_VERSION } from '../../src/net/protocol.js';
 import { createSite } from '../../server/site.js';
@@ -11,13 +12,18 @@ const site = createSite({
   about: { script: ['sha256-faq'], style: ['sha256-guide'] },
 }, (req, env, path) => new Response('socket ' + path));
 
+const variants = new Map();
+for (const [name, plain] of [['index', '/'], ['about', '/about']]) {
+  variants.set(`/${name}.html.br`, brotliCompressSync(plain));
+  variants.set(`/${name}.html.gz`, gzipSync(plain));
+}
 const ASSETS = {
   async fetch(request) {
     const path = new URL(request.url).pathname;
-    const headers = { ETag: '"build"' };
+    const headers = { ETag: variants.has(path) ? `"${path}"` : '"build"' };
     if (request.headers.get('If-None-Match') === headers.ETag) return new Response(null, { status: 304, headers });
     if (path === '/' || path === '/about') headers['Content-Type'] = 'text/html';
-    return new Response(path, { headers });
+    return new Response(variants.get(path) ?? path, { headers });
   },
 };
 const root = 'https://capyduel.com';
@@ -25,7 +31,9 @@ const local = 'http://127.0.0.1:8799';
 const socket = { Upgrade: 'websocket', 'CF-Connecting-IP': '192.0.2.4' };
 
 async function check(url, status, init = {}, env = { ASSETS }) {
-  const response = await site.fetch(new Request(url, init), env);
+  const request = new Request(url, init);
+  if (init.cf) request.cf = init.cf;
+  const response = await site.fetch(request, env);
   assert.equal(response.status, status, url);
   const get = key => response.headers.get(key);
   assert.equal(get('Strict-Transport-Security'), /^https:\/\/(www\.)?capyduel\.com\//.test(url) ? 'max-age=31536000; includeSubDomains' : null);
@@ -82,18 +90,92 @@ test('game, invitations and guide use their own exact CSP, cache and index setti
         assert.equal(response.headers.get('X-Robots-Tag'), path.startsWith('/r/') ? 'noindex, follow' : null);
         assert.equal(response.headers.get('Cache-Control'), 'no-cache, no-transform');
         assert.equal(response.headers.get('ETag'), '"build"');
+        assert.equal(response.headers.get('Content-Encoding'), null);
+        assert.equal(response.headers.get('Vary'), 'Accept-Encoding');
         if (response.status === 200 && !init.method) assert.equal(await response.text(), path === '/about' ? path : '/');
       }
     }
   }
 });
 
+for (const path of ['/', '/r/ABCDE', '/about']) {
+  const plain = path === '/about' ? '/about' : '/';
+  const file = path === '/about' ? '/about.html' : '/index.html';
+
+  test(`${path} returns the selected bytes, policy and ETag on GET, HEAD and revalidation`, async () => {
+    for (const [accept, encoding, suffix, decode] of [
+      ['br, gzip', 'br', '.br', brotliDecompressSync],
+      ['gzip, deflate', 'gzip', '.gz', gunzipSync],
+      ['', null, '', bytes => bytes],
+    ]) {
+      const etag = suffix ? `"${file}${suffix}"` : '"build"';
+      const cf = { clientAcceptEncoding: accept };
+      const otherTag = suffix ? '"build"' : `"${file}.br"`;
+      for (const [method, validator, status] of [['GET', otherTag, 200], ['HEAD', null, 200], ['GET', etag, 304]]) {
+        const headers = { 'Accept-Encoding': 'br, gzip' };
+        if (validator) headers['If-None-Match'] = validator;
+        const response = await check(root + path, status, { cf, headers, method });
+        const get = key => response.headers.get(key);
+        assert.equal(get('Content-Encoding'), encoding);
+        assert.equal(get('Content-Type'), 'text/html; charset=utf-8');
+        assert.equal(get('Vary'), 'Accept-Encoding');
+        assert.equal(get('ETag'), etag);
+        assert.equal(get('Content-Security-Policy'), path === '/about' ? guide : game);
+        assert.equal(get('Cache-Control'), 'no-cache, no-transform');
+        assert.equal(get('X-Robots-Tag'), path.startsWith('/r/') ? 'noindex, follow' : null);
+        if (status === 304 || method === 'HEAD') {
+          assert.equal(response.body, null);
+        } else {
+          const bytes = Buffer.from(await response.arrayBuffer());
+          assert.deepEqual(bytes, suffix ? variants.get(file + suffix) : Buffer.from(plain));
+          assert.deepEqual(decode(bytes), Buffer.from(plain));
+        }
+      }
+    }
+  });
+
+  test(`${path} only selects explicitly accepted encodings, using the browser's original list`, async () => {
+    for (const accept of ['', 'identity', '*', 'br;q=0', 'deflate', 'BR; q=0.000, gzip;q=0, *', 'zbr, gzip2']) {
+      const response = await check(root + path, 200, {
+        cf: { clientAcceptEncoding: accept }, headers: { 'Accept-Encoding': 'br, gzip' },
+      });
+      assert.equal(response.headers.get('Content-Encoding'), null, accept);
+      assert.equal(await response.text(), plain);
+    }
+    for (const [accept, expected] of [
+      ['gzip, Br ; Q=0.001', 'br'], ['br;q=0.0, GZIP', 'gzip'], ['X-GZip; q=0.5', 'gzip'],
+      ['x-gzip;q=0', null], ['*', null], ['deflate, br;q=bogus', null],
+    ]) {
+      const response = await check(root + path, 200, { headers: { 'Accept-Encoding': accept } });
+      assert.equal(response.headers.get('Content-Encoding'), expected, accept);
+    }
+  });
+
+  test(`${path} falls back to the identity page and its validator if the variant is missing`, async () => {
+    for (const [accept, suffix] of [['br, gzip', '.br'], ['gzip', '.gz']]) {
+      const env = { ASSETS: { fetch(request) {
+        if (new URL(request.url).pathname === file + suffix) return new Response(null, { status: 404 });
+        return ASSETS.fetch(request);
+      } } };
+      const headers = { 'Accept-Encoding': accept };
+      const response = await check(root + path, 200, { headers }, env);
+      assert.equal(response.headers.get('Content-Encoding'), null);
+      assert.equal(response.headers.get('Vary'), 'Accept-Encoding');
+      assert.equal(response.headers.get('ETag'), '"build"');
+      assert.equal(await response.text(), plain);
+      await check(root + path, 304, { headers: { ...headers, 'If-None-Match': '"build"' } }, env);
+    }
+  });
+}
+
 test('icons, preview and manifest cache for a day, crawler resources for an hour', async () => {
   const day = ['favicon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'og.jpg', 'site.webmanifest'];
   const hour = ['robots.txt', 'sitemap.xml', 'llms.txt'];
   for (const asset of [...day, ...hour]) {
     for (const method of ['GET', 'HEAD']) {
-      const response = await check(root + '/' + asset, 200, { method });
+      const response = await check(root + '/' + asset, 200, { method, headers: { 'Accept-Encoding': 'br, gzip' } });
+      assert.equal(response.headers.get('Vary'), null);
+      assert.equal(response.headers.get('Content-Encoding'), null);
       assert.equal(response.headers.get('Cache-Control'), 'public, max-age=' + (day.includes(asset) ? 86400 : 3600));
       assert.equal(response.headers.get('ETag'), '"build"');
     }
@@ -101,7 +183,7 @@ test('icons, preview and manifest cache for a day, crawler resources for an hour
 });
 
 test('unknown paths and missing assets get a real noindex 404 with a link home', async () => {
-  for (const path of ['/missing', '/api/other', '/site.json', '/about']) {
+  for (const path of ['/missing', '/api/other', '/site.json', ...variants.keys(), '/about']) {
     const env = path === '/about' ? { ASSETS: { fetch: () => new Response(null, { status: 404 }) } } : { ASSETS };
     const response = await check(root + path, 404, {}, env);
     assert.equal(response.headers.get('Content-Security-Policy'), base);
@@ -114,10 +196,17 @@ test('unknown paths and missing assets get a real noindex 404 with a link home',
   }
 });
 
-test('health JSON and methods', async () => {
+test('health JSON reports the caller region when coordinates are available', async () => {
+  const cf = { latitude: '37.77', longitude: '-122.42' };
+  const response = await check(root + '/api/health', 200, { cf });
+  assert.equal(response.headers.get('Content-Type'), 'application/json');
+  assert.deepEqual(await response.json(), { ok: true, v: PROTOCOL_VERSION, cv: CONFIG.version, region: 'wnam' });
+});
+
+test('health JSON without coordinates and allowed methods', async () => {
   const response = await check(root + '/api/health', 200);
   assert.equal(response.headers.get('Content-Type'), 'application/json');
-  assert.deepEqual(await response.json(), { ok: true, v: PROTOCOL_VERSION, cv: CONFIG.version });
+  assert.deepEqual(await response.json(), { ok: true, v: PROTOCOL_VERSION, cv: CONFIG.version, region: null });
   await check(root + '/api/health', 200, { method: 'HEAD' });
   for (const path of ['/', '/about', '/r/ABCDE', '/og.jpg', '/missing', '/api/health']) {
     for (const method of ['POST', 'OPTIONS', 'PUT', 'DELETE']) {

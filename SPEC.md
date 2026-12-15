@@ -19,6 +19,7 @@ This file is the design of the game: the rules, the constants, the module contra
 | 5 Touch | Touch controls, so that phones and tablets can play every mode | Live on capyduel.com since 15 Dec 2026 |
 | 6 Kits | The two classes fight differently: swing speed, the Barbarian's third hit, knockback into the water (no fence), the roll; the two are balanced (2.14) | Done on 15 Dec 2026 |
 | 7 Site | The site is made to be found (search engines, link previews, answer engines) and hardened: a guide page, structured data, one address per page, security headers, connection limits | Done on 15 Dec 2026 |
+| 8 Latency | Less delay between a press and the server's answer (9.9), Quick Match arenas near their players (9.8), the pages sent compressed (9.7), and what many players cost (9.10) | Done on 15 Dec 2026 |
 
 **What the owner asked for on 14 Dec 2026** (after approving the demo): swap the two classes' damage and armor (2.3);
 build online PvP into the next version of the same file, played by sending a friend a link; let players enter a name that
@@ -324,7 +325,7 @@ All gameplay numbers live in one object, `CONFIG`, in `src/config.js`. No other 
 
 ```js
 export const CONFIG = deepFreeze({
-  version: 3,
+  version: 4,
   tickRate: 60, // simulation ticks per second
 
   arena: {
@@ -400,10 +401,12 @@ export const CONFIG = deepFreeze({
     // online play (SPEC section 9)
     host: 'capyduel.com', // the game server a page opened from a file talks to; also the host of invite links
     codeLength: 5, // characters in an arena code
-    snapshotRate: 30, // snapshots per second
-    inputQueueTarget: 2, // frames kept after each consume
+    snapshotRate: 60, // snapshots per second (one after every tick)
+    inputBatch: 1, // input frames a client sends in one message
+    inputQueueTarget: 1, // frames kept after each consume
     inputQueueMax: 6, // hard cap of buffered input frames per player
     repeatMax: 12, // ticks the last frame is repeated when the queue is empty
+    dryTime: 0.33, // s the server's queue for a player stays empty before that client sends one extra frame
     extrapolationMax: 12, // ticks the client assumes the opponent keeps its last input
     snapDistance: 80, // wu: a larger correction is shown at once instead of being smoothed
     smoothTime: 0.1, // s over which a smaller correction is blended away
@@ -412,6 +415,13 @@ export const CONFIG = deepFreeze({
     idleTimeout: 150, // s of silence outside a fight before a connection is closed
     roomIdleTimeout: 900, // s an arena stays open without a fight
     queueTimeout: 180, // s a player may wait in the Quick Match queue
+    regionWait: 3, // s a Quick Match player waits for an opponent from their own region before taking any
+    // Cloudflare's placement regions, each with [latitude, longitude] of one city in it. A player belongs to the nearest.
+    regions: {
+      wnam: [37, -122], enam: [39, -77], weur: [50, 9], eeur: [50, 20], 'apac-ne': [36, 140], 'apac-se': [1, 104],
+      oc: [-34, 151], sam: [-23, -47], afr: [-26, 28], me: [25, 55],
+    },
+    regionHubs: ['wnam', 'enam', 'weur', 'eeur', 'apac-ne', 'apac-se', 'oc'], // the regions that host arenas today
     rateLimit: 120, // messages per second (token bucket refill)
     rateBurst: 600, // token bucket capacity
     maxMessageBytes: 512, // a larger message is refused
@@ -488,7 +498,7 @@ Fight (server):  countdown ─▶ live ─▶ ended (ko | ringout | draw | time 
 - **Source of truth:** ES modules under `src/` (`package.json` has `"type": "module"`). The simulation (`src/config.js`, `src/core/`) and the shared network code (`src/net/`) are free of DOM and browser APIs, so the game server imports the same files.
 - **One page.** `tools/build.mjs` bundles `src/` into one self-contained HTML file and writes it twice with identical bytes: `capy-duel-demo.html` in the project root (it opens with a double click) and `dist/index.html` (what capyduel.com serves). The file needs no build step. Training makes no network request at all. The online modes open one WebSocket to the game server: the page's own host when the page was loaded over http or https, `CONFIG.net.host` when it was opened from a file (9.1).
 - **No external assets:** all art is drawn in code on Canvas 2D (plus inline SVG icons in the UI). There are no image files in the game. The one embedded asset is the UI font, Fredoka (SIL Open Font License 1.1), inlined as base64 so the page stays one file and looks the same on every system. The link preview picture (`dist/og.jpg`) is not part of the game: `tools/og.mjs` renders it from the game's own drawing code at build time.
-- **Game server:** a Cloudflare Worker (`server/worker.js`) with two Durable Object classes, `Room` (one instance per arena) and `Lobby` (the Quick Match queue). The rules of an arena and of the queue live in two platform-neutral modules (`server/room.js`, `server/lobby.js`) that the tests drive directly; the Worker file only adapts sockets and timers to them.
+- **Game server:** a Cloudflare Worker (`server/worker.js`) with two Durable Object classes, `Room` (one instance per arena) and `Lobby` (the Quick Match queue). The rules of an arena and of the queue live in platform-neutral modules (`server/room.js`, `server/lobby.js`, with `server/region.js` and `server/ticker.js`) that the tests drive directly; the Worker file only adapts sockets and timers to them.
 
 ```
 capyduel/
@@ -527,7 +537,9 @@ capyduel/
       debug.js                   window.__capy test hook
   server/
     room.js                      one arena: seats, ready rule, the fight loop, forfeits
-    lobby.js                     the Quick Match queue
+    lobby.js                     the Quick Match queue: pairing by region, reservations
+    region.js                    a player's region, and where an arena for two players goes (9.8)
+    ticker.js                    calls aimed at the 1/60 s grid (9.3)
     site.js                      every request: redirects, pages, headers, limits (9.7), no platform API
     worker.js                    Cloudflare Worker and the two Durable Object classes
   tests/
@@ -1097,7 +1109,7 @@ Two ways into an online fight. Both end in the same arena and the same fight.
 **Quick Match**
 
 1. Title → Quick Match → class select → **Find match** → the queue screen ("Looking for an opponent…", **Cancel**).
-2. The player is paired with the next waiting player, first come first served. Mirror matches are allowed. Both enter a fresh arena, are ready at once, and the countdown starts.
+2. The player is paired with the longest-waiting player from the same part of the world, or, after `net.regionWait` without one, with the nearest waiting player anywhere (9.8). Mirror matches are allowed. Both enter a fresh arena, are ready at once, and the countdown starts.
 3. Result panel as above, plus **Find new opponent** (leaves the arena and queues again).
 4. A wait longer than `net.queueTimeout` ends with "Nobody else is looking for a match right now", **Try again** and **Back to Menu**.
 
@@ -1123,15 +1135,15 @@ owner chose Cloudflare and asked for link play.
 ### 9.1 Stack and addresses
 
 - **Hosting:** one Cloudflare Worker, `capyduel`, on the owner's personal Cloudflare account, with the custom domains `capyduel.com` and `www.capyduel.com`. Static files come from `dist/`, and every request passes through the Worker first (`assets.run_worker_first`, 9.7). `wrangler.jsonc` holds the whole configuration; `npx wrangler deploy` publishes it.
-- **Durable Objects:** `Room`, one instance per arena code (`idFromName(code)`), and `Lobby`, a single instance (`idFromName('lobby')`). Both keep everything in memory, use the standard WebSocket API (`accept()`), and store nothing. Both classes are SQLite-backed in the migration (the Free plan requires it) although neither uses storage.
+- **Durable Objects:** `Room`, one instance per arena code (`idFromName(code)`), and `Lobby`, a single instance (`idFromName('lobby')`). Both keep everything in memory, use the standard WebSocket API (`accept()`), and store nothing. Both classes are SQLite-backed in the migration (the Free plan requires it) although neither uses storage. An object runs where it was first created: a friend arena next to its host, a Quick Match arena in the region the lobby names (9.8).
 - **Requests:**
 
 | Request | Handling |
 |---|---|
 | `GET /api/room/new` (WebSocket) | The Worker draws a random arena code (`makeCode`), and hands the socket to that code's `Room` as the opening connection. If the code is in use it draws again (up to 5 times) |
 | `GET /api/room/<CODE>` (WebSocket) | Hands the socket to that code's `Room`. The code is normalised first (`normalizeCode`); a text that is no code is treated like an arena that does not exist |
-| `GET /api/queue` (WebSocket) | Hands the socket to the `Lobby` |
-| `GET /api/health` | `200`, JSON `{ "ok": true, "v": 2, "cv": 3 }` (`v` = protocol version, `cv` = `CONFIG.version`) |
+| `GET /api/queue` (WebSocket) | Hands the socket to the `Lobby`, with the player's region (9.8) |
+| `GET /api/health` | `200`, JSON `{ "ok": true, "v": 2, "cv": 4, "region": "wnam" }` (`v` = protocol version, `cv` = `CONFIG.version`, `region` = the caller's region as the server sees it, or `null`: 9.8) |
 | `GET /r/<anything>` | The game page: the same document as `/`, marked `noindex` (9.7) |
 | anything else | The pages and files of 9.7, or `404` |
 
@@ -1154,9 +1166,9 @@ An arena has a code, a kind (`friend` or `quick`), two seats (0 = the left spawn
 
 ### 9.3 The fight
 
-- **Server clock.** While a fight runs the server calls the arena's `tick(now)` at least once per 1/60 s. `tick` adds the time since the previous call (capped at 0.25 s) to an accumulator and runs one simulation step per 1/60 s accumulated. A late call catches up; no tick is skipped. The countdown lives in the simulation (2.10 step 3).
-- **Inputs.** From `start` on, each client sends one input frame per client tick, numbered from 1 within the fight (9.4 `in`). The server keeps a queue per player of at most `net.inputQueueMax` frames (frames beyond that are dropped on arrival, oldest first) and consumes one per tick. If more than `net.inputQueueTarget` frames remain after consuming, it discards the oldest until that many remain; when a discarded frame had attack set, the next consumed frame is applied with `attack = true`, and likewise for roll, so a tap is not lost. (One corner is accepted: a roll needs a new press, so if the frame consumed just before the discarded ones already had roll set, the carried bit is not seen as a new press. It takes a release and a new press within two discarded frames, 33 ms, to get there.) When the queue is empty the server repeats the last consumed frame for at most `net.repeatMax` ticks, then passes no frame (the missing-frame rule of 6.2). Before the first frame it passes no frame.
-- **Snapshots.** After every second tick (`tickRate / net.snapshotRate`), and always after the tick on which the fight ends, the server sends each player a `snap`: the two complete fighter records, the countdown, the time left, the events since the previous snapshot, and for the receiver the highest input number it has consumed or discarded (`ack`) and how many of the receiver's frames are still queued (`q`). It also carries the frame the server applied to each fighter on that tick (`in`).
+- **Server clock.** While a fight runs the server calls the arena's `tick(now)` once per 1/60 s. A timer can only wait a whole number of milliseconds, and 1/60 s is 16.67: a fixed interval of 16 or 17 ms drifts against the tick grid, so that every so often a call runs no simulation step and a later one runs two, and the input queues have to absorb that. `server/ticker.js` therefore aims call number n at `start + n / 60 s`: each wait is the time left to the next grid point, rounded up to a whole millisecond. That gives exactly one step per call. A late call does not shift the grid, and after a stall the next call is the first grid point still ahead (one call, and the arena catches up by itself). `tick` adds the time since the previous call (capped at 0.25 s) to an accumulator and runs one simulation step per 1/60 s accumulated. A late call catches up; no tick is skipped. The countdown lives in the simulation (2.10 step 3).
+- **Inputs.** From `start` on, each client sends one input frame per client tick, numbered from 1 within the fight (9.4 `in`), `net.inputBatch` frames to a message: with 1, every frame leaves at once. (With more, a message also leaves at once when attack or roll changes.) The server keeps a queue per player of at most `net.inputQueueMax` frames (frames beyond that are dropped on arrival, oldest first) and consumes one per tick. If more than `net.inputQueueTarget` frames remain after consuming, it discards the oldest until that many remain; when a discarded frame had attack set, the next consumed frame is applied with `attack = true`, and likewise for roll, so a tap is not lost. (One corner is accepted: a roll needs a new press, so if the frame consumed just before the discarded ones already had roll set, the carried bit is not seen as a new press. It takes a release and a new press inside the discarded frames, a few hundredths of a second, to get there.) When the queue is empty the server repeats the last consumed frame for at most `net.repeatMax` ticks, then passes no frame (the missing-frame rule of 6.2). Before the first frame it passes no frame.
+- **Snapshots.** After every tick (every `tickRate / net.snapshotRate` ticks, which is 1), and always after the tick on which the fight ends, the server sends each player a `snap`: the two complete fighter records, the countdown, the time left, the events since the previous snapshot, and for the receiver the highest input number it has consumed or discarded (`ack`) and how many of the receiver's frames are still queued (`q`). It also carries the frame the server applied to each fighter on that tick (`in`).
 - **Time limit.** The server counts `ticks(duel.timeLimit)` ticks from the tick of the `fight` event. When they are used up and no result is set, it sets `state.result` itself: `{ winnerId, reason: 'time' }` for the fighter with more health, or `{ winnerId: null, reason: 'draw' }`.
 - **Forfeit.** From `start` until the fight has ended, a closed socket, a `leave`, or `net.timeout` seconds without any message from a seated player ends the fight: `state.result = { winnerId: the other seat, reason: 'forfeit' }`. If both go at once the fight just ends.
 - **End.** On the tick that sets `state.result` (by the simulation, the time limit or a forfeit) the server adds 1 to the winner's `wins`, sends the final `snap`, then `end`, stops stepping and sets the phase to `open`. The first cause is final.
@@ -1168,7 +1180,7 @@ An arena has a code, a kind (`friend` or `quick`), two seats (0 = the left spawn
 - On each snapshot: (1) record the prediction error (below); (2) drop the pending frames numbered up to `ack`; (3) note where both fighters are drawn right now; (4) rebuild the predicted state from the snapshot and replay the remaining pending frames in order; (5) set each fighter's correction offset to "where it was drawn" minus "where it is predicted now", or to zero when that distance is more than `net.snapDistance`.
 - A fighter is drawn at its predicted position plus its correction offset. Every client tick each offset is multiplied by `0.1 ** (1 / ticks(net.smoothTime))`, so a correction is blended away in about `net.smoothTime` instead of showing as a jump.
 - **Never predicted:** hits, health, defeat (a fall into the water included) and the result. `predictStep` applies none of them. A fighter that a knockback carries over the shore line is simply drawn sliding on, until the snapshot arrives in which the server has put it in the water. Damage numbers, sparks and the health bars change only on what the server sent. The flash, the hit reaction and the knockback of a hit start when the snapshot that contains it arrives, and then run forward predicted like everything else.
-- **Queue feedback.** The client keeps the last 10 values of `q`. When all 10 are 0 the server is consuming this player's frames as fast as they arrive and the next late frame would be missed: the client then runs one extra client tick at once (one more frame is read and sent) and clears the list.
+- **Queue feedback.** The client keeps the last `round(net.dryTime × net.snapshotRate)` values of `q` (20). When all of them are 0 the server is consuming this player's frames as fast as they arrive and the next late frame would be missed: the client then runs one extra client tick at once (one more frame is read and sent) and clears the list.
 - **Prediction error** of a snapshot: the distance between the snapshot's position of the client's own fighter and the position the client had predicted for that same tick. The predictor keeps the last 600 values for the debug hook. A snapshot in which the client's own fighter is being knocked back (`knockback` not null) or is no longer alive is not counted: a hit is never predicted, so the slide it causes is a correction by design, and it is as large as the push.
 - **Rolls.** The client's own roll is predicted like its walking: it starts on the tick the press is read. The opponent's roll comes with a snapshot (its `roll` record) and then runs forward predicted; the opponent's held roll bit starts nothing new while its last frame is repeated, because a roll needs a press.
 - **The opponent's swing.** A swing of the opponent is first seen when it is already a few ticks old. The client does not jump the pose into the middle of the windup: it starts the windup pose at 0 and plays it faster, so that pose and truth meet when the windup ends. From the hit window on, the pose is the true one.
@@ -1234,7 +1246,7 @@ Events ride inside snapshots; WebSocket delivery is ordered and reliable, so eac
 - **Rate limit.** A token bucket per connection, refilled at `net.rateLimit` messages per second with capacity `net.rateBurst`. A message that finds the bucket empty gets `error rateLimited` and the connection is closed.
 - **Names.** `cleanName(name)`; an empty result becomes `guestName()`. If both seats would show the same name, the server leaves them as they are (the tags are told apart by the local player's marker).
 - **Silence.** A seated player who sends nothing for `net.timeout` during a fight forfeits and is disconnected with `error idle`. The silence is measured when the server ticks: a message that arrives before the tick that would end the fight counts. Outside a fight any connection that sends nothing for `net.idleTimeout` is closed with `error idle`. (Browsers slow a hidden page's timers down to one wake-up a minute, so the limit outside a fight is long.)
-- **Queue.** First in, first out. When a second player queues, the lobby reserves a fresh arena of kind `quick`, sends both `matched` with its code and closes both sockets. A player who is gone by then is skipped: the other one keeps waiting. A wait of `net.queueTimeout` ends with `error noMatch`.
+- **Queue.** Players of one region are paired first, the longest-waiting first; a player waits `net.regionWait` for one before being paired with anybody (9.8). For each pair the lobby reserves a fresh arena of kind `quick`, sends both `matched` with its code and closes both sockets. If one of the two is gone by then, the other goes back to their place in the line. A failed reservation ends with `error noMatch` for both, and so does a wait of `net.queueTimeout`.
 - **Nothing is stored.** No response sets a cookie; the server writes no file and uses no database; names live only in the memory of the arena they are used in.
 
 ### 9.6 The platform-neutral modules
@@ -1247,14 +1259,29 @@ createRoom({ code, kind, config = CONFIG, send, close, random = Math.random }) �
 room.connect(id, now)          // a socket was accepted. Sends `room` to it
 room.message(id, text, now)    // a frame arrived (text is a string; anything else counts as badMessage)
 room.disconnect(id, now)       // the socket closed. Unknown ids are ignored
-room.tick(now)                 // at least every 1/60 s while room.fighting, at least twice a second otherwise
+room.tick(now)                 // every 1/60 s while room.fighting (9.3), at least twice a second otherwise
 room.fighting                  // boolean
 room.closed                    // true once the arena is closed for good
 room.size                      // open connections
 
 // server/lobby.js
-createLobby({ config = CONFIG, send, close, openRoom }) → lobby      // openRoom(): Promise<code | null>
-lobby.connect(id, now); lobby.message(id, text, now); lobby.disconnect(id, now); lobby.tick(now)
+createLobby({ config = CONFIG, send, close, openRoom }) → lobby
+        // openRoom(region): Promise<code | null>; region = where the arena should run: a key of net.regions, or null
+lobby.connect(id, now, region)                    // region: a key of net.regions; anything else counts as no region
+lobby.message(id, text, now); lobby.tick(now)     // each returns a promise while reservations it started are open, else undefined
+lobby.disconnect(id, now)
+
+// server/region.js (9.8)
+isRegion(value, config = CONFIG) → boolean        // an own key of config.net.regions
+regionOf(cf, config = CONFIG) → key | null        // from cf.latitude and cf.longitude of a request; null when either is missing or no number
+regionDistance(a, b, config = CONFIG) → km        // between the two regions' points on the globe
+arenaRegion(first, second, config = CONFIG) → key | null    // first = the region of the player who waited longer
+
+// server/ticker.js (9.3)
+createTicker({ now, set, clear }) → ticker        // defaults: Date.now, setTimeout, clearTimeout
+ticker.run(period, fn)         // period in ms (may be a fraction) or null to stop. The same period keeps the schedule and takes
+                               //   the new fn; another period starts counting at now(). fn(now()) may call run itself
+ticker.period                  // the running period, or null
 ```
 
 `now` is a millisecond clock that the caller passes in; the modules never read a clock or a timer themselves, so tests are deterministic.
@@ -1278,6 +1305,8 @@ lobby.connect(id, now); lobby.message(id, text, now); lobby.disconnect(id, now);
 
 Pages answer `GET` and `HEAD`; another method gets `405` with `Allow: GET, HEAD`. `no-cache` on the pages means a browser asks before it reuses its copy (the ETag makes that cheap), so a new version reaches players at once. `no-transform` means that nothing between the Worker and the browser may rewrite the page: it must arrive byte for byte, because its policy (below) allows scripts and styles by their hashes. Without it Cloudflare's edge adds its own analytics script to every page of a zone that has Web Analytics switched on; the policy then refuses that script, with an error in the console on every visit. The 404 page carries both directives too.
 
+**Compression.** `no-transform` also stops the edge from compressing a page, so the Worker sends the two pages compressed itself. The build writes each page three times (`index.html`, `index.html.br`, `index.html.gz`, and the same for `about.html`; Brotli at quality 11, gzip at level 9, the same bytes on every build). The Worker picks one by what the browser itself accepts (`request.cf.clientAcceptEncoding` on Cloudflare, where the `Accept-Encoding` header has been rewritten on the way in; the header anywhere else): Brotli if it is accepted, else gzip, else the plain page. The answer carries `Content-Encoding`, the chosen file's own `ETag`, and `Vary: Accept-Encoding` (the plain form carries `Vary` too); the Worker marks the body as already encoded (`encodeBody: 'manual'`), so the runtime does not compress it a second time. The compressed files are Worker inputs like `site.json`: asked for by name, they are a `404`. Sizes on 15 Dec 2026: the game page is 344,330 bytes plain, 99,295 as Brotli and 112,964 as gzip; the guide 52,882, 33,187 and 35,920. (Between the first deployment of `no-transform` and this rule, a few hours on 15 Dec 2026, the game page travelled plain.) The other files are compressed by the edge as before.
+
 **The guide (`/about`)** is a static page with no script: what the game is, the three modes, the controls on a computer and on a phone, the two classes with a table of their numbers and the damage examples (all read from the config at build time), and nine questions with their answers. The same questions and answers are in the page's JSON-LD (`FAQPage`), next to a `VideoGame` and a `BreadcrumbList`. `robots.txt` allows everything except `/api/` and names the sitemap; no crawler is blocked, answer engines included.
 
 **Headers on every answer:** `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, a `Permissions-Policy` that switches off camera, microphone, geolocation, payment, USB, motion sensors and topics, and, over `https` on the real hosts, `Strict-Transport-Security: max-age=31536000; includeSubDomains`. No cookie is ever set.
@@ -1285,6 +1314,55 @@ Pages answer `GET` and `HEAD`; another method gets `405` with `Allow: GET, HEAD`
 **Content-Security-Policy** on every page: `default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, then for the game page and the guide `script-src` and `style-src` with nothing but the hashes of that page's own inline blocks (no `unsafe-inline`, no `unsafe-eval`, no nonce), `img-src 'self' data:`, `font-src data:`, `manifest-src 'self'`, and for the game page `connect-src 'self' wss://capyduel.com` (plus `ws://localhost:*` and `ws://127.0.0.1:*` when the page itself was served from a local host). The game sets styles only through the style object of an element, never through a `style` attribute in markup, so no exception is needed. The page opened from a file has no policy (no header reaches it), which is why the policy is a header and not a `<meta>` tag.
 
 **Limits.** Before a WebSocket is handed on, the Worker counts it against its sender's address (`CF-Connecting-IP`) with Cloudflare's rate limiting binding: 20 new arenas, 30 queue entries and 60 arena joins a minute; one more gets `429`. The three counters are the `ratelimits` block of `wrangler.jsonc`; without the block, or without the header (a local server, tests), nothing is limited. The counters are per Cloudflare location and approximate, by Cloudflare's design: they slow one address that opens arenas in a loop; they are not hard caps and they do not stop a spread-out flood. Measured on the live site on 15 Dec 2026 from one address: 50 new arenas within five seconds were all accepted; under a steady 25 attempts a second, about three in four were refused with `429` within seconds. A refused attempt still counts as a request to the Worker, so the limits protect the arenas, not the daily request allowance of the plan (open question 4). A hard limit in front of the Worker would be a rate limiting rule of the Cloudflare zone, which is a setting of the owner's account and not part of this repository. Inside an arena the limits of 9.5 apply as before.
+
+### 9.8 Quick Match by region
+
+A Durable Object runs where it was first created and stays there. Until 15 Dec 2026 every Quick Match arena was created by the lobby, so it ran next to the lobby (western North America, where the lobby was first used), and the lobby paired the two players who had waited longest wherever they were: two players in Europe fought on a server in California.
+
+- **A player's region.** When a queue socket arrives, the Worker takes the latitude and longitude that Cloudflare gives for the request (`request.cf`) and `regionOf` turns them into the nearest of the ten regions of `net.regions` (Cloudflare's own placement regions, each stood for by one city). The lobby gets that one word and nothing finer. The Worker builds the lobby's address itself, so a page cannot name a region. A request without coordinates has no region. The lobby keeps the word while the player waits and forgets it with the connection; nothing is stored or logged.
+- **Pairing.** After every `queue` message and on every lobby tick (four a second) the lobby goes through the waiting players from the longest-waiting on. A player is paired at once with the longest-waiting other player of the same region (players without a region form a group of their own, which is every player on a local server). A player who has waited `net.regionWait` without one is paired with the nearest other waiting player (by the distance between the two regions' cities; a player without a region counts as farthest; a tie goes to the longer-waiting), whoever that is and however long that one has waited. Otherwise the player keeps waiting, for `net.queueTimeout` at most, as before.
+- **Where the arena goes** (`arenaRegion`). Two players of one region: that region. Otherwise the hub (`net.regionHubs`: the regions that host objects today) from which the farther of the two players is nearest, the fair middle: western North America with western Europe gives eastern North America. A tie goes to the side of the player who waited longer. The lobby passes the region to `openRoom`, and the Worker creates the arena with it as the `locationHint` of the object's first `get`. If creating an arena with a hint fails, the Worker tries once more without one.
+- **Reservations** do not queue behind each other: every pair of a pass reserves at once. While their arena is being reserved the two players are held: pings are answered, no timeout runs, a second `queue` is `badMessage`. If one of them leaves meanwhile, the other goes back to the old place in the line (the wait already served counts) and the reserved arena is left to close by itself (9.2).
+- **Friend arenas** are created by the host's own request and so run near the host, as before. Two friends far apart play near the one who opened the arena.
+- **Limits.** A hint is best effort, by Cloudflare's description. Three of the ten regions (South America, Africa, the Middle East) host no objects today: an arena asked for there runs in a neighbouring region (South America's in eastern North America). An arena code that was used before keeps the place of its first arena whatever the hint; codes are drawn at random from 28.6 million, so that is rare. None of the placement can be observed from one desk: it was checked that every region name is accepted when an arena is reserved, that the live server sees the right region for a caller in California (`/api/health`), and that Quick Match on the live site still pairs two players and plays; not where an arena for players elsewhere lands.
+
+### 9.9 Where the time goes
+
+A player's own capybara answers a key at once: it is predicted in the page (9.3). What a player waits for is the server's word on everything that is not predicted: that a swing began, a hit, the health bars, what the opponent just did. Between a press and that word lie the way up and the way down, which belong to the network (9.8 shortens them for Quick Match), and four waits of the game's own:
+
+| Wait | Until 15 Dec 2026 | Now |
+|---|---|---|
+| The press waits for the next client tick | 0 to 17 ms | the same: the simulation runs in ticks of 1/60 s |
+| The frame waits for a second frame to share its message | 0 or 17 ms | none (`net.inputBatch` 1) |
+| The frame waits in the server's queue, the slack that covers a late frame | about 2 ticks | about 1 tick (`net.inputQueueTarget` 1, and the ticker of 9.3 takes away the server's own share of the lateness) |
+| The answer waits for the next snapshot | 0 or 17 ms | none (`net.snapshotRate` 60) |
+
+Measured both ways:
+
+- **In a model:** the real arena and the real predictor joined by a simulated network (`tests/server/latency.test.js`). The time from a client making an input frame to the server applying it, less the way there: 33.5, 34.8 and 35.8 ms with the old numbers at one-way delays of 10, 20 and 35 ms; 22.4, 20.9 and 21.4 ms now. The prediction limits of N11 hold unchanged.
+- **In a browser:** two headless Chrome pages fighting on a local server, so with no network delay (`tools/press-latency.mjs`). From a mouse press on one page to the arrival, on that page, of the snapshot that says its swing began, 60 presses each: 52 ms on average before (median 53, longest 80), 31 ms now (median 31, longest 38).
+
+**The price** is twice the messages: per player a fight now sends 60 input messages a second up (53 bytes each; before, 31 of 79 bytes) and 60 snapshots a second down (about 1.6 KB each before the connection compresses them; before, 30). Cloudflare counts the incoming ones (9.10). Both rates are config numbers.
+
+**Tried in the model and not kept:** a server queue that waits a few ticks before it drops surplus frames (half the dropped frames on a very good connection, but 6 to 12 ms more delay on a poor one); a queue target of 0 (10 ms less on a very good connection and nothing on an average one, with several times the dropped frames); frames in pairs with a target of 1 (about 5 ms more than single frames, and many times the repeated frames on a good connection, because a pair is late every time the page's own frame timing wobbles).
+
+**Not touched:** half a tick of display smoothing (the page draws between the last two simulation states); a transport that does not stall on a lost packet (the platform offers WebSockets only).
+
+### 9.10 Capacity and cost
+
+Every arena is its own small object, created on demand, so nothing has to be made bigger for more players: 500 fights at once are 500 objects. The one shared part is the lobby, which only sees a player for the moment of pairing. What grows with play is what Cloudflare counts. Prices and limits as published on 15 Dec 2026:
+
+| What | Use | Free plan | Paid plan (5 USD a month) |
+|---|---|---|---|
+| Durable Object requests | 6.1 a second per fight: each player sends 61 messages a second (60 frames and a ping), and 20 incoming messages count as one request | 100,000 a day: about 4.5 hours of fighting a day, all arenas together | 1 million a month included, then 0.15 USD a million |
+| Durable Object duration | 0.128 GB-s for every second an arena (or the lobby) has a connection open | 13,000 GB-s a day: about 28 hours of open arenas a day | 400,000 GB-s a month included, then 12.50 USD a million |
+| Worker requests | about 3 a visit, and 1 for each connection to an arena or the queue | 100,000 a day | 10 million a month included, then 0.30 USD a million |
+| Bandwidth | about 100 KB a second down per player before compression (the connection compresses each message) and 3 KB a second up | not counted | not counted |
+
+- **On the Free plan** the first limit is the requests: about 270 one-minute fights a day, which is some 55 players who play ten fights each. When a day's allowance is used up, arenas and the queue stop working until midnight UTC; the pages still load. (With the netcode numbers of before 15 Dec 2026 it was twice that, 9 hours.)
+- **On the Paid plan** an hour of one fight costs about 0.009 USD (0.0033 for its requests, 0.0058 for its duration). 1,000 players a day who each play ten one-minute fights are 83 hours of fighting a day: about 40 USD a month, if arenas stay open twice as long as they fight. 1,000 players at the same moment are 500 fights: about 4.50 USD for every hour that lasts.
+- **Limits per object** (1,000 requests a second, 128 MB) are far away: an arena gets 122 messages a second and holds two fighters.
+- **If it ever matters:** arenas that sleep while nobody fights (Cloudflare's WebSocket Hibernation API) would end the duration charge for open, idle arenas; several arenas in one object would divide the duration charge of the fights themselves.
 
 ---
 
@@ -1465,6 +1543,19 @@ Unit and server tests read every kit number from `CONFIG` (the numbers are tuned
 | W3 | e2e | The game under its policy: the online and touch playtests (10.4, 10.6) run against the local server with the headers of 9.7 on, in Chrome, Firefox and WebKit, and a console error fails them (a refused script, style or connection is one). One exception: Playwright's WebKit adds a style element of its own for each screenshot, which the policy refuses; exactly one such message per WebKit screenshot is discounted |
 | W4 | live | The site checks of N18 |
 
+### 10.9 Phase 8: latency
+
+| # | Kind | Test |
+|---|---|---|
+| L1 | server | The ticker (`tests/server/ticker.test.js`), with a clock in whole milliseconds: 600 calls at 1/60 s land within 1 ms after their grid points and never before; a late timer does not move later calls; a stall gives one call, then the grid; the period can change or stop from inside a call. Driving the real arena for 10 s of fight, every call runs exactly one simulation step, where calls every 16 ms or every 17 ms run none or two now and then |
+| L2 | server | The wait of 9.9 in the model (`tests/server/latency.test.js`): at one-way delays of 10, 20 and 35 ms the mean time from making a frame to its use by the server, less the way there, is at most 1.5 ticks; with the old numbers given as a config override it is at least 1.9 ticks; the new is lower by at least half a tick at every delay |
+| L3 | server, unit | One input message a tick with one frame (and the old pairs under `inputBatch: 2`); a hit is in the snapshot of its own tick; the queue feedback fires after `round(dryTime × snapshotRate)` snapshots and follows the config; N11's prediction limits hold as they were |
+| L4 | server | Regions (`tests/server/region.test.js`): `regionOf` for a dozen cities, as strings and numbers, and `null` for every bad input; distances; `arenaRegion` for every case of 9.8; nothing depends on a number outside the config |
+| L5 | server | The queue (`tests/server/lobby.test.js`): the rules of 9.8, case by case, with a clock the test moves |
+| L6 | server, unit | Compression (`tests/server/site.test.js`, `tests/unit/31-build-compress.test.js`): the form sent for each `Accept-Encoding`, with `cf.clientAcceptEncoding` first; headers, `ETag` and `304` on every form; the fallback without the files; the files themselves are `404`; the build writes them, they decode to the pages, and a second build gives the same bytes |
+| L7 | e2e | All of 10.2, 10.4 and 10.6 pass on the new build; `tools/press-latency.mjs` reports the browser measure of 9.9 (a report, with no pass mark) |
+| L8 | live | After deployment: a browser gets the game page as Brotli (`Content-Encoding: br`, under 110,000 bytes), a client that names no encoding gets it plain, one that names gzip gets gzip, and each decodes to the built page; `/api/health` reports `cv` 4 and the caller's region; the live playtests N18, N18-quick and N18-file pass, Quick Match included |
+
 ## 11. Verification and reporting
 
 Before a phase is reported as done:
@@ -1534,6 +1625,10 @@ Before a phase is reported as done:
 | 47 | A strict Content-Security-Policy by hash, no framing (`X-Frame-Options: DENY`), no cookies, connection limits per address | The owner asked for stronger security. No framing also means that no other site (a games portal, say) can embed the game: one header to change if that is ever wanted |
 | 48 | A guide page (`/about`) with the rules, the class numbers and common questions, a `llms.txt`, and no crawler blocked | Search engines and answer engines need text, and the game itself is a canvas. Every number on the guide is read from the config |
 | 49 | The page title says what the game is: "Capy Duel \| Capybara Fight Game, 1v1 Online in Your Browser" | The owner wants the site found for "capybara fight" |
+| 50 | Every input frame is sent at once, the server keeps one spare frame instead of two, a snapshot follows every tick, and the server's ticks are aimed at the 1/60 s grid | The owner asked on 15 Dec 2026 for less latency. Together about 21 ms less between a press and the server's answer, measured in a browser (9.9). The price is twice the messages, which halves how far the Free plan reaches (9.10) |
+| 51 | Quick Match pairs players of one region first, waits 3 s before pairing across regions, and creates the arena in the players' region or in the fair middle | An arena next to the lobby was a continent away from most of the world |
+| 52 | The Worker turns a player's location into one of ten regions and passes on only that word | It is the least that placing an arena needs. Nothing is stored |
+| 53 | The Worker sends the two pages compressed itself | The rule that keeps the edge from rewriting the page had switched the edge's compression off as well |
 
 **Notes carried to phase 3 and phase 4** (found by the phase 2 reviews; none can be reached in phase 2):
 
@@ -1546,7 +1641,7 @@ Before a phase is reported as done:
 
 0. **Phase 6 calls** (decisions 31 to 45): the water as an instant loss, 40 against the Knight's armor, the miss rule of the combo, the roll passing through the opponent, the right mouse button, the roll button on phones, the Barbarian swinging on the run, the pause between rolls (3 s and 2.5 s), the Barbarian's push of 55 wu and the small island were decided without asking; each is one rule or one number to change.
 1. **Sound:** should the game get sound effects?
-2. **Cloudflare plan:** the personal account is on the Free plan, which allows about 8 hours of fighting a day across all players (100,000 Durable Object requests a day, incoming messages counted 20 to 1) and about 28 hours of open arenas a day. Beyond that the arenas stop until midnight UTC; the Workers Paid plan (5 USD a month) lifts it.
+2. **Cloudflare plan:** the personal account is on the Free plan, which allows about 4.5 hours of fighting a day across all players, some 55 players who play ten one-minute fights each (9.10). Beyond that the arenas stop until midnight UTC. The Workers Paid plan (5 USD a month, then by use: about 40 USD a month for 1,000 such players a day) lifts it; the change is a setting in the owner's account.
 3. **Search engines (phase 7):** the site now says what it is in every place a search engine or an answer engine reads. The steps that get it indexed sooner are in the owner's accounts and were not taken: verifying capyduel.com in Google Search Console and in Bing Webmaster Tools, submitting `https://capyduel.com/sitemap.xml` there, and linking to the game from the owner's other pages. First place for "capyduel" is likely once the site is indexed; first place for "capybara fight" cannot be promised by anything on the site itself.
 4. **Page views and the plan:** since phase 7 every page view passes through the Worker (for the headers and redirects of 9.7) and counts toward the Free plan's 100,000 Worker requests a day, about three requests a visit. A flood of requests from one address would use that allowance up, because the Worker's own limits (9.7) act after a request is counted. A rate limiting rule of the Cloudflare zone (the Free plan includes one) stops such a flood before the Worker; it is a setting in the owner's account and was not made.
 5. **Embedding:** should other sites (games portals) be allowed to show the game in a frame? Today none can (decision 47).

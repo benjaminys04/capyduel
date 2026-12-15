@@ -5,9 +5,6 @@ import { PROTOCOL_VERSION } from '../../src/net/protocol.js';
 import { createPredictor } from '../../src/net/predictor.js';
 import { createRoom } from '../../server/room.js';
 
-const TICK = 1000 / CONFIG.tickRate;
-const BODY = CONFIG.fighter.radius;
-
 function generator(seed) {
   let s = seed >>> 0;
   return () => {
@@ -18,19 +15,19 @@ function generator(seed) {
 
 // What a player's hands do: close in, keep the mouse on the opponent, hold attack in range. Seat 1 also
 // side-steps in a pattern, so the two bodies keep bumping and the opponent is not standing still.
-function hands(state, you, tick) {
+function hands(state, you, tick, config) {
   const me = state.fighters[you];
   const foe = state.fighters[1 - you];
   const dx = foe.x - me.x;
   const dy = foe.y - me.y;
   const dist = Math.hypot(dx, dy);
-  const reach = CONFIG.kits[me.classId].swing.reach;
+  const reach = config.kits[me.classId].swing.reach;
   const close = dist <= reach - 14;
   let moveX = close ? 0 : Math.abs(dx) > 6 ? Math.sign(dx) : 0;
   let moveY = close ? 0 : Math.abs(dy) > 6 ? Math.sign(dy) : 0;
   if (you === 1 && close) moveY = Math.floor(tick / 40) % 2 ? 1 : -1;
   const roll = state.countdownLeft === 0 && me.roll.count === 0;
-  return { moveX, moveY, roll, aim: Math.atan2(dy, dx), attack: state.countdownLeft === 0 && dist <= reach + BODY - 10 };
+  return { moveX, moveY, roll, aim: Math.atan2(dy, dx), attack: state.countdownLeft === 0 && dist <= reach + config.fighter.radius - 10 };
 }
 
 // A link that delivers in order after `delay` + up to `jitter` ms.
@@ -38,9 +35,11 @@ function link(random, delay, jitter) {
   const queue = [];
   let lastDue = 0;
   return {
+    get next() { return queue[0]?.due ?? Infinity; },
     send(now, item) {
       lastDue = Math.max(lastDue, now + delay + random() * jitter);
       queue.push({ due: lastDue, item });
+      return lastDue - now;
     },
     take(now) {
       const out = [];
@@ -50,34 +49,49 @@ function link(random, delay, jitter) {
   };
 }
 
-export function play({ delay, jitter, classes, seed, trace = null }) {
+export function play({ delay, jitter, classes, seed, config = CONFIG, trace, onInput, onSnapshot, displayJitter = 0 }) {
+  const tick = 1000 / config.tickRate;
   const random = generator(seed);
   const up = [link(random, delay, jitter), link(random, delay, jitter)];
   const down = [link(random, delay, jitter), link(random, delay, jitter)];
   let now = 0;
   const room = createRoom({
-    code: 'TEST2', kind: 'friend', random,
-    send: (id, msg) => down[id].send(now, structuredClone(msg)),
+    code: 'TEST2', kind: 'friend', random, config,
+    send(id, msg) {
+      if (msg.t === 'snap') onSnapshot?.(clients[id], msg, now);
+      down[id].send(now, structuredClone(msg));
+    },
     close: () => {},
   });
   const clients = [0, 1].map(id => ({
-    id, seat: null, players: null, predictor: null, started: false, ended: null, batch: null, lastAttack: false, nextTick: id * 7.3, ticks: 0,
+    id, seat: null, players: null, predictor: null, started: false, ended: null, batch: null,
+    lastAttack: false, lastRoll: false, nextTick: id * 7.3, ticks: 0,
     confirmed: null, events: [], fightAt: null, errors: [], strict: [], noUnseenHit: [], first: new Map(), violations: [],
   }));
   const say = (id, msg) => up[id].send(now, JSON.stringify(msg));
 
+  // Latency runs use a noisy display clock independent of packet timing. Start a quarter tick
+  // into the fixed-step accumulator, as in the page loop. N11 keeps its original fixed phases.
+  const display = generator(seed + 1);
+  if (displayJitter) {
+    for (const c of clients) {
+      c.nextDisplay = display() * tick;
+      c.nextTick = c.nextDisplay + 0.75 * tick;
+    }
+  }
+
   room.connect(0, now);
   room.connect(1, now);
-  for (const id of [0, 1]) say(id, { t: 'join', v: PROTOCOL_VERSION, cv: CONFIG.version, name: `P${id}`, classId: classes[id] });
+  for (const id of [0, 1]) say(id, { t: 'join', v: PROTOCOL_VERSION, cv: config.version, name: `P${id}`, classId: classes[id] });
 
-  function clientTick(c) {
+  function clientTick(c, flush = false) {
     const p = c.predictor;
     if (!p || !c.confirmed) return;
     if (c.ended) {
       p.tick(null);
       return;
     }
-    const frame = hands(p.state, c.seat, c.ticks++);
+    const frame = hands(p.state, c.seat, c.ticks++, config);
     if (trace) trace(c, frame, now);
     const sent = p.tick(frame);
     if (!c.first.has(p.state.tick)) {
@@ -86,11 +100,13 @@ export function play({ delay, jitter, classes, seed, trace = null }) {
     }
     c.batch ??= { t: 'in', s: sent.s, f: [] };
     c.batch.f.push(sent.packed);
-    if (c.batch.f.length === 2 || frame.roll || frame.attack !== c.lastAttack) {
-      say(c.id, c.batch);
+    if (flush || c.batch.f.length >= config.net.inputBatch || frame.roll !== c.lastRoll || frame.attack !== c.lastAttack) {
+      const wire = say(c.id, c.batch);
+      onInput?.(c.id, c.batch, wire);
       c.batch = null;
     }
     c.lastAttack = frame.attack;
+    c.lastRoll = frame.roll;
     // Never predicted: health, defeat, result (SPEC 9.3).
     for (const f of p.state.fighters) {
       const truth = c.confirmed.f[f.id];
@@ -106,7 +122,7 @@ export function play({ delay, jitter, classes, seed, trace = null }) {
       c.started = true;
       c.seat = msg.you; // with jitter the second connection can be seated first
       c.players = msg.players;
-      c.predictor = createPredictor({ you: msg.you });
+      c.predictor = createPredictor({ you: msg.you, config });
     } else if (msg.t === 'snap') {
       const p = c.predictor;
       const mine = msg.f[c.seat];
@@ -134,30 +150,37 @@ export function play({ delay, jitter, classes, seed, trace = null }) {
       if (c.fightAt === null && msg.ev.some(e => e.type === 'fight')) {
         c.fightAt = msg.k;
       }
-      if (p.wantsExtraTick()) clientTick(c);
+      if (p.wantsExtraTick()) clientTick(c, true);
     } else if (msg.t === 'end') {
       c.predictor.finish({ winnerId: msg.winner, reason: msg.reason });
       c.ended = msg;
     }
   }
 
-  const step = TICK / 4;
-  const limit = (CONFIG.duel.countdown + CONFIG.duel.timeLimit + 5) * 1000;
+  const step = tick / 4;
+  const limit = (config.duel.countdown + config.duel.timeLimit + 5) * 1000;
   let serverNext = 0;
   while (now < limit && !(clients[0].ended && clients[1].ended)) {
     for (const id of [0, 1]) for (const text of up[id].take(now)) room.message(id, text, now);
     if (now >= serverNext - 1e-9) {
       room.tick(now);
-      serverNext += TICK;
+      serverNext += tick;
     }
     for (const c of clients) {
       for (const msg of down[c.id].take(now)) receive(c, msg);
-      if (now >= c.nextTick - 1e-9) {
+      if (displayJitter) {
+        if (now < c.nextDisplay) continue;
+        const noise = Math.sqrt(-2 * Math.log(1 - display())) * Math.cos(2 * Math.PI * display());
+        c.nextDisplay += tick + noise * displayJitter;
+      }
+      while (now >= c.nextTick - 1e-9) {
         clientTick(c);
-        c.nextTick += TICK;
+        c.nextTick += tick;
       }
     }
-    now += step;
+    now = displayJitter
+      ? Math.min(serverNext, clients[0].nextDisplay, clients[1].nextDisplay, up[0].next, up[1].next, down[0].next, down[1].next)
+      : now + step;
   }
   return { clients, now };
 }

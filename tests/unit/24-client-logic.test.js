@@ -22,7 +22,7 @@ function snap(k = 0) {
     f: state.fighters, in: [null, null], ev: [] };
 }
 
-function setup() {
+function setup(config) {
   const sockets = [];
   const events = [];
   const page = { visible: true, blocked: false, blockedCalls: 0, time: 0, attack: false, roll: false };
@@ -45,7 +45,7 @@ function setup() {
   };
   const debug = { record(list) { events.push(...list); }, clearEvents() { events.length = 0; } };
   const game = createOnline({
-    input, debug, openSocket, inviteOrigin: 'http://localhost:8000',
+    config, input, debug, openSocket, inviteOrigin: 'http://localhost:8000',
     visible: () => page.visible, now: () => page.time,
     blocked() { page.blockedCalls++; return page.blocked; },
     banner(status, name) { page.banner = [status, name]; },
@@ -55,8 +55,8 @@ function setup() {
   return { sockets, page, game, events, debug, input };
 }
 
-function fight() {
-  const app = setup();
+function fight(config) {
+  const app = setup(config);
   app.game.start('friend', { ...profile });
   const [socket] = app.sockets;
   socket.open();
@@ -276,8 +276,20 @@ test('Quick Match times out, retries, ignores the old close and joins the matche
   assert.equal(game.view().error.message, 'Connection lost.');
 });
 
-test('batches pairs, flushes attack edges and neutral input on hide, resumes on next snapshot', () => {
-  const { game, page, socket } = fight();
+const pairs = { ...CONFIG, net: { ...CONFIG.net, inputBatch: 2 } };
+
+test('sends a single numbered input immediately on every tick', () => {
+  const { game, socket } = fight();
+  for (let s = 1; s <= CONFIG.tickRate; s++) {
+    game.advance();
+    const packets = socket.sent.filter(msg => msg.t === 'in');
+    assert.equal(packets.length, s);
+    assert.deepEqual(packets.at(-1), { t: 'in', s, f: [[1, 0, 0, 0, 0]] });
+  }
+});
+
+test('inputBatch 2 batches pairs, flushes attack edges and neutral input on hide, resumes on next snapshot', () => {
+  const { game, page, socket } = fight(pairs);
   const packets = () => socket.sent.filter(msg => msg.t === 'in');
   game.advance();
   assert.equal(packets().length, 0);
@@ -474,8 +486,8 @@ test('roll latch separates rapid presses, including two before one frame, and co
   assert.deepEqual(sample(2), [false, false]);
 });
 
-test('both roll edges flush immediately and the predicted frame matches the five sent fields', () => {
-  const { game, page, socket } = fight();
+test('inputBatch 2 flushes both roll edges immediately and prediction matches the five sent fields', () => {
+  const { game, page, socket } = fight(pairs);
   socket.receive(snap(ticks(CONFIG.duel.countdown)));
   const packets = () => socket.sent.filter(msg => msg.t === 'in');
   page.roll = true;

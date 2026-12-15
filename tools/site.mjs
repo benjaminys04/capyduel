@@ -23,7 +23,7 @@ const faq = [
   ['Which capybara is better, Knight or Barbarian?', 'Neither. They are tuned to be an even match that plays differently. The Knight has fast swings, armor and a very quick roll. It wins by stepping in, landing hits and getting out again. The Barbarian swings more slowly, pushes much farther and hits extra hard when it lands swings in a row. The Barbarian is a little easier to pick up and the Knight rewards practice. Both players can pick the same class.'],
   ['How do I win a duel?', 'Knock your opponent out or knock them into the water, even if they still have health. If time runs out, the player with more health wins. It’s a draw if health is tied then or if both players fall at once.'],
   ['What happens if someone leaves?', 'Leaving or disconnecting during the countdown or fight forfeits the round. The other player wins. In a friend arena, the player who stays can reuse the same link.'],
-  ['Does Capy Duel collect my data?', 'There are no accounts, cookies, ads or analytics. Your opponent sees your guest name. Your browser remembers your name and class on this device. The game uses your IP address to limit new connections.'],
+  ['Does Capy Duel collect my data?', 'There are no accounts, cookies, ads or analytics. Your opponent sees your guest name. Your browser remembers your name and class on this device. The game uses your IP address to limit new connections. In Quick Match it also works out which part of the world you are in, to find you a nearby opponent and server. It stores neither.'],
 ];
 
 function metadata(pageTitle, summary, url, entities) {

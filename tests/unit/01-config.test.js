@@ -8,7 +8,7 @@ import { altConfig } from './helpers.js';
 
 // Pin the current config here so tuning only changes one test file.
 const SPEC_CONFIG = {
-  version: 3,
+  version: 4,
   tickRate: 60,
   arena: { grassRadius: 210, waterWidth: 134 },
   classes: {
@@ -50,10 +50,12 @@ const SPEC_CONFIG = {
   net: {
     host: 'capyduel.com',
     codeLength: 5,
-    snapshotRate: 30,
-    inputQueueTarget: 2,
+    snapshotRate: 60,
+    inputBatch: 1,
+    inputQueueTarget: 1,
     inputQueueMax: 6,
     repeatMax: 12,
+    dryTime: 0.33,
     extrapolationMax: 12,
     snapDistance: 80,
     smoothTime: 0.1,
@@ -62,6 +64,12 @@ const SPEC_CONFIG = {
     idleTimeout: 150,
     roomIdleTimeout: 900,
     queueTimeout: 180,
+    regionWait: 3,
+    regions: {
+      wnam: [37, -122], enam: [39, -77], weur: [50, 9], eeur: [50, 20], 'apac-ne': [36, 140], 'apac-se': [1, 104],
+      oc: [-34, 151], sam: [-23, -47], afr: [-26, 28], me: [25, 55],
+    },
+    regionHubs: ['wnam', 'enam', 'weur', 'eeur', 'apac-ne', 'apac-se', 'oc'],
     rateLimit: 120,
     rateBurst: 600,
     maxMessageBytes: 512,

@@ -36,7 +36,7 @@ for (const delay of [0, 6]) {
         assert.equal(p.pending, i - msg.ack);
       }
     }
-    assert.ok(p.errors.length >= 170);
+    assert.equal(p.errors.length, Math.floor((360 - delay) * CONFIG.net.snapshotRate / CONFIG.tickRate));
     assert.ok(Math.max(...p.errors) <= (delay ? 30 : 0));
   });
 }
@@ -109,20 +109,23 @@ test('only authoritative snapshots can hurt or defeat, and only finish sets resu
   assert.deepEqual(p.state.result, state.result);
 });
 
-test('queue feedback needs ten consecutive zero depths and fires just once', () => {
-  const p = createPredictor({ you: 0 });
-  const msg = snap(duel());
-  p.reset({ ...msg, q: 1 });
-  for (let i = 0; i < 2; i++) {
-    for (let j = 0; j < 9; j++) {
-      p.snapshot(msg);
+for (const [overrides, count] of [[{}, 20], [{ dryTime: 0.21 }, 13], [{ snapshotRate: 30 }, 10]]) {
+  test(`queue feedback fires once after ${count} consecutive zero depths`, () => {
+    const config = { ...CONFIG, net: { ...CONFIG.net, ...overrides } };
+    const p = createPredictor({ you: 0, config });
+    const msg = snap(duel());
+    p.reset({ ...msg, q: 1 });
+    for (const lastDepth of [1, 0, 0]) {
+      for (let n = 1; n < count; n++) {
+        p.snapshot(msg);
+        assert.equal(p.wantsExtraTick(), false, `early at snapshot ${n}`);
+      }
+      p.snapshot({ ...msg, q: lastDepth });
+      assert.equal(p.wantsExtraTick(), lastDepth === 0);
       assert.equal(p.wantsExtraTick(), false);
     }
-    p.snapshot({ ...msg, q: i === 0 ? 1 : 0 });
-    assert.equal(p.wantsExtraTick(), i === 1);
-    assert.equal(p.wantsExtraTick(), false);
-  }
-});
+  });
+}
 
 for (const you of [0, 1]) {
   test('K11 local roll agrees with the server at zero delay for seat ' + you, () => {

@@ -11,7 +11,7 @@ function deepFreeze(value) {
 }
 
 export const CONFIG = deepFreeze({
-  version: 3,
+  version: 4,
   tickRate: 60, // simulation ticks per second
 
   arena: {
@@ -87,10 +87,12 @@ export const CONFIG = deepFreeze({
     // online play (SPEC section 9)
     host: 'capyduel.com', // the game server a page opened from a file talks to; also the host of invite links
     codeLength: 5, // characters in an arena code
-    snapshotRate: 30, // snapshots per second
-    inputQueueTarget: 2, // frames kept after each consume
+    snapshotRate: 60, // snapshots per second (one after every tick)
+    inputBatch: 1, // input frames a client sends in one message
+    inputQueueTarget: 1, // frames kept after each consume
     inputQueueMax: 6, // hard cap of buffered input frames per player
     repeatMax: 12, // ticks the last frame is repeated when the queue is empty
+    dryTime: 0.33, // s the server's queue for a player stays empty before that client sends one extra frame
     extrapolationMax: 12, // ticks the client assumes the opponent keeps its last input
     snapDistance: 80, // wu: a larger correction is shown at once instead of being smoothed
     smoothTime: 0.1, // s over which a smaller correction is blended away
@@ -99,6 +101,13 @@ export const CONFIG = deepFreeze({
     idleTimeout: 150, // s of silence outside a fight before a connection is closed
     roomIdleTimeout: 900, // s an arena stays open without a fight
     queueTimeout: 180, // s a player may wait in the Quick Match queue
+    regionWait: 3, // s a Quick Match player waits for an opponent from their own region before taking any
+    // Cloudflare's placement regions, each with [latitude, longitude] of one city in it. A player belongs to the nearest.
+    regions: {
+      wnam: [37, -122], enam: [39, -77], weur: [50, 9], eeur: [50, 20], 'apac-ne': [36, 140], 'apac-se': [1, 104],
+      oc: [-34, 151], sam: [-23, -47], afr: [-26, 28], me: [25, 55],
+    },
+    regionHubs: ['wnam', 'enam', 'weur', 'eeur', 'apac-ne', 'apac-se', 'oc'], // the regions that host arenas today
     rateLimit: 120, // messages per second (token bucket refill)
     rateBurst: 600, // token bucket capacity
     maxMessageBytes: 512, // a larger message is refused

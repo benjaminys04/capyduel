@@ -9,6 +9,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { gameHead, siteFiles, title as gameTitle } from './site.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -32,6 +33,20 @@ function replaceOnce(html, marker, value) {
   const count = html.split(marker).length - 1;
   if (count !== 1) throw new Error(`template marker ${marker} must appear exactly once (found ${count})`);
   return html.replace(marker, () => value);
+}
+
+function compressPages(files) {
+  for (const name of ['index.html', 'about.html']) {
+    const bytes = Buffer.from(files[name]);
+    files[name + '.br'] = brotliCompressSync(bytes, {
+      params: {
+        [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
+        [constants.BROTLI_PARAM_QUALITY]: 11,
+        [constants.BROTLI_PARAM_SIZE_HINT]: bytes.length,
+      },
+    });
+    files[name + '.gz'] = gzipSync(bytes, { level: 9 });
+  }
 }
 
 // Only the canonical and the three site icons/manifest links may accompany the embedded assets.
@@ -133,6 +148,7 @@ export async function buildPage({
     const files = await siteFiles(CONFIG, html, fontFace + '\n' + css);
     await mkdir(abs(siteDir), { recursive: true });
     files['index.html'] = html;
+    compressPages(files);
     await Promise.all(Object.entries(files).map(([name, data]) => writeFile(path.join(abs(siteDir), name), data)));
   }
   // Optional extra copies for preview builds.

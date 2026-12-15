@@ -1,8 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
 import { CONFIG } from '../src/config.js';
-import { CLOSE, PATHS, makeCode, normalizeCode } from '../src/net/protocol.js';
+import { CLOSE, PATHS, normalizeCode } from '../src/net/protocol.js';
+import { freshRoom, roomStub } from './arenas.js';
 import { createRoom } from './room.js';
 import { createLobby } from './lobby.js';
+import { regionOf } from './region.js';
+import { createTicker } from './ticker.js';
 import { createSite } from './site.js';
 import hashes from '../dist/site.json';
 
@@ -14,26 +17,14 @@ function noRoom() {
   return new Response(null, { status: 101, webSocket: client });
 }
 
-function roomStub(env, code) {
-  return env.ROOM.get(env.ROOM.idFromName(code));
-}
-
-async function freshRoom(env, request) {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const code = makeCode();
-    const stub = roomStub(env, code);
-    const response = request
-      ? await stub.fetch(new Request(new URL('/open/' + code, request.url), request))
-      : await stub.fetch('https://' + CONFIG.net.host + '/reserve/' + code, { method: 'POST' });
-    if (response.status === 409) continue;
-    if (request) return response;
-    return response.ok ? code : null;
-  }
-  return request ? new Response('No arena available', { status: 503 }) : null;
-}
-
 export default createSite(hashes, (request, env, pathname) => {
-  if (pathname === PATHS.queue) return env.LOBBY.get(env.LOBBY.idFromName('lobby')).fetch(request);
+  if (pathname === PATHS.queue) {
+    // The lobby learns the player's region and nothing finer. The address is rebuilt, so a page cannot name one.
+    const url = new URL(PATHS.queue, request.url);
+    const region = regionOf(request.cf);
+    if (region) url.searchParams.set('region', region);
+    return env.LOBBY.get(env.LOBBY.idFromName('lobby')).fetch(new Request(url, request));
+  }
   if (pathname === PATHS.newRoom) return freshRoom(env, request);
   let code;
   try {
@@ -49,8 +40,7 @@ export default createSite(hashes, (request, env, pathname) => {
 class SocketHost extends DurableObject {
   sockets = new Map();
   nextId = 0;
-  period = null;
-  timer = null;
+  ticker = createTicker();
 
   send = (id, object) => {
     const socket = this.sockets.get(id);
@@ -79,34 +69,31 @@ class SocketHost extends DurableObject {
     this.schedule();
   }
 
-  accept() {
+  // A lobby's message or tick can start reservations: keep the object alive until they are dealt with.
+  settle(pending) {
+    if (pending) this.ctx.waitUntil(pending.finally(() => this.schedule()));
+    this.schedule();
+  }
+
+  accept(region) {
     const [client, server] = Object.values(new WebSocketPair());
     const id = ++this.nextId;
     server.accept();
     this.sockets.set(id, server);
     server.addEventListener('message', event => {
-      if (!this.sockets.has(id)) return;
-      const pending = this.game.message(id, event.data, Date.now());
-      if (pending) this.ctx.waitUntil(pending.finally(() => this.schedule()));
-      this.schedule();
+      if (this.sockets.has(id)) this.settle(this.game.message(id, event.data, Date.now()));
     });
     server.addEventListener('close', () => this.disconnected(id));
     server.addEventListener('error', () => this.disconnected(id));
-    this.game.connect(id, Date.now());
+    this.game.connect(id, Date.now(), region);
     this.schedule();
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  // The ticker aims every call at the 1/60 s grid, so a fight gets one simulation step per call (SPEC 9.3).
   schedule() {
     if (this.game?.closed) this.game = null;
-    const period = this.interval();
-    if (this.period === period) return;
-    if (this.timer !== null) clearInterval(this.timer);
-    this.period = period;
-    this.timer = period === null ? null : setInterval(() => {
-      this.game.tick(Date.now());
-      this.schedule();
-    }, period);
+    this.ticker.run(this.interval(), () => this.settle(this.game.tick(Date.now())));
   }
 }
 
@@ -135,8 +122,10 @@ export class Lobby extends SocketHost {
     return this.sockets.size ? 250 : null;
   }
 
-  fetch() {
-    this.game ??= createLobby({ send: this.send, close: this.close, openRoom: () => freshRoom(this.env) });
-    return this.accept();
+  fetch(request) {
+    this.game ??= createLobby({
+      send: this.send, close: this.close, openRoom: region => freshRoom(this.env, null, region),
+    });
+    return this.accept(new URL(request.url).searchParams.get('region'));
   }
 }

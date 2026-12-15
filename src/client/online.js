@@ -14,7 +14,7 @@ const reasons = {
   rateLimited: 'Too many messages. Please try again.', badMessage: 'Please reload the page.',
 };
 
-export function createOnline({ input, debug, show, banner, notify, inviteOrigin, openSocket = connect,
+export function createOnline({ input, debug, show, banner, notify, inviteOrigin, config = CONFIG, openSocket = connect,
   visible = () => document.visibilityState === 'visible', blocked = () => false, now = () => performance.now() }) {
   let socket, screen, invitation, inviteStatus, watching, joining, profile, kind;
   let room, you, paired, readySent, owed, friendLeft, lastError;
@@ -194,7 +194,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     timeLeft = msg.tl;
     q = msg.q;
     if (!predictor || resuming || !visible()) {
-      predictor ??= createPredictor({ you });
+      predictor ??= createPredictor({ you, config });
       predictor.reset(msg);
       animation = createAnimation(predictor.state, { you });
       resuming = false;
@@ -246,7 +246,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     const { s, packed } = predictor.tick(frame);
     batch ??= { t: 'in', s, f: [] };
     batch.f.push(packed);
-    if (flush || batch.f.length === 2 || frame.attack !== lastAttack || frame.roll !== lastRoll) {
+    if (flush || batch.f.length >= config.net.inputBatch || frame.attack !== lastAttack || frame.roll !== lastRoll) {
       socket.send(batch);
       batch = null;
     }
