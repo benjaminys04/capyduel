@@ -1341,6 +1341,7 @@ Measured both ways:
 
 - **In a model:** the real arena and the real predictor joined by a simulated network (`tests/server/latency.test.js`). The time from a client making an input frame to the server applying it, less the way there: 33.5, 34.8 and 35.8 ms with the old numbers at one-way delays of 10, 20 and 35 ms; 22.4, 20.9 and 21.4 ms now. The prediction limits of N11 hold unchanged.
 - **In a browser:** two headless Chrome pages fighting on a local server, so with no network delay (`tools/press-latency.mjs`). From a mouse press on one page to the arrival, on that page, of the snapshot that says its swing began, 60 presses each: 52 ms on average before (median 53, longest 80), 31 ms now (median 31, longest 38).
+- **On the live site,** the same measure from one desk in California, about 45 presses a run: 116 ms in the one run before the change; 103, 106 and 82 ms in three runs after it. The network's share is the larger part of these and is not steady: the page's own ping was 50 and 63 ms in the two runs that recorded it, a new arena each time. The browser measure above is the clean one.
 
 **The price** is twice the messages: per player a fight now sends 60 input messages a second up (53 bytes each; before, 31 of 79 bytes) and 60 snapshots a second down (about 1.6 KB each before the connection compresses them; before, 30). Cloudflare counts the incoming ones (9.10). Both rates are config numbers.
 

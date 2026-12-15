@@ -74,6 +74,7 @@ try {
     if (await a.evaluate(() => Boolean(window.__capy.state().result))) break;
   }
   const log = await a.evaluate(() => window.__lat);
+  const ping = await a.evaluate(() => window.__capy.net().rtt);
   const mine = log.swings.filter((swing) => swing.id === you);
   const waits = log.presses
     .map((press) => mine.find((swing) => swing.at > press)?.at - press)
@@ -82,6 +83,7 @@ try {
   const gaps = log.snaps.slice(1).map((at, i) => at - log.snaps[i]);
   console.log(JSON.stringify({
     base, presses: log.presses.length, measured: waits.length,
+    pingMs: ping, // the page's own round trip to the arena, as its corner shows it
     pressToAnswerMs: {
       mean: round(mean(waits)), median: round(waits[Math.floor(waits.length / 2)]),
       shortest: round(waits[0]), longest: round(waits.at(-1)),
