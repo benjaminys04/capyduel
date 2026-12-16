@@ -91,6 +91,7 @@ test('N8 lobby enforces queue first, version, shape, rate and reservation failur
 });
 
 const waitTicks = ticks(CONFIG.net.regionWait);
+const spotWaitMs = CONFIG.net.spotWait * 1000;
 
 function pendingRooms(config = CONFIG) {
   const rooms = [];
@@ -109,7 +110,7 @@ function pendingRooms(config = CONFIG) {
   return { ...h, rooms, enter };
 }
 
-test('same-region pairs reserve at once in queue order, including non-hubs and unknown regions', async () => {
+test('same-region pairs without tickets reserve at once, including non-hubs and unknown regions', async () => {
   const h = pendingRooms();
   const regions = [...Object.keys(CONFIG.net.regions), null];
   for (const region of regions) h.connect('later-' + region, region);
@@ -127,6 +128,141 @@ test('same-region pairs reserve at once in queue order, including non-hubs and u
   }
 });
 
+test('new pairs stay queued until either spot arrives, then reserve it immediately', async () => {
+  for (const region of ['weur', null]) {
+    for (const ticket of ['first', 'second']) {
+      const h = pendingRooms();
+      assert.equal(h.enter(0, region, 'first'), undefined);
+      assert.equal(h.enter(1, region, 'second'), undefined);
+      assert.equal(h.rooms.length, 0);
+      for (const id of [0, 1]) assert.deepEqual(h.all(id), [{ t: 'queued' }]);
+
+      const pending = h.game.spot(ticket, 'abc23');
+      assert.ok(pending instanceof Promise);
+      assert.deepEqual(h.rooms.map(room => room.args), [[region, 'ABC23']]);
+      let settled = false;
+      pending.then(() => { settled = true; });
+      await setImmediate();
+      assert.equal(settled, false);
+      h.rooms[0].resolve('DEF45');
+      await pending;
+      for (const id of [0, 1]) assert.deepEqual(h.last(id), { t: 'matched', code: 'DEF45' });
+    }
+  }
+});
+
+test('spot wait counts from the earliest connection even when it queues last', async () => {
+  const net = { ...CONFIG.net, spotWait: CONFIG.net.spotWait * 2 };
+  const h = pendingRooms({ ...CONFIG, net });
+  const start = spotWaitMs;
+  const deadline = start + net.spotWait * 1000;
+  h.tickAt(start);
+  h.connect(0, 'weur', 'older');
+  h.tickAt(start + spotWaitMs / 2);
+  h.enter(1, 'weur', 'newer');
+  h.message(0, queue);
+  assert.equal(h.rooms.length, 0);
+  assert.equal(h.game.tick(deadline - 1), undefined);
+  assert.equal(h.rooms.length, 0);
+  const pending = h.game.tick(deadline);
+  assert.deepEqual(h.rooms.map(room => room.args), [['weur', null]]);
+  h.rooms[0].resolve('ABC23');
+  await pending;
+  assert.deepEqual(h.closed.map(c => c.id), [1, 0]);
+});
+
+test('on equal connection times the earlier queue entry decides whether to wait', async () => {
+  const h = pendingRooms();
+  h.connect(0, 'weur', 'ticket');
+  h.enter(1, 'weur');
+  const pending = h.message(0, queue);
+  assert.deepEqual(h.rooms[0].args, ['weur', null]);
+  h.rooms[0].resolve('ABC23');
+  await pending;
+
+  const other = pendingRooms();
+  other.connect(0, 'weur');
+  other.enter(1, 'weur', 'ticket');
+  assert.equal(other.message(0, queue), undefined);
+  assert.equal(other.rooms.length, 0);
+});
+
+test('a newcomer does not restart the wait of a connection whose spot is overdue', async () => {
+  const h = pendingRooms();
+  h.enter(0, 'weur', 'older');
+  h.tickAt(spotWaitMs + 1);
+  const pending = h.enter(1, 'weur', 'newer');
+  assert.deepEqual(h.rooms[0].args, ['weur', null]);
+  h.rooms[0].resolve('ABC23');
+  await pending;
+});
+
+test('a zero or missing spot wait allows immediate pairing with tickets', async () => {
+  for (const spotWait of [0, undefined]) {
+    const h = pendingRooms({ ...CONFIG, net: { ...CONFIG.net, spotWait } });
+    h.enter(0, 'weur', 'first');
+    const pending = h.enter(1, 'weur', 'second');
+    assert.deepEqual(h.rooms[0].args, ['weur', null]);
+    h.rooms[0].resolve('ABC23');
+    await pending;
+  }
+});
+
+test('different regions pair at regionWait even with a longer spot wait', async () => {
+  const net = { ...CONFIG.net, spotWait: CONFIG.net.regionWait * 2 };
+  const h = pendingRooms({ ...CONFIG, net });
+  h.enter(0, 'wnam', 'first');
+  h.enter(1, 'weur', 'second');
+  const deadline = net.regionWait * 1000;
+  assert.equal(h.game.tick(deadline - 1), undefined);
+  const pending = h.game.tick(deadline);
+  assert.deepEqual(h.rooms[0].args, ['enam', null]);
+  h.rooms[0].resolve('ABC23');
+  await pending;
+});
+
+test('leaving during the spot wait leaves the other player queued for a later match', async () => {
+  const h = pendingRooms();
+  h.enter(0, 'weur', 'first');
+  h.enter(1, 'weur', 'second');
+  h.disconnect(0);
+  assert.equal(h.game.spot('first', 'ABC23'), undefined);
+  h.tickAt(spotWaitMs);
+  assert.equal(h.rooms.length, 0);
+  assert.deepEqual(h.all(1), [{ t: 'queued' }]);
+  const pending = h.enter(2, 'weur', 'third');
+  assert.deepEqual(h.rooms[0].args, ['weur', null]);
+  h.rooms[0].resolve('DEF45');
+  await pending;
+  assert.deepEqual(h.closed.map(c => c.id), [1, 2]);
+});
+
+test('queue timeout still applies while waiting for a spot', () => {
+  const net = { ...CONFIG.net, queueTimeout: CONFIG.net.spotWait / 2 };
+  const h = pendingRooms({ ...CONFIG, net });
+  h.enter(0, 'weur', 'first');
+  h.tickAt(spotWaitMs / 4);
+  h.enter(1, 'weur', 'second');
+  h.tickAt(net.queueTimeout * 1000);
+  assert.equal(h.rooms.length, 0);
+  checkError(h, 0, 'noMatch');
+  assert.deepEqual(h.all(1), [{ t: 'queued' }]);
+});
+
+test('three arrivals stay eligible in queue order during the spot wait', async () => {
+  for (const ticket of [null, 'second', 'third']) {
+    const h = pendingRooms();
+    for (const id of ['first', 'second', 'third']) h.enter(id, 'weur', id);
+    assert.equal(h.rooms.length, 0);
+    const pending = ticket ? h.game.spot(ticket, 'ABC23') : h.game.tick(spotWaitMs);
+    assert.deepEqual(h.rooms.map(room => room.args), [['weur', ticket ? 'ABC23' : null]]);
+    h.rooms[0].resolve('DEF45');
+    await pending;
+    assert.deepEqual(h.closed.map(c => c.id), ['first', ticket ?? 'second']);
+    assert.deepEqual(h.all(ticket === 'third' ? 'second' : 'third'), [{ t: 'queued' }]);
+  }
+});
+
 test('same-region pairs prefer the first spot in queue order, including locally', async () => {
   for (const [region, first, second, expected] of [
     ['weur', 'ABC23', 'DEF45', 'ABC23'],
@@ -137,7 +273,7 @@ test('same-region pairs prefer the first spot in queue order, including locally'
     const h = pendingRooms();
     h.connect(0, region, 'second');
     h.enter(1, region, 'first');
-    h.advance();
+    h.tickAt(first || second ? spotWaitMs / 2 : spotWaitMs);
     if (second) h.game.spot('second', second);
     if (first) h.game.spot('first', first);
     const pending = h.message(0, queue);
@@ -184,6 +320,7 @@ test('unknown and departed tickets cannot give a spot to a replacement connectio
   for (const ticket of ['old', 'unknown', undefined]) {
     assert.equal(h.game.spot(ticket, 'DEF45'), undefined);
   }
+  h.tickAt(spotWaitMs);
   const pending = h.enter(1, 'weur');
   assert.deepEqual(h.rooms[0].args, ['weur', null]);
   h.rooms[0].resolve('GHJ67');
@@ -197,6 +334,7 @@ test('duplicate tickets give the spot only to the first connection found', async
   h.game.spot('shared', 'ABC23');
   h.game.spot('shared', 'DEF45');
   h.message(0, queue);
+  h.tickAt(spotWaitMs);
   const first = h.enter(2, 'weur');
   const second = h.enter(3, 'wnam');
   assert.deepEqual(h.rooms.map(room => room.args), [['weur', 'ABC23'], ['wnam', null]]);
@@ -205,15 +343,21 @@ test('duplicate tickets give the spot only to the first connection found', async
   await Promise.all([first, second]);
 });
 
-test('a spot arriving between ticks does not start an eligible cross-region match', async () => {
+test('only an accepted spot starts a pass between ticks using the last lobby time', async () => {
   const h = pendingRooms();
   h.enter(0, 'wnam', 'waiting');
-  h.enter(1, 'weur');
+  h.enter(1, 'weur', 'other');
+  assert.equal(h.game.spot('other', 'DEF45'), undefined);
   const deadline = CONFIG.net.regionWait * 1000;
   h.game.message(0, JSON.stringify({ t: 'ping', c: deadline }), deadline);
-  assert.equal(h.game.spot('waiting', 'ABC23'), undefined);
+  for (const [ticket, code] of [
+    ['unknown', 'ABC23'], ['other', 'ABC23'], ['waiting', 'invalid'], ['waiting', undefined],
+  ]) {
+    assert.equal(h.game.spot(ticket, code), undefined);
+  }
   assert.equal(h.rooms.length, 0);
-  const pending = h.game.tick(deadline);
+  const pending = h.game.spot('waiting', 'ABC23');
+  assert.ok(pending instanceof Promise);
   assert.deepEqual(h.rooms[0].args, ['enam', null]);
   h.rooms[0].resolve('DEF45');
   await pending;
@@ -222,6 +366,7 @@ test('a spot arriving between ticks does not start an eligible cross-region matc
 test('a spot arriving during a reservation applies only to the next pairing', async () => {
   const h = pendingRooms();
   h.enter(0, 'weur', 'held');
+  h.tickAt(spotWaitMs);
   const pending = h.enter(1, 'weur');
   assert.equal(h.game.spot('held', 'ABC23'), undefined);
   assert.deepEqual(h.rooms.map(room => room.args), [['weur', null]]);
@@ -239,6 +384,7 @@ test('the lobby discards invalid spots and normalizes codes using the configured
     const h = pendingRooms();
     h.enter(0, 'wnam', 'first');
     h.game.spot('first', spot);
+    h.tickAt(spotWaitMs);
     const pending = h.enter(1, 'wnam');
     assert.deepEqual(h.rooms[0].args, ['wnam', spot === 'abc23' ? 'ABC23' : null]);
     h.rooms[0].resolve('DEF45');

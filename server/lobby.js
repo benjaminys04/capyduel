@@ -24,8 +24,11 @@ export function createLobby({ config = CONFIG, send, close, openRoom }) {
     if (typeof ticket !== 'string') return;
     for (const connection of connections.values()) {
       if (connection.ticket !== ticket) continue;
-      if (connection.spot === null) connection.spot = normalizeCode(code, config);
-      return;
+      if (connection.spot !== null) return;
+      const normalized = normalizeCode(code, config);
+      if (normalized === null) return;
+      connection.spot = normalized;
+      return match();
     }
   }
 
@@ -88,15 +91,29 @@ export function createLobby({ config = CONFIG, send, close, openRoom }) {
     }
   }
 
+  function queuePosition(a, b) {
+    return a.queuedAt - b.queuedAt || a.order - b.order;
+  }
+
+  function waitForSpot(first, second) {
+    if (first.region !== second.region || first.spot || second.spot) return false;
+    const earlier = first.connectedAt <= second.connectedAt ? first : second;
+    const wait = config.net.spotWait;
+    return earlier.ticket !== null && wait > 0 && !timedOut(clock, earlier.connectedAt, wait * 1000);
+  }
+
   function match() {
     if (waiting.size < 2) return;
     // Restored players keep their queue order even if several queued in the same millisecond.
-    const line = [...waiting].sort((a, b) => a.queuedAt - b.queuedAt || a.order - b.order);
+    const line = [...waiting].sort(queuePosition);
     const pending = [];
-    for (const first of line) {
-      if (!waiting.has(first)) continue;
-      const second = opponent(first, line);
-      if (!second) continue;
+    for (const player of line) {
+      if (!waiting.has(player)) continue;
+      const other = opponent(player, line);
+      if (!other) continue;
+      // A player skipped for a spot can still be a later player's opponent.
+      const [first, second] = queuePosition(player, other) < 0 ? [player, other] : [other, player];
+      if (waitForSpot(first, second)) continue;
       waiting.delete(first);
       waiting.delete(second);
       pending.push(reserve(first, second));

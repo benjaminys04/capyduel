@@ -103,6 +103,7 @@ export const CONFIG = deepFreeze({
     roomIdleTimeout: 900, // s an arena stays open without a fight
     queueTimeout: 180, // s a player may wait in the Quick Match queue
     regionWait: 3, // s a Quick Match player waits for an opponent from their own region before taking any
+    spotWait: 0.6, // s a pair of one region waits for the spot of the player who connected first
     // Cloudflare's placement regions, each with [latitude, longitude] of one city in it. A player belongs to the nearest.
     regions: {
       wnam: [37, -122], enam: [39, -77], weur: [50, 9], eeur: [50, 20], 'apac-ne': [36, 140], 'apac-se': [1, 104],

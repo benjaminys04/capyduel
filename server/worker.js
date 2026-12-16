@@ -136,8 +136,9 @@ export class Lobby extends SocketHost {
     const url = new URL(request.url);
     const [, action, ticket, code] = url.pathname.split('/');
     // The Worker's word on where an arena for the player with this ticket would run best (SPEC 9.8).
+    // A pair may have been waiting for it.
     if (action === 'spot') {
-      if (request.method === 'POST') this.game?.spot(ticket, code);
+      if (request.method === 'POST' && this.game) this.settle(this.game.spot(ticket, code));
       return new Response(null, { status: 204 });
     }
     this.game ??= createLobby({

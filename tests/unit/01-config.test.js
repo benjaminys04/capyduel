@@ -65,7 +65,7 @@ const SPEC_CONFIG = {
     idleTimeout: 150,
     roomIdleTimeout: 900,
     queueTimeout: 180,
-    regionWait: 3,
+    regionWait: 3, spotWait: 0.6,
     regions: {
       wnam: [37, -122], enam: [39, -77], weur: [50, 9], eeur: [50, 20], 'apac-ne': [36, 140], 'apac-se': [1, 104],
       oc: [-34, 151], sam: [-23, -47], afr: [-26, 28], me: [25, 55],
