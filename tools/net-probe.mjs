@@ -265,8 +265,12 @@ async function fight() {
       gapsOver: { '25 ms': gaps.filter(gap => gap > 25).length, '34 ms': gaps.filter(gap => gap > 34).length,
         '50 ms': gaps.filter(gap => gap > 50).length, '100 ms': gaps.filter(gap => gap > 100).length },
       // Every wait of more than 60 ms for a snapshot, with the slowest ping of the idle arena sent during that wait.
-      stalls: during.slice(1).map((snap, i) => ({ from: during[i].at, to: snap.at })).filter(gap => gap.to - gap.from > 60)
+      // A stall that both players report after the same tick is the server's or the shared way; one alone is that
+      // player's connection.
+      stalls: during.slice(1).map((snap, i) => ({ from: during[i].at, to: snap.at, tick: during[i].k }))
+        .filter(gap => gap.to - gap.from > 60)
         .map(gap => ({
+          afterTick: gap.tick,
           gapMs: round(gap.to - gap.from),
           idleArenaPingMs: round(Math.max(0, ...control.filter(c => c.sent >= gap.from - 100 && c.sent <= gap.to).map(c => c.ms))),
         })),
