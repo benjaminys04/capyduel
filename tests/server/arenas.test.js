@@ -174,10 +174,10 @@ function clock() {
 }
 
 function startCandidates(mode, {
-  count = 2, draws = codes, region, timeout = CONFIG.net.probeTimeout, timer = clock(),
+  count = 2, draws = codes, region, timeout = CONFIG.net.probeTimeout, probeNear, timer = clock(),
   get = () => {}, probe = () => new Response(null, { status: 204 }), open = () => new Response('opened'),
 } = {}) {
-  const net = { ...CONFIG.net, host: 'probe.example', arenaCandidates: count, probeTimeout: timeout };
+  const net = { ...CONFIG.net, host: 'probe.example', arenaCandidates: count, probeTimeout: timeout, probeNear };
   const request = new Request('https://example.org/api/room/new?extra=1', {
     headers: { Upgrade: 'websocket', Origin: 'https://example.org' },
   });
@@ -232,6 +232,83 @@ function checkFourCandidates(run) {
     }
   }
 }
+
+for (const mode of ['friend', 'spot']) {
+  test(`${mode} finishes at the near threshold while two objects are still being created`, async () => {
+    const timer = clock();
+    const response = new Response('opened');
+    const run = startCandidates(mode, {
+      count: 4, timer, timeout: 0.1, probeNear: 0.006,
+      probe: timedProbes(timer, [1, 10, 40, 50], [8, 6, 1, 1]), open: () => response,
+    });
+    let result;
+    run.result.then(value => { result = value; });
+    await timer.advanceTo(15);
+    assert.equal(result, undefined);
+    assert.deepEqual(run.opens, []);
+    await timer.advanceTo(16);
+    assert.equal(result, mode === 'spot' ? codes[1] : response);
+    const probes = [...codes.slice(0, 4), codes[0], codes[1]];
+    assert.deepEqual(run.probes.map(p => p.code), probes);
+    assert.deepEqual(run.opens.map(o => [o.code, o.at]), mode === 'spot' ? [] : [[codes[1], 16]]);
+    await timer.advanceTo(60);
+    assert.deepEqual(run.probes.map(p => p.code), probes);
+    assert.equal(run.opens.length, mode === 'spot' ? 0 : 1);
+  });
+}
+
+test('a near candidate taken at opening falls back to the slower candidate already done', async () => {
+  const timer = clock();
+  const run = startFriend({
+    count: 4, timer, timeout: 0.1, probeNear: 0.006,
+    probe: timedProbes(timer, [1, 10, 40, 50], [8, 5, 1, 1]),
+    open: code => new Response(null, { status: code === codes[1] ? 409 : 200 }),
+  });
+  await timer.advanceTo(15);
+  assert.deepEqual(run.opens.map(o => [o.code, o.at]), [[codes[1], 15], [codes[0], 15]]);
+  assert.equal((await run.result).status, 200);
+});
+
+for (const [reason, probeNear, time] of [
+  ['one millisecond above the threshold', 0.006, 7],
+  ['zero milliseconds with no threshold', undefined, 0],
+]) {
+  test(`a probe taking ${reason} waits for the other candidate`, async () => {
+    const timer = clock();
+    const run = startFriend({
+      timer, timeout: 0.1, probeNear, probe: timedProbes(timer, [1, 20], [time, 1]),
+    });
+    await timer.advanceTo(20);
+    assert.deepEqual(run.opens, []);
+    await timer.advanceTo(21);
+    assert.deepEqual(run.opens.map(o => [o.code, o.at]), [[time === 0 ? codes[0] : codes[1], 21]]);
+    await run.result;
+  });
+}
+
+test('a pending probe can reject after a near answer without an unhandled rejection', async () => {
+  const timer = clock();
+  let failed = false;
+  const run = startFriend({
+    timer, timeout: 0.1, probeNear: 0.006,
+    async probe(code, round) {
+      if (round === 2 && code === codes[0]) {
+        await timer.delay(20);
+        failed = true;
+        throw new Error('late probe failure');
+      }
+      return new Response(null, { status: 204 });
+    },
+  });
+  await timer.advanceTo(0);
+  assert.deepEqual(run.opens.map(o => o.code), [codes[1]]);
+  await run.result;
+  assert.equal(failed, false);
+  await timer.advanceTo(20);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(failed, true);
+  assert.deepEqual(run.opens.map(o => o.code), [codes[1]]);
+});
 
 test('findSpot breaks second-probe ties in draw order without opening or reserving anything', async () => {
   const timer = clock();

@@ -10,13 +10,23 @@ export function createLobby({ config = CONFIG, send, close, openRoom }) {
   // A reservation may finish after several more messages or ticks.
   let clock = 0;
 
-  function connect(id, now, region, spot) {
+  function connect(id, now, region, ticket) {
     clock = now;
     connections.set(id, {
       id, receive: createReceiver(config, 'lobby', now), connectedAt: now,
       region: isRegion(region, config) ? region : null,
-      spot: normalizeCode(spot, config),
+      ticket: typeof ticket === 'string' && ticket.length >= 1 && ticket.length <= 64 ? ticket : null,
+      spot: null,
     });
+  }
+
+  function spot(ticket, code) {
+    if (typeof ticket !== 'string') return;
+    for (const connection of connections.values()) {
+      if (connection.ticket !== ticket) continue;
+      if (connection.spot === null) connection.spot = normalizeCode(code, config);
+      return;
+    }
   }
 
   function disconnect(id, now = clock) {
@@ -125,5 +135,5 @@ export function createLobby({ config = CONFIG, send, close, openRoom }) {
     return match();
   }
 
-  return { connect, message, disconnect, tick };
+  return { connect, spot, message, disconnect, tick };
 }

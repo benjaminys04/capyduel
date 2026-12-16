@@ -23,22 +23,28 @@ async function nearestRooms(env, region, drawCode, net, now = Date.now, sleep = 
   const codes = new Set();
   for (let i = 0; i < net.arenaCandidates; i++) codes.add(drawCode());
   const candidates = Array.from(codes, code => ({ code }));
-  let expired = false;
-  const deadline = sleep(net.probeTimeout * 1000).then(() => { expired = true; });
+  const cutoff = Promise.withResolvers();
+  let finished = false;
+  function finish() {
+    finished = true;
+    cutoff.resolve();
+  }
+  sleep(net.probeTimeout * 1000).then(finish, cutoff.reject);
 
   async function probe(candidate) {
     const stub = roomStub(env, candidate.code, region);
     const url = 'https://' + net.host + '/probe/' + candidate.code;
     // The first request creates the object. Only the second measures the route.
-    if ((await stub.fetch(url)).status !== 204 || expired) return;
+    if ((await stub.fetch(url)).status !== 204 || finished) return;
     const start = now();
-    if ((await stub.fetch(url)).status !== 204 || expired) return;
+    if ((await stub.fetch(url)).status !== 204 || finished) return;
     candidate.time = now() - start;
     candidate.stub = stub;
+    if (net.probeNear !== undefined && candidate.time <= net.probeNear * 1000) finish();
   }
 
-  // Keep observing failures even after the deadline. Stable sort breaks ties in draw order.
-  await Promise.race([Promise.allSettled(candidates.map(probe)), deadline]);
+  // Observe late failures even after a near answer or timeout. Stable sort breaks ties in draw order.
+  await Promise.race([Promise.allSettled(candidates.map(probe)), cutoff.promise]);
   return candidates.filter(candidate => candidate.stub).sort((a, b) => a.time - b.time);
 }
 

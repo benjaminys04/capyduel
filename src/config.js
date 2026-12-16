@@ -111,6 +111,7 @@ export const CONFIG = deepFreeze({
     regionHubs: ['wnam', 'enam', 'weur', 'eeur', 'apac-ne', 'apac-se', 'oc'], // the regions that host arenas today
     arenaCandidates: 4, // objects tried for a new arena (a friend arena, a queued player's spot); the nearest is kept
     probeTimeout: 0.5, // s that choice waits for a slow candidate
+    probeNear: 0.004, // s: a candidate that answers this soon is in the caller's own data center and ends the choice
     rateLimit: 120, // messages per second (token bucket refill)
     rateBurst: 600, // token bucket capacity
     maxMessageBytes: 512, // a larger message is refused

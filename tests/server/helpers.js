@@ -20,9 +20,9 @@ export function host({ config = CONFIG, kind = 'friend', openRoom } = {}) {
     : createRoom({ config, kind, code: 'ABC23', send, close, random: () => 0.0042 });
   game.tick(now());
 
-  function connect(id, region, spot) {
+  function connect(id, region, ticket) {
     sent.set(id, []);
-    game.connect(id, now(), region, spot);
+    game.connect(id, now(), region, ticket);
   }
 
   function message(id, msg) {

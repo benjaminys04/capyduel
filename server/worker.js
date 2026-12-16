@@ -17,16 +17,20 @@ function noRoom() {
   return new Response(null, { status: 101, webSocket: client });
 }
 
-export default createSite(hashes, async (request, env, pathname) => {
+export default createSite(hashes, (request, env, pathname, ctx) => {
   if (pathname === PATHS.queue) {
-    // The lobby learns the player's region and a spot for an arena near the player (SPEC 9.8), and nothing finer.
-    // The address is rebuilt, so a page cannot name either.
+    // The lobby learns the player's region and, a moment later, a spot for an arena near the player (SPEC 9.8):
+    // nothing finer. The address is rebuilt, so a page cannot name a region, a ticket or a spot.
     const url = new URL(PATHS.queue, request.url);
     const region = regionOf(request.cf);
     if (region) url.searchParams.set('region', region);
-    const spot = await findSpot(env);
-    if (spot) url.searchParams.set('spot', spot);
-    return env.LOBBY.get(env.LOBBY.idFromName('lobby')).fetch(new Request(url, request));
+    const ticket = crypto.randomUUID();
+    url.searchParams.set('ticket', ticket);
+    const lobby = env.LOBBY.get(env.LOBBY.idFromName('lobby'));
+    // The search runs beside the connection, so that joining the queue does not wait for it.
+    ctx.waitUntil(findSpot(env).then(spot => spot
+      && lobby.fetch('https://' + CONFIG.net.host + '/spot/' + ticket + '/' + spot, { method: 'POST' })).catch(() => {}));
+    return lobby.fetch(new Request(url, request));
   }
   if (pathname === PATHS.newRoom) return freshRoom(env, request);
   let code;
@@ -78,7 +82,7 @@ class SocketHost extends DurableObject {
     this.schedule();
   }
 
-  // details: what the game's connect takes after the id and the time (the lobby: region and spot).
+  // details: what the game's connect takes after the id and the time (the lobby: region and ticket).
   accept(...details) {
     const [client, server] = Object.values(new WebSocketPair());
     const id = ++this.nextId;
@@ -129,11 +133,17 @@ export class Lobby extends SocketHost {
   }
 
   fetch(request) {
+    const url = new URL(request.url);
+    const [, action, ticket, code] = url.pathname.split('/');
+    // The Worker's word on where an arena for the player with this ticket would run best (SPEC 9.8).
+    if (action === 'spot') {
+      if (request.method === 'POST') this.game?.spot(ticket, code);
+      return new Response(null, { status: 204 });
+    }
     this.game ??= createLobby({
       send: this.send, close: this.close,
       openRoom: (region, spot) => freshRoom(this.env, null, region, undefined, { spot }),
     });
-    const query = new URL(request.url).searchParams;
-    return this.accept(query.get('region'), query.get('spot'));
+    return this.accept(url.searchParams.get('region'), url.searchParams.get('ticket'));
   }
 }

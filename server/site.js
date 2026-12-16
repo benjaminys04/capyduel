@@ -111,7 +111,7 @@ async function page(request, env, url, hashes) {
   } });
 }
 
-async function route(request, env, url, real, hashes, socket) {
+async function route(request, env, url, real, hashes, socket, ctx) {
   const path = url.pathname;
   const upgrade = request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
   // One address per page, reached in one hop: https, no www, and the canonical spelling of the path.
@@ -130,7 +130,7 @@ async function route(request, env, url, real, hashes, socket) {
     if (request.method !== 'GET' || !upgrade) return new Response('WebSocket required', { status: 426 });
     if (!allowedOrigin(request.headers.get('Origin'))) return new Response('Forbidden', { status: 403 });
     if (await rateLimited(request, env, path)) return new Response('Too many requests', { status: 429 });
-    return socket(request, env, path);
+    return socket(request, env, path, ctx);
   }
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
@@ -143,10 +143,10 @@ async function route(request, env, url, real, hashes, socket) {
 
 export function createSite(hashes, socket) {
   return {
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
       const url = new URL(request.url);
       const real = url.hostname === CONFIG.net.host || url.hostname === 'www.' + CONFIG.net.host;
-      const result = await route(request, env, url, real, hashes, socket);
+      const result = await route(request, env, url, real, hashes, socket, ctx);
       // An upstream upgrade has immutable headers. Preserve the WebSocket in the response init.
       const response = request.method === 'HEAD' || result.webSocket
         ? new Response(null, result) : result;

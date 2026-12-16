@@ -72,7 +72,7 @@ const SPEC_CONFIG = {
     },
     regionHubs: ['wnam', 'enam', 'weur', 'eeur', 'apac-ne', 'apac-se', 'oc'],
     arenaCandidates: 4,
-    probeTimeout: 0.5,
+    probeTimeout: 0.5, probeNear: 0.004,
     rateLimit: 120,
     rateBurst: 600,
     maxMessageBytes: 512,
