@@ -90,6 +90,7 @@ export const CONFIG = deepFreeze({
     snapshotRate: 60, // snapshots per second (one after every tick)
     inputBatch: 1, // input frames a client sends in one message
     inputQueueTarget: 1, // frames kept after each consume
+    pressAhead: true, // a press takes effect on the server's next tick, ahead of the frames queued before it
     inputQueueMax: 6, // hard cap of buffered input frames per player
     repeatMax: 12, // ticks the last frame is repeated when the queue is empty
     dryTime: 0.33, // s the server's queue for a player stays empty before that client sends one extra frame
@@ -108,6 +109,8 @@ export const CONFIG = deepFreeze({
       oc: [-34, 151], sam: [-23, -47], afr: [-26, 28], me: [25, 55],
     },
     regionHubs: ['wnam', 'enam', 'weur', 'eeur', 'apac-ne', 'apac-se', 'oc'], // the regions that host arenas today
+    arenaCandidates: 4, // objects tried for a new arena (a friend arena, a queued player's spot); the nearest is kept
+    probeTimeout: 0.5, // s that choice waits for a slow candidate
     rateLimit: 120, // messages per second (token bucket refill)
     rateBurst: 600, // token bucket capacity
     maxMessageBytes: 512, // a larger message is refused

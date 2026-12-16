@@ -37,18 +37,85 @@ function samples(delay, net, seed) {
 
 function measure(delay, net) {
   const waits = [1, 2, 3].flatMap(seed => samples(delay, net, seed));
-  return waits.reduce((a, b) => a + b, 0) / waits.length / tick;
+  return meanTicks(waits);
+}
+
+const meanTicks = waits => waits.reduce((a, b) => a + b, 0) / waits.length / tick;
+const format = n => `${n.toFixed(3)} ticks (${(n * tick).toFixed(2)} ms)`;
+const buttons = [['attack', 3], ['roll', 4]];
+
+function pressSamples(delay, net, seed) {
+  const config = { ...CONFIG, net, duel: { ...CONFIG.duel, timeLimit: 60 } };
+  const waits = { attack: [], roll: [] };
+  const pending = [{}, {}];
+  const last = [null, null];
+  const { clients } = play({
+    config, delay, jitter: 4, displayJitter: 0.4, classes: ['knight', 'barbarian'], seed,
+    trace(c, frame, now) {
+      Object.assign(frame, {
+        moveX: 0, moveY: 0, aim: Math.atan(c.ticks),
+        attack: c.ticks % 37 === 5, roll: c.ticks % 191 === 100,
+      });
+      for (const [key] of buttons) {
+        if (!frame[key]) continue;
+        // Taps of one button are far apart. Require its edge before the next tap can take its place.
+        assert.ok(!pending[c.id][key], `seed ${seed}, client ${c.id} missed ${key}`);
+        pending[c.id][key] = { created: now };
+      }
+    },
+    onInput(id, batch, wire) {
+      for (const packed of batch.f) {
+        for (const [key, bit] of buttons) {
+          if (packed[bit]) pending[id][key].wire = wire;
+        }
+      }
+    },
+    onSnapshot(c, snap, now) {
+      const frame = snap.in[c.seat];
+      for (const [key, bit] of buttons) {
+        if (!frame?.[bit] || last[c.id]?.[bit]) continue;
+        const tap = pending[c.id][key];
+        const context = `seed ${seed}, client ${c.id}, tick ${snap.k}, ${key}`;
+        assert.ok(tap && tap.created + tap.wire <= now + 1e-9, `unexpected rising edge: ${context}`);
+        pending[c.id][key] = null;
+        if (!snap.cd) waits[key].push(now - tap.created - tap.wire);
+      }
+      last[c.id] = frame;
+    },
+  });
+  for (const c of clients) {
+    assert.ok(c.ended && c.fightAt !== null);
+    if (!net.pressAhead) continue;
+    for (const [key] of buttons) {
+      assert.ok(!pending[c.id][key], `seed ${seed}, client ${c.id} lost ${key}`);
+    }
+  }
+  return waits;
 }
 
 for (const delay of [10, 20, 35]) {
   test(`input wait beyond ${delay} ms one way plus jitter`, t => {
     const old = measure(delay, previous);
     const current = measure(delay, CONFIG.net);
-    const format = n => `${n.toFixed(3)} ticks (${(n * tick).toFixed(2)} ms)`;
     t.diagnostic(`old ${format(old)}, new ${format(current)}`);
     assert.ok(current <= 1.5, format(current));
     assert.ok(old >= 1.9, format(old));
     assert.ok(old - current >= 0.5, format(old - current));
+  });
+
+  test(`press wait and one rising edge per tap at ${delay} ms one way plus jitter`, t => {
+    const run = net => [1, 2, 3].map(seed => pressSamples(delay, net, seed));
+    const off = run({ ...CONFIG.net, pressAhead: false });
+    const on = run(CONFIG.net);
+    for (const [key] of buttons) {
+      const before = meanTicks(off.flatMap(w => w[key]));
+      const waits = on.flatMap(w => w[key]);
+      const after = meanTicks(waits);
+      t.diagnostic(`${key} (${waits.length} taps): off ${format(before)}, on ${format(after)}`);
+      assert.ok(after <= 0.8, `${key} on ${format(after)}`);
+      assert.ok(before >= 1.1, `${key} off ${format(before)}`);
+      assert.ok(before - after >= 0.5, `${key} saved ${format(before - after)}`);
+    }
   });
 }
 

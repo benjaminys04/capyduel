@@ -88,9 +88,25 @@ function createInputQueue(net) {
     });
   }
 
+  function queuedPress(head, key) {
+    if (head[key] || previous?.[key]) return;
+    const index = frames.findIndex(item => item.frame[key]);
+    if (index !== -1) return { index, aim: frames[index].frame.aim };
+  }
+
+  function bringForward(head, key, { index, aim }) {
+    head[key] = true;
+    head.aim = aim;
+    for (let i = 0; i < index; i++) {
+      frames[i].frame[key] = true;
+      frames[i].frame.aim = aim;
+    }
+  }
+
   function consume() {
     if (!frames.length) {
-      if (!previous || repeats >= net.repeatMax) return null;
+      if (repeats >= net.repeatMax) previous = null;
+      if (!previous) return null;
       repeats++;
       return previous;
     }
@@ -99,6 +115,13 @@ function createInputQueue(net) {
     if (attackPending) frame.attack = true;
     if (rollPending) frame.roll = true;
     attackPending = rollPending = false;
+    if (net.pressAhead && frames.length) {
+      // Read both aims before a later attack can overwrite the roll's aim. Roll wins on the overlap.
+      const attack = queuedPress(frame, 'attack');
+      const roll = queuedPress(frame, 'roll');
+      if (attack) bringForward(frame, 'attack', attack);
+      if (roll) bringForward(frame, 'roll', roll);
+    }
     previous = frame;
     repeats = 0;
     // Trimming after consumption carries a discarded tap into the *next* tick.

@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../../src/config.js';
-import { ticks } from '../../src/core/sim.js';
 import { CLOSE } from '../../src/net/protocol.js';
 import { host, queue, ready, versions } from './helpers.js';
 
@@ -113,10 +112,10 @@ test('N7 size before rate before parse, bucket refills per connection', () => {
   }
 });
 
-function live() {
+function live(net = {}) {
   const config = structuredClone(CONFIG);
   config.duel.countdown = 0;
-  config.net.snapshotRate = config.tickRate;
+  Object.assign(config.net, { snapshotRate: config.tickRate }, net);
   const h = host({ config });
   h.start();
   return h;
@@ -139,22 +138,128 @@ test('N9 burst cap, post-consume trim, duplicate frames, per-seat ack and q', ()
   assert.deepEqual(h.events(), []);
 });
 
-for (const overflow of [true, false]) {
-  test(`N9 discarded attack retained on ${overflow ? 'arrival overflow' : 'post-consume trim'}`, () => {
+function applied(h) {
+  return h.all(0, 'snap').slice(1).map(s => s.in[0]);
+}
+
+const roll = [0, 0, 0, 0, 1];
+for (const [key, bit, down, type] of [['attack', 3, tap, 'swing'], ['roll', 4, roll, 'roll']]) {
+  const bits = h => applied(h).map(frame => frame?.[bit]);
+  const event = (tick, angle = 0) => ({ type, tick, id: 0, angle });
+
+  test(`N9 queued ${key} starts on the first tick without advancing movement`, () => {
     const h = live();
-    if (overflow) {
-      h.input(0, 1, tap, still, still, still);
-      h.input(0, 5, still, still, still);
-    } else {
-      h.input(0, 1, still, tap, still, still);
-    }
+    h.input(0, 1, [1, 0, 0, 0, 0], down);
+    h.advance(2);
+    assert.deepEqual(bits(h), [1, 1]);
+    assert.deepEqual(applied(h).map(f => f[0]), [1, 0]);
+    assert.deepEqual(h.events(), [event(1)]);
+  });
+
+  test(`N9 ${key} brings the first press aim through every earlier frame`, () => {
+    const h = live({ inputQueueTarget: 2 });
+    const press = [...down];
+    press[2] = 1.5;
+    h.input(0, 1, still, [0, 0, -1, 0, 0], press);
+    h.advance(3);
+    assert.deepEqual(applied(h), [press, press, press]);
+    assert.deepEqual(h.events(), [event(1, press[2])]);
+  });
+
+  test(`N9 ${key} already at the head keeps its own aim`, () => {
+    const h = live();
+    const held = [...down];
+    held[2] = -1;
+    h.input(0, 1, down, held);
+    h.advance(2);
+    assert.deepEqual(applied(h), [down, held]);
+    assert.deepEqual(h.events(), [event(1)]);
+  });
+
+  test(`N9 a deep ${key} tap stays down until the queued release`, () => {
+    const h = live({ inputQueueTarget: 3 });
+    h.input(0, 1, still, still, down, still);
+    h.advance(4);
+    assert.deepEqual(bits(h), [1, 1, 1, 0]);
+    assert.deepEqual(h.events(), [event(1)]);
+  });
+
+  for (const empty of [0, CONFIG.net.repeatMax, CONFIG.net.repeatMax + 1]) {
+    test(`N9 ${key} release and re-press after ${empty} empty ticks`, () => {
+      const h = live();
+      h.input(0, 1, down);
+      h.advance(1 + empty);
+      const expired = empty > CONFIG.net.repeatMax;
+      assert.deepEqual(h.last(0).in[0], expired ? null : down);
+      h.input(0, 2, still, down);
+      h.advance(2);
+      assert.deepEqual(bits(h).slice(-2), expired ? [1, 1] : [0, 1]);
+      assert.ok(h.last(0).f[0][key === 'attack' ? 'bufferLeft' : 'rollBufferLeft'] > 0);
+    });
+  }
+
+  for (const pressAhead of [false, undefined]) {
+    test(`N9 queued ${key} waits its turn with pressAhead ${pressAhead}`, () => {
+      const h = live({ pressAhead });
+      h.input(0, 1, still, down);
+      h.advance(2);
+      assert.deepEqual(bits(h), [0, 1]);
+      assert.deepEqual(h.events(), [event(2)]);
+    });
+  }
+
+  test(`N9 discarded ${key} retained on arrival overflow`, () => {
+    const h = live();
+    h.input(0, 1, down, still, still, still);
+    h.input(0, 5, still, still, still);
     h.advance(2);
     h.input(0, 8, still);
     h.advance();
-    assert.deepEqual(h.all(0, 'snap').slice(1).map(s => s.in[0][3]), overflow ? [1, 0, 0] : [0, 1, 0]);
-    assert.deepEqual(h.events(), [{ type: 'swing', tick: overflow ? 1 : 2, id: 0, angle: 0 }]);
+    assert.deepEqual(bits(h), [1, 0, 0]);
+    assert.deepEqual(h.events(), [event(1)]);
   });
+
+  test(`N9 carried ${key} is applied before looking for a later press`, () => {
+    const h = live({ inputQueueMax: 2 });
+    const later = [...down];
+    later[2] = 1;
+    h.input(0, 1, down, still, later);
+    h.advance(2);
+    assert.deepEqual(applied(h), [down, later]);
+    assert.deepEqual(h.events(), [event(1)]);
+  });
+
+  for (const pressAhead of [true, false]) {
+    test(`N9 discarded ${key} retained on post-consume trim${pressAhead ? '' : ' with pressAhead off'}`, () => {
+      const h = live({ pressAhead });
+      h.input(0, 1, still, down, still, still);
+      h.advance(2);
+      h.input(0, 8, still);
+      h.advance();
+      // The tap reaches tick 1 before trimming. Trimming still carries it into tick 2 either way.
+      assert.deepEqual(bits(h), pressAhead ? [1, 1, 0] : [0, 1, 0]);
+      assert.deepEqual(h.events(), [event(pressAhead ? 1 : 2)]);
+    });
+  }
 }
+
+test('N9 bringing both presses forward gives roll the aim on overlapping frames', () => {
+  const h = live({ inputQueueTarget: 3 });
+  h.input(0, 1, still, [0, 0, 1, 1, 0], still, [0, 0, -1, 0, 1]);
+  h.advance(4);
+  assert.deepEqual(applied(h), [
+    [0, 0, -1, 1, 1], [0, 0, -1, 1, 1], [0, 0, -1, 0, 1], [0, 0, -1, 0, 1],
+  ]);
+  assert.deepEqual(h.events(), [{ type: 'roll', tick: 1, id: 0, angle: -1 }]);
+});
+
+test('N9 the original roll aim wins even when the attack is farther back', () => {
+  const h = live({ inputQueueTarget: 2 });
+  h.input(0, 1, still, [0, 0, -1, 0, 1], [0, 0, 1, 1, 0]);
+  h.advance();
+  assert.deepEqual(h.last(0).in[0], [0, 0, -1, 1, 1]);
+  assert.deepEqual(h.events(), [{ type: 'roll', tick: 1, id: 0, angle: -1 }]);
+});
 
 test('N9 repeat the last frame exactly repeatMax ticks, then stop until a fresh frame', () => {
   const h = live();
@@ -178,27 +283,8 @@ test('N9 repeat the last frame exactly repeatMax ticks, then stop until a fresh 
   assert.equal(h.last(0).f[0].moving, true);
 });
 
-for (const overflow of [true, false]) {
-  test('N9 discarded roll retained on ' + (overflow ? 'arrival overflow' : 'post-consume trim'), () => {
-    const h = live();
-    const roll = [0, 0, 0, 0, 1];
-    if (overflow) {
-      h.input(0, 1, roll, still, still, still);
-      h.input(0, 5, still, still, still);
-    } else {
-      h.input(0, 1, still, roll, still, still);
-    }
-    h.advance(2);
-    h.input(0, 8, still);
-    h.advance();
-    assert.deepEqual(h.all(0, 'snap').slice(1).map(s => s.in[0][4]), overflow ? [1, 0, 0] : [0, 1, 0]);
-    assert.deepEqual(h.events(), [{ type: 'roll', tick: overflow ? 1 : 2, id: 0, angle: 0 }]);
-  });
-}
-
 test('N9 consecutive consumed roll bits including a discarded tap do not create a second press', () => {
   const h = live();
-  const roll = [0, 0, 0, 0, 1];
   h.input(0, 1, roll, roll, still, still);
   h.advance(2);
   assert.equal(h.last(0).in[0][4], 1);

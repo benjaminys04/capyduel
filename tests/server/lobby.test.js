@@ -96,14 +96,14 @@ function pendingRooms(config = CONFIG) {
   const rooms = [];
   const h = host({
     config,
-    openRoom(region) {
+    openRoom(...args) {
       const { promise, resolve, reject } = Promise.withResolvers();
-      rooms.push({ region, resolve, reject });
+      rooms.push({ args, resolve, reject });
       return promise;
     },
   });
-  function enter(id, region) {
-    h.connect(id, region);
+  function enter(id, region, spot) {
+    h.connect(id, region, spot);
     return h.message(id, queue);
   }
   return { ...h, rooms, enter };
@@ -119,7 +119,7 @@ test('same-region pairs reserve at once in queue order, including non-hubs and u
     const pending = h.message(other, queue);
     assert.equal(h.rooms.length, 1);
     const room = h.rooms.shift();
-    assert.equal(room.region, region);
+    assert.deepEqual(room.args, [region, null]);
     room.resolve('ABC23');
     await pending;
     for (const id of [region, other]) assert.deepEqual(h.last(id), { t: 'matched', code: 'ABC23' });
@@ -127,16 +127,51 @@ test('same-region pairs reserve at once in queue order, including non-hubs and u
   }
 });
 
+test('same-region pairs prefer the first spot in queue order, including locally', async () => {
+  for (const [region, first, second, expected] of [
+    ['weur', 'ABC23', 'DEF45', 'ABC23'],
+    ['weur', null, 'DEF45', 'DEF45'],
+    ['weur', null, null, null],
+    [null, 'ABC23', 'DEF45', 'ABC23'],
+  ]) {
+    const h = pendingRooms();
+    h.connect(0, region, second);
+    h.enter(1, region, first);
+    h.advance();
+    const pending = h.message(0, queue);
+    assert.deepEqual(h.rooms[0].args, [region, expected]);
+    h.rooms[0].resolve('GHJ67');
+    await pending;
+  }
+});
+
+test('the lobby discards invalid spots and normalizes codes using the configured length', async () => {
+  for (const spot of [23456, 'ABC2', 'ABC20', undefined, 'abc23']) {
+    const h = pendingRooms();
+    h.enter(0, 'wnam', spot);
+    const pending = h.enter(1, 'wnam');
+    assert.deepEqual(h.rooms[0].args, ['wnam', spot === 'abc23' ? 'ABC23' : null]);
+    h.rooms[0].resolve('DEF45');
+    await pending;
+  }
+  const h = pendingRooms({ ...CONFIG, net: { ...CONFIG.net, codeLength: 4 } });
+  h.enter(0, 'wnam', 'ABC23');
+  const pending = h.enter(1, 'wnam', 'def4');
+  assert.deepEqual(h.rooms[0].args, ['wnam', 'DEF4']);
+  h.rooms[0].resolve('DEF4');
+  await pending;
+});
+
 test('different regions wait from queue time until the first eligible tick and reserve the middle hub', async () => {
   const h = pendingRooms();
-  h.connect(0, 'wnam');
+  h.connect(0, 'wnam', 'ABC23');
   h.advance();
   assert.equal(h.message(0, queue), undefined);
-  assert.equal(h.enter(1, 'weur'), undefined);
+  assert.equal(h.enter(1, 'weur', 'DEF45'), undefined);
   h.advance(waitTicks - 1);
   assert.equal(h.rooms.length, 0);
   h.advance();
-  assert.equal(h.rooms[0].region, 'enam');
+  assert.deepEqual(h.rooms[0].args, ['enam', null]);
   h.rooms[0].resolve('ABC23');
   await setImmediate();
   assert.equal(h.last(0).code, 'ABC23');
@@ -148,7 +183,7 @@ test('a newcomer pairs immediately after the older player has waited, with the o
   h.enter(0, 'enam');
   h.advance(waitTicks);
   const pending = h.enter(1, 'wnam');
-  assert.equal(h.rooms[0].region, 'enam');
+  assert.deepEqual(h.rooms[0].args, ['enam', null]);
   h.rooms[0].resolve('ABC23');
   await pending;
   assert.equal(h.last(1).code, 'ABC23');
@@ -161,7 +196,7 @@ test('one tick starts independent reservations for both nearest pairs and waits 
   assert.equal(h.game.tick(deadline - 1), undefined);
   assert.equal(h.rooms.length, 0);
   const pending = h.game.tick(deadline);
-  assert.deepEqual(h.rooms.map(room => room.region), ['wnam', 'weur']);
+  assert.deepEqual(h.rooms.map(room => room.args), [['wnam', null], ['weur', null]]);
   let settled = false;
   pending.then(() => { settled = true; });
   h.rooms[1].resolve('DEF45');
@@ -190,7 +225,7 @@ test('custom wait and points prefer known regions, breaking distance ties by tim
   assert.equal(h.rooms.length, 0);
   const pending = h.game.tick(net.regionWait * 1000);
   assert.equal(h.rooms.length, 1);
-  assert.equal(h.rooms[0].region, 'c');
+  assert.deepEqual(h.rooms[0].args, ['c', null]);
   h.rooms[0].resolve('ABC23');
   await pending;
   assert.deepEqual(h.closed.map(c => c.id), [0, 'c']);
@@ -199,10 +234,10 @@ test('custom wait and points prefer known regions, breaking distance ties by tim
 test('a missing region can still pair with a known one in either order', async () => {
   for (const [a, b] of [[null, 'sam'], ['sam', null]]) {
     const h = pendingRooms();
-    h.enter(0, a);
-    h.enter(1, b);
+    h.enter(0, a, 'ABC23');
+    h.enter(1, b, 'DEF45');
     const pending = h.game.tick(CONFIG.net.regionWait * 1000);
-    assert.equal(h.rooms[0].region, 'sam');
+    assert.deepEqual(h.rooms[0].args, ['sam', null]);
     h.rooms[0].resolve('ABC23');
     await pending;
     assert.equal(h.last(0).code, 'ABC23');
@@ -224,7 +259,7 @@ test('a survivor keeps the original wait, discards the code and immediately retr
   await setImmediate();
   assert.equal(settled, false);
   assert.deepEqual(h.all(0), [{ t: 'queued' }]);
-  assert.equal(h.rooms[1].region, 'wnam');
+  assert.deepEqual(h.rooms[1].args, ['wnam', null]);
   h.rooms[1].resolve('DEF45');
   await pending;
   assert.deepEqual(h.closed.map(c => c.id), [0, 3]);
@@ -232,15 +267,16 @@ test('a survivor keeps the original wait, discards the code and immediately retr
   assert.equal(h.last(2).t, 'queued');
 });
 
-test('a survivor returns ahead of a same-region arrival even at the same millisecond', async () => {
+test('a survivor keeps their spot ahead of a same-region arrival even at the same millisecond', async () => {
   const h = pendingRooms();
-  h.enter(0, 'sam');
-  const pending = h.enter(1, 'sam');
-  h.enter(2, 'sam');
+  h.enter(0, 'sam', 'ABC23');
+  const pending = h.enter(1, 'sam', 'DEF45');
+  assert.deepEqual(h.rooms[0].args, ['sam', 'ABC23']);
+  h.enter(2, 'sam', 'GHJ67');
   h.disconnect(0);
   h.rooms[0].resolve('ABC23');
   await setImmediate();
-  assert.equal(h.rooms[1].region, 'sam');
+  assert.deepEqual(h.rooms[1].args, ['sam', 'DEF45']);
   h.rooms[1].resolve('DEF45');
   await pending;
   assert.deepEqual(h.closed.map(c => c.id), [1, 2]);

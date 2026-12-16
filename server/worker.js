@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { CONFIG } from '../src/config.js';
 import { CLOSE, PATHS, normalizeCode } from '../src/net/protocol.js';
-import { freshRoom, roomStub } from './arenas.js';
+import { findSpot, freshRoom, roomStub } from './arenas.js';
 import { createRoom } from './room.js';
 import { createLobby } from './lobby.js';
 import { regionOf } from './region.js';
@@ -17,12 +17,15 @@ function noRoom() {
   return new Response(null, { status: 101, webSocket: client });
 }
 
-export default createSite(hashes, (request, env, pathname) => {
+export default createSite(hashes, async (request, env, pathname) => {
   if (pathname === PATHS.queue) {
-    // The lobby learns the player's region and nothing finer. The address is rebuilt, so a page cannot name one.
+    // The lobby learns the player's region and a spot for an arena near the player (SPEC 9.8), and nothing finer.
+    // The address is rebuilt, so a page cannot name either.
     const url = new URL(PATHS.queue, request.url);
     const region = regionOf(request.cf);
     if (region) url.searchParams.set('region', region);
+    const spot = await findSpot(env);
+    if (spot) url.searchParams.set('spot', spot);
     return env.LOBBY.get(env.LOBBY.idFromName('lobby')).fetch(new Request(url, request));
   }
   if (pathname === PATHS.newRoom) return freshRoom(env, request);
@@ -75,7 +78,8 @@ class SocketHost extends DurableObject {
     this.schedule();
   }
 
-  accept(region) {
+  // details: what the game's connect takes after the id and the time (the lobby: region and spot).
+  accept(...details) {
     const [client, server] = Object.values(new WebSocketPair());
     const id = ++this.nextId;
     server.accept();
@@ -85,7 +89,7 @@ class SocketHost extends DurableObject {
     });
     server.addEventListener('close', () => this.disconnected(id));
     server.addEventListener('error', () => this.disconnected(id));
-    this.game.connect(id, Date.now(), region);
+    this.game.connect(id, Date.now(), ...details);
     this.schedule();
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -107,6 +111,8 @@ export class Room extends SocketHost {
     const [, action, code] = new URL(request.url).pathname.split('/');
     if (action === 'join') return this.game ? this.accept() : noRoom();
     if (this.game) return new Response(null, { status: 409 });
+    // Asked by the Worker while it looks for the nearest of several objects (SPEC 9.8). Creates no arena.
+    if (action === 'probe') return new Response(null, { status: 204 });
     const reserve = action === 'reserve' && request.method === 'POST';
     if (!reserve && action !== 'open') return new Response(null, { status: 404 });
     this.game = createRoom({ code, kind: reserve ? 'quick' : 'friend', send: this.send, close: this.close });
@@ -124,8 +130,10 @@ export class Lobby extends SocketHost {
 
   fetch(request) {
     this.game ??= createLobby({
-      send: this.send, close: this.close, openRoom: region => freshRoom(this.env, null, region),
+      send: this.send, close: this.close,
+      openRoom: (region, spot) => freshRoom(this.env, null, region, undefined, { spot }),
     });
-    return this.accept(new URL(request.url).searchParams.get('region'));
+    const query = new URL(request.url).searchParams;
+    return this.accept(query.get('region'), query.get('spot'));
   }
 }

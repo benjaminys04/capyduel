@@ -1,5 +1,5 @@
 import { CONFIG } from '../src/config.js';
-import { CLOSE } from '../src/net/protocol.js';
+import { CLOSE, normalizeCode } from '../src/net/protocol.js';
 import { arenaRegion, isRegion, regionDistance } from './region.js';
 import { createReceiver, timedOut } from './room.js';
 
@@ -10,11 +10,12 @@ export function createLobby({ config = CONFIG, send, close, openRoom }) {
   // A reservation may finish after several more messages or ticks.
   let clock = 0;
 
-  function connect(id, now, region) {
+  function connect(id, now, region, spot) {
     clock = now;
     connections.set(id, {
       id, receive: createReceiver(config, 'lobby', now), connectedAt: now,
       region: isRegion(region, config) ? region : null,
+      spot: normalizeCode(spot, config),
     });
   }
 
@@ -55,7 +56,9 @@ export function createLobby({ config = CONFIG, send, close, openRoom }) {
   async function reserve(first, second) {
     let code;
     try {
-      code = await openRoom(arenaRegion(first.region, second.region, config));
+      const region = arenaRegion(first.region, second.region, config);
+      const spot = first.region === second.region ? first.spot ?? second.spot : null;
+      code = await openRoom(region, spot);
     } catch {
       code = null;
     }
