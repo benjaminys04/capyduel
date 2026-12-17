@@ -78,6 +78,9 @@ test('N8 lobby enforces queue first, version, shape, rate and reservation failur
   checkError(h, 0, 'badMessage');
   h.message(1, { ...queue, cv: 0 });
   checkError(h, 1, 'badVersion');
+  h.connect('old');
+  h.message('old', { ...queue, cv: 4 });
+  checkError(h, 'old', 'badVersion');
   h.message(2, join);
   checkError(h, 2, 'badMessage');
   await h.message(3, queue);

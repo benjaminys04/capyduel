@@ -22,7 +22,7 @@ function recordTraining(seed, ticks, classId = 'knight') {
   const events = [];
   for (let tick = 1; tick <= ticks; tick += 1) {
     const toggle = rng() < 0.004;
-    if (toggle) setDummyArmor(state, state.dummy.armor === 0 ? 5 : 0);
+    if (toggle) setDummyArmor(state, state.dummy.maxArmor === 0 ? 25 : 0);
     const inputs = jsonCopy({ 0: player(tick, state) });
     script.push({ toggle, inputs });
     events.push(...step(state, jsonCopy(inputs)));
@@ -36,7 +36,7 @@ function replayTraining(script, classId = 'knight', copyAt = () => false, check 
   const events = [];
   script.forEach(({ toggle, inputs }, i) => {
     if (copyAt(i + 1)) state = jsonCopy(state);
-    if (toggle) setDummyArmor(state, state.dummy.armor === 0 ? 5 : 0);
+    if (toggle) setDummyArmor(state, state.dummy.maxArmor === 0 ? 25 : 0);
     events.push(...step(state, jsonCopy(inputs)));
     check(state, i + 1);
   });
@@ -212,7 +212,7 @@ test('2.10 the simulation keeps no hidden state between calls: two games stepped
   const eventsA = [];
   const eventsB = [];
   for (let i = 0; i < 800; i += 1) {
-    if (a.script[i].toggle) setDummyArmor(stateA, stateA.dummy.armor === 0 ? 5 : 0);
+    if (a.script[i].toggle) setDummyArmor(stateA, stateA.dummy.maxArmor === 0 ? 25 : 0);
     eventsA.push(...step(stateA, jsonCopy(a.script[i].inputs)));
     eventsB.push(...step(stateB, jsonCopy(b.script[i])));
     if (i === 400) stateA = jsonCopy(stateA);

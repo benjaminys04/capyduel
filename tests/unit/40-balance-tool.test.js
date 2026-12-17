@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../../src/config.js';
-import { neutralInput, swingTiming, ticks } from '../../src/core/sim.js';
+import { neutralInput, swingTiming, ticks, timeResult as simTimeResult } from '../../src/core/sim.js';
 import { fight, timeResult } from '../../tools/balance/fight.js';
 import { baseline, distances, observe, skills } from '../../tools/balance/player.js';
 import { settings, options } from '../../tools/balance/options.js';
@@ -39,9 +39,13 @@ test('B1 in small: swap the random streams of identical policies and the seats m
   }
 });
 
-test('time is called at the room deadline and only higher health wins', () => {
+test('time is called at the room deadline and the larger remaining share wins', () => {
+  assert.equal(timeResult, simTimeResult);
+  const bare = health => ({ health, armor: 0, maxHealth: 100, maxArmor: 0 });
+  const knight = { ...bare(100), armor: 10, maxArmor: 25 };
+  assert.deepEqual(timeResult([knight, bare(100)]), { winnerId: 1, reason: 'time' });
   for (const [a, b, winnerId] of [[1, 2, 1], [2, 1, 0], [1, 1, null]]) {
-    assert.deepEqual(timeResult([{ health: a }, { health: b }]),
+    assert.deepEqual(timeResult([bare(a), bare(b)]),
       { winnerId, reason: winnerId === null ? 'draw' : 'time' });
   }
   for (const countdown of [0, CONFIG.duel.countdown]) {
@@ -57,6 +61,21 @@ test('time is called at the room deadline and only higher health wins', () => {
     assert.equal(f.seconds, config.duel.timeLimit);
     assert.equal(frames, ticks(config.duel.timeLimit, config) + Number(countdown > 0));
   }
+});
+
+test('balance fights award time to the Barbarian after one fully absorbed hit', () => {
+  const config = structuredClone(CONFIG);
+  config.duel.spawns[0].x = -40;
+  config.duel.spawns[1].x = 40;
+  config.duel.timeLimit = 2;
+  const result = fight({ config, frames(inputs, tick) {
+    inputs[0] = neutralInput();
+    inputs[1] = { ...neutralInput(), aim: Math.PI, attack: tick === 0 };
+  } });
+  assert.equal(result.stats[1].hits, 1);
+  assert.equal(result.stats[1].damage, CONFIG.classes.barbarian.baseDamage);
+  assert.equal(result.reason, 'time');
+  assert.equal(result.winnerId, 1);
 });
 
 test('--set doubles Knight cooldown in real duels without mutating the locked config', () => {
@@ -81,12 +100,15 @@ test('--set doubles Knight cooldown in real duels without mutating the locked co
 });
 
 test('public snapshots are detached and never include opponent inputs or buffers', () => {
-  const f = { x: 1, y: 1, vx: 2, vy: 2, health: 1, swing: { phase: 'ready', elapsed: 0 },
+  const f = { x: 1, y: 1, vx: 2, vy: 2, health: 100, maxHealth: 100, armor: 10, maxArmor: 25,
+    swing: { phase: 'ready', elapsed: 0 },
     roll: { active: true }, knockback: null, attackHeld: true, bufferLeft: 1, rollBufferLeft: 1, streak: 0 };
   const view = observe(f);
   f.x++;
+  f.armor = 0;
   f.roll.active = false;
   assert.equal(view.x, 1);
+  assert.equal(view.armor, 10);
   assert.equal(view.rolling, true);
   for (const key of ['attackHeld', 'bufferLeft', 'rollBufferLeft']) assert.ok(!(key in view));
 });

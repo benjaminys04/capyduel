@@ -25,7 +25,7 @@ const K = timing();
 
 test('6.2 the statistics start at { lastHit: null, totalDamage: 0, hitCount: 0 }', () => {
   assert.deepStrictEqual(createTraining({ classId: 'knight' }).stats, { lastHit: null, totalDamage: 0, hitCount: 0 });
-  assert.deepStrictEqual(createTraining({ classId: 'barbarian', dummyArmor: 5 }).stats, { lastHit: null, totalDamage: 0, hitCount: 0 });
+  assert.deepStrictEqual(createTraining({ classId: 'barbarian', dummyArmor: 25 }).stats, { lastHit: null, totalDamage: 0, hitCount: 0 });
 });
 
 test('6.2 swings that miss leave the statistics untouched (lastHit stays null)', () => {
@@ -48,9 +48,9 @@ test('6.2 the statistics do not change before the hit tick and change on it', ()
 
 for (const [classId, armor, damage] of [
   ['knight', 0, 10],
-  ['knight', 5, 5],
+  ['knight', 25, 10],
   ['barbarian', 0, 15],
-  ['barbarian', 5, 10],
+  ['barbarian', 25, 15],
 ]) {
   test(`6.2 after three hits by a ${classId} on the armor ${armor} dummy`, () => {
     const state = trainingAt(classId, -80, 0, { armor });
@@ -69,16 +69,18 @@ test('6.2 a scripted Barbarian sequence across both armor settings and across a 
     let health = state.dummy.maxHealth;
     for (let i = 1; health > 0; i++) {
       const before = { ...state.stats };
-      const armor = i === 3 || i === 4 ? 5 : 0;
+      const armor = i === 3 || i === 4 ? 25 : 0;
       setDummyArmor(state, armor);
       assert.deepEqual(state.stats, before);
-      const damage = 15 * powerAt(i) - armor;
+      const damage = 15 * powerAt(i);
       total += damage;
-      health = Math.max(0, health - damage);
+      const absorbed = Math.min(damage, armor);
+      health = Math.max(0, health - (damage - absorbed));
       const input = only(0, tapOn([state.tick + 1]));
       const events = runTicks(state, B.W + 1, input);
       all.push(...events);
-      assert.deepEqual(ofType(events, 'hit').map(h => [h.tick, h.damage, h.targetHealth]), [[state.tick, damage, health]]);
+      assert.deepEqual(ofType(events, 'hit').map(h => [h.tick, h.damage, h.absorbed, h.targetArmor, h.targetHealth]),
+        [[state.tick, damage, absorbed, armor - absorbed, health]]);
       assert.deepEqual(state.stats, { lastHit: damage, totalDamage: total, hitCount: ++count });
       if (health) runTicks(state, B.L - B.W - 1);
     }
@@ -94,15 +96,15 @@ test('6.2 a scripted Barbarian sequence across both armor settings and across a 
   assert.deepEqual(ticksOf(all, 'dummyReset'), ticksOf(all, 'dummyBroken').map(t => t + B.RESET));
 });
 
-test('6.2 a scripted Knight sequence: 10, 10 on armor 0, then 5, 5, 5 on armor 5', () => {
+test('6.2 a scripted Knight sequence: 10, 10 on armor 0, then 10, 10, 10 through armor 25', () => {
   const state = trainingAt('knight', -80, 0);
   const hold = only(0, holdAttack(0));
   runToTick(state, 1 + K.W + K.L, hold);
   assert.deepStrictEqual(state.stats, { lastHit: 10, totalDamage: 20, hitCount: 2 });
-  setDummyArmor(state, 5);
+  setDummyArmor(state, 25);
   runToTick(state, 1 + K.W + 4 * K.L, hold);
-  assert.deepStrictEqual(state.stats, { lastHit: 5, totalDamage: 35, hitCount: 5 });
-  assert.equal(state.dummy.health, 65);
+  assert.deepStrictEqual(state.stats, { lastHit: 10, totalDamage: 50, hitCount: 5 });
+  assert.equal(state.dummy.health, 75);
 });
 
 test('6.2 the statistics equal the hit events on every tick of a 2500-tick pseudo-random session with armor toggles', () => {
@@ -113,7 +115,7 @@ test('6.2 the statistics equal the hit events on every tick of a 2500-tick pseud
   let count = 0;
   let last = null;
   for (let tick = 1; tick <= 2500; tick += 1) {
-    if (tick % 300 === 0) setDummyArmor(state, state.dummy.armor === 0 ? 5 : 0);
+    if (tick % 300 === 0) setDummyArmor(state, state.dummy.maxArmor === 0 ? 25 : 0);
     const events = runTicks(state, 1, (t, s) => ({ 0: player(t, s) }));
     for (const hit of ofType(events, 'hit')) {
       assert.equal(hit.targetId, 'dummy');
@@ -138,12 +140,13 @@ test('6.2 the statistics count every blow at its rule value, so totalDamage can 
 
 test('4.1 / 6.2 a freshly created state starts its statistics and dummy armor from the defaults again', () => {
   const used = trainingAt('knight', -80, 0);
-  setDummyArmor(used, 5);
+  setDummyArmor(used, 25);
   runToTick(used, 3 * K.L, only(0, holdAttack(0)));
   assert.equal(used.stats.hitCount, 3);
   const fresh = createTraining({ classId: 'knight' });
   assert.deepStrictEqual(fresh.stats, { lastHit: null, totalDamage: 0, hitCount: 0 });
   assert.equal(fresh.dummy.armor, 0);
+  assert.equal(fresh.dummy.maxArmor, 0);
   assert.equal(fresh.dummy.health, 100);
 });
 

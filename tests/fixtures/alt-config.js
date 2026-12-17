@@ -11,8 +11,8 @@ function freeze(value) {
 }
 
 const copy = JSON.parse(JSON.stringify(BASE));
-copy.classes.knight = { ...copy.classes.knight, maxHealth: 120, baseDamage: 17, armor: 1 };
-copy.classes.barbarian = { ...copy.classes.barbarian, maxHealth: 90, baseDamage: 12, armor: 3 };
+copy.classes.knight = { ...copy.classes.knight, maxHealth: 120, baseDamage: 17, armor: 30 };
+copy.classes.barbarian = { ...copy.classes.barbarian, maxHealth: 90, baseDamage: 12, armor: 12 };
 copy.fighter.moveSpeed = 240;
 copy.arena = { grassRadius: 260, waterWidth: 84 };
 copy.kits = {
@@ -32,8 +32,8 @@ copy.kits = {
 copy.roll.inputBuffer = 0.2;
 copy.water.plungeTime = 0.4;
 copy.training.dummy.maxHealth = 80;
-copy.training.dummy.armorOptions = [1, 4];
-copy.training.dummy.defaultArmor = 1;
+copy.training.dummy.armorOptions = [8, 40];
+copy.training.dummy.defaultArmor = 8;
 copy.training.dummy.resetDelay = 2.0; // 120 ticks
 
 export const CONFIG = freeze(copy);

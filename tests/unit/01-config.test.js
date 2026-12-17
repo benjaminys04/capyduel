@@ -8,11 +8,11 @@ import { altConfig } from './helpers.js';
 
 // Pin the current config here so tuning only changes one test file.
 const SPEC_CONFIG = {
-  version: 4,
+  version: 5,
   tickRate: 60,
   arena: { grassRadius: 210, waterWidth: 134 },
   classes: {
-    knight: { id: 'knight', name: 'Knight Capybara', weapon: 'Sword', maxHealth: 100, baseDamage: 10, armor: 5 },
+    knight: { id: 'knight', name: 'Knight Capybara', weapon: 'Sword', maxHealth: 100, baseDamage: 10, armor: 25 },
     barbarian: { id: 'barbarian', name: 'Barbarian Capybara', weapon: 'Mace', maxHealth: 100, baseDamage: 15, armor: 0 },
   },
   kits: {
@@ -36,7 +36,7 @@ const SPEC_CONFIG = {
   hit: { flashTime: 0.12, reactTime: 0.25 },
   training: {
     playerSpawn: { x: -130, y: 0, aim: 0 },
-    dummy: { x: 0, y: 0, radius: 22, maxHealth: 100, armorOptions: [0, 5], defaultArmor: 0, resetDelay: 1.2 },
+    dummy: { x: 0, y: 0, radius: 22, maxHealth: 100, armorOptions: [0, 25], defaultArmor: 0, resetDelay: 1.2 },
   },
   duel: {
     spawns: [
@@ -86,14 +86,14 @@ function everyObject(value, path, visit) {
   for (const key of Object.keys(value)) everyObject(value[key], `${path}.${key}`, visit);
 }
 
-test('2.3 class table, Knight Capybara: Sword, health 100, base damage 10, armor 5', () => {
+test('2.3 class table, Knight Capybara: Sword, health 100, base damage 10, armor 25', () => {
   const k = CONFIG.classes.knight;
   assert.equal(k.id, 'knight');
   assert.equal(k.name, 'Knight Capybara');
   assert.equal(k.weapon, 'Sword');
   assert.equal(k.maxHealth, 100);
   assert.equal(k.baseDamage, 10);
-  assert.equal(k.armor, 5);
+  assert.equal(k.armor, 25);
 });
 
 test('2.3 class table, Barbarian Capybara: Mace, health 100, base damage 15, armor 0', () => {
@@ -176,7 +176,7 @@ test('6.1 CONFIG rejects writes: changing, adding or deleting a value throws', (
   assert.equal(CONFIG.tickRate, 60);
   assert.equal(CONFIG.classes.knight.baseDamage, 10);
   assert.equal(CONFIG.classes.barbarian.armor, 0);
-  assert.deepStrictEqual(CONFIG.training.dummy.armorOptions, [0, 5]);
+  assert.deepStrictEqual(CONFIG.training.dummy.armorOptions, [0, 25]);
 });
 
 test('3 kit tick counts and recovery by class', () => {

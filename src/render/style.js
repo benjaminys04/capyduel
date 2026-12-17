@@ -25,6 +25,7 @@ export const STYLE = {
     arena: { grass: '#8CCB5E', grassLight: '#A6DB74', grassDark: '#6FB04A', wood: '#B7814A', woodDark: '#8C5A2F', water: '#5EC2D6', waterLight: '#8FDCE8', sand: '#E9D29A', meadow: '#7FBF5A' },
     ui: { panel: '#FFF6E3', ink: '#5A3A22', accent: '#F08A3C', good: '#6CC24A', warn: '#F2B33D', bad: '#E5533D' },
     damage: { big: '#FF6B4A', mid: '#FFB23E', small: '#FFE27A' },
+    armor: { fill: '#C9D3DC', light: '#EEF3F7', empty: '#66717E' }, // the armor bar: steel, its shine, and the part that is used up
   },
   // Animation lengths in seconds, shared by the art and the client (SPEC.md section 7.5).
   anim: { walkCycleDistance: 56, defeatTime: 0.9, dummyWobbleTime: 0.5, dummyBreakTime: 0.45, dummySpawnTime: 0.35 },

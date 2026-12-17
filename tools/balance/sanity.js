@@ -8,8 +8,14 @@ import { interval } from './report.js';
 const n = 4000;
 const classes = ['knight', 'barbarian'];
 const disabled = settings(['kits.barbarian.combo=null']);
-const identical = structuredClone(CONFIG);
-identical.kits.barbarian = structuredClone(identical.kits.knight);
+// Two controls with the Knight's kit on both sides. With the locked stats the two classes are no longer worth the same
+// number of plain hits (the Knight has 25 armor on top of its health since 16 Dec 2026), so that row is only reported.
+// With the Knight's stats on both sides as well, the class is a name and nothing else: that row must read 50%.
+const sameKit = structuredClone(CONFIG);
+sameKit.kits.barbarian = structuredClone(sameKit.kits.knight);
+const identical = structuredClone(sameKit);
+const { maxHealth, baseDamage, armor } = identical.classes.knight;
+Object.assign(identical.classes.barbarian, { maxHealth, baseDamage, armor });
 const percent = v => (100 * v).toFixed(2) + '%';
 
 function check(label, ids, config = CONFIG, levels = ['average', 'average'], quiet = false) {
@@ -37,6 +43,7 @@ const passive = check('Knight never attacks vs Knight', ['knight', 'knight'], CO
 const experts = classes.map(id => check(`Expert vs novice, ${id}`, [id, id], CONFIG, ['expert', 'novice']));
 const normal = check('Knight vs Barbarian', classes);
 const plain = check('Knight vs Barbarian without combo', classes, disabled);
-const same = check('Both use Knight kit, locked stats', classes, identical);
+check('Both use Knight kit, locked stats (reported only)', classes, sameKit);
+const same = check('Both use Knight kit and Knight stats', classes, identical);
 if (passive.high >= 0.5 || experts.some(e => e.low <= 0.5) ||
     plain.rate <= normal.rate || same.low > 0.5 || same.high < 0.5) process.exitCode = 1;

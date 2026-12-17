@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { CONFIG } from '../../src/config.js';
+import { startTraining } from '../../src/client/training.js';
 import {
   TOUCH, stickVector, dragRing, clampRing, wantsRotate, createTouchTracker,
 } from '../../src/client/touch.js';
@@ -7,6 +9,31 @@ import {
 function makeTracker(now = () => 0) {
   return createTouchTracker({ width: 800, height: 400, now });
 }
+
+test('a tapped swing uses dummy armor once and reselecting the setting does not swing', () => {
+  const tracker = makeTracker();
+  const game = startTraining('knight', tracker, { record() {} });
+  const { dummy, fighters: [player], stats } = game.state;
+  player.x = dummy.x - player.radius - dummy.radius;
+  const [low, high] = CONFIG.training.dummy.armorOptions;
+  const { armor, baseDamage } = CONFIG.classes.knight;
+  game.toggleArmor();
+  tracker.start(1, 500, 100);
+  tracker.end(1);
+  for (let i = 0; i < player.swingTicks; i++) game.advance();
+  const view = game.view();
+  assert.deepEqual([view.dummyArmor, view.dummyMaxArmor], [high - baseDamage, high]);
+  assert.deepEqual([view.playerArmor, view.playerMaxArmor], [armor, armor]);
+  game.toggleArmor();
+  assert.equal(game.view().dummyArmor, low);
+  game.setArmor(high);
+  game.setArmor(high);
+  game.advance();
+  assert.equal(game.view().dummyArmor, high);
+  assert.equal(dummy.health, dummy.maxHealth);
+  assert.equal(player.swing.count, 1);
+  assert.deepEqual(stats, { lastHit: baseDamage, totalDamage: baseDamage, hitCount: 1 });
+});
 
 function close(actual, expected) {
   assert.ok(Math.abs(actual - expected) <= 1e-12, `${actual} != ${expected}`);

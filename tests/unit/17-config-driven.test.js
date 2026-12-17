@@ -410,13 +410,15 @@ test('3 training.dummy.armorOptions [0, 3, 7] and defaultArmor 3: damage, the to
   const state = trainingAt('barbarian', -80, 0, { config });
   assert.equal(state.dummy.armor, 3);
   const first = runToTick(state, B.W + 1, only(0, holdAttack(0)), config);
-  assert.equal(ofType(first, 'hit')[0].damage, 12);
+  assert.deepEqual(ofType(first, 'hit').map(h => [h.damage, h.absorbed, h.targetHealth]), [[15, 3, 88]]);
   setDummyArmor(state, 7, config);
   const second = runToTick(state, B.W + 1 + B.L, only(0, holdAttack(0)), config);
   assert.equal(ofType(second, 'hit')[0].damage, hitSeries('barbarian', 7, config)[1].damage);
-  assert.throws(() => setDummyArmor(state, 5, config), RangeError);
-  assert.equal(state.dummy.armor, 7);
-  assert.throws(() => createTraining({ classId: 'barbarian', dummyArmor: 5 }, config), RangeError);
+  assert.equal(ofType(second, 'hit')[0].absorbed, 7);
+  assert.throws(() => setDummyArmor(state, 25, config), RangeError);
+  assert.equal(state.dummy.armor, 0);
+  assert.equal(state.dummy.maxArmor, 7);
+  assert.throws(() => createTraining({ classId: 'barbarian', dummyArmor: 25 }, config), RangeError);
   assert.equal(createTraining({ classId: 'barbarian', dummyArmor: 7 }, config).dummy.armor, 7);
   assert.equal(createTraining({ classId: 'barbarian', dummyArmor: 0 }, config).dummy.armor, 0);
   assert.throws(() => createTraining({ classId: 'barbarian', dummyArmor: 3 }), RangeError, '3 is not an option of the default config');
@@ -492,9 +494,9 @@ test('3 class stats come from the config: changed damage, armor and health give 
     runTicks(kb, 1 + K.W, (tick) => ({ 0: frame({ aim: 0, attack: tick === 1 }), 1: frame({ aim: Math.PI, attack: tick === 1 }) }), config),
     'hit',
   );
-  assert.deepStrictEqual(hits.map((h) => [h.attackerId, h.damage, h.targetHealth]), [
-    [0, 18, 102],
-    [1, 6, 74],
+  assert.deepStrictEqual(hits.map((h) => [h.attackerId, h.damage, h.absorbed, h.targetArmor, h.targetHealth]), [
+    [0, 22, 4, 0, 102],
+    [1, 9, 3, 0, 74],
   ]);
 });
 
@@ -506,8 +508,8 @@ test('3 the class list comes from the config: a class added to the copy can be c
   const state = createTraining({ classId: 'monk' }, config);
   const f = state.fighters[0];
   assert.deepStrictEqual(
-    { classId: f.classId, health: f.health, maxHealth: f.maxHealth, baseDamage: f.baseDamage, armor: f.armor },
-    { classId: 'monk', health: 70, maxHealth: 70, baseDamage: 8, armor: 2 },
+    { classId: f.classId, health: f.health, maxHealth: f.maxHealth, baseDamage: f.baseDamage, armor: f.armor, maxArmor: f.maxArmor },
+    { classId: 'monk', health: 70, maxHealth: 70, baseDamage: 8, armor: 2, maxArmor: 2 },
   );
   assert.equal(createDuel({ fighters: [{ classId: 'monk' }, { classId: 'knight' }] }, config).fighters[0].name, 'Monk Capybara');
   assert.throws(() => createTraining({ classId: 'monk' }), RangeError);
@@ -545,57 +547,61 @@ test('6.2 the simulation only reads its config: it runs on a deep-frozen config 
   const before = JSON.stringify(FIXTURE);
   const training = trainingAt('knight', -80, 0, { config: FIXTURE });
   runTicks(training, 500, only(0, holdAttack(0, { moveX: 1 })), FIXTURE);
-  setDummyArmor(training, 4, FIXTURE);
+  setDummyArmor(training, 40, FIXTURE);
   const duel = duelAt('knight', 'barbarian', { config: FIXTURE });
   runTicks(duel, 300, (tick, s) => ({ 0: frame({ aim: 0, attack: true, moveX: 1 }), 1: frame({ aim: Math.PI, attack: true }) }), FIXTURE);
   assert.equal(JSON.stringify(FIXTURE), before);
 });
 
-// The fixture's damage values (16 and 13 for the Knight, 11 and 8 for the Barbarian) are deliberately none of the
-// real ones (15, 10, 5), so a hard-coded copy of a real value cannot pass here.
-test('3 / D14c the alternate config fixture drives the simulation: damage 16 and 8, kit timing, dummy health 80, reset after 120 ticks', () => {
+test('3 / D14c the alternate config fixture drives the simulation: damage 17 and 12, kit timing, dummy health 80, reset after 120 ticks', () => {
   const t = timing(FIXTURE);
-  const expected = hitSeries('knight', 1, FIXTURE);
+  const expected = hitSeries('knight', FIXTURE.training.dummy.defaultArmor, FIXTURE);
   const end = expected.at(-1).tick;
   const resetTick = end + t.RESET;
   const state = trainingAt('knight', -80, 0, { config: FIXTURE });
   assert.equal(state.dummy.health, 80);
-  assert.equal(state.dummy.armor, 1);
+  assert.equal(state.dummy.armor, 8);
   assert.equal(state.fighters[0].health, 120);
   const events = runToTick(state, resetTick - 1, only(0, holdAttack(0)), FIXTURE);
   assert.deepStrictEqual(ticksOf(events, 'swing'), schedule(resetTick - 1, t.L));
   const hits = ofType(events, 'hit');
   assert.deepStrictEqual(hits.map((h) => h.tick), expected.map(h => h.tick));
-  assert.deepStrictEqual(hits.map((h) => h.damage), [16, 16, 16, 16, 16], 'Knight 17 against armor 1');
-  assert.deepStrictEqual(hits.map((h) => h.targetHealth), [64, 48, 32, 16, 0]);
+  assert.deepStrictEqual(hits.map((h) => h.damage), [17, 17, 17, 17, 17, 17], 'Knight 17 against armor 8');
+  assert.deepStrictEqual(hits.map((h) => h.targetHealth), [71, 54, 37, 20, 3, 0]);
   assert.deepStrictEqual(ticksOf(events, 'dummyBroken'), [end]);
   assert.equal(ofType(events, 'dummyReset').length, 0);
   const reset = runTicks(state, 1, only(0, holdAttack(0)), FIXTURE);
   assert.deepStrictEqual(reset, [{ type: 'dummyReset', tick: resetTick }]);
   assert.equal(state.dummy.health, 80);
+  assert.equal(state.dummy.armor, 8);
 
-  const armored = trainingAt('barbarian', -80, 0, { armor: 4, config: FIXTURE });
-  assert.equal(ofType(runTicks(armored, 1 + timing(FIXTURE, 'barbarian').W, only(0, tapOn([1])), FIXTURE), 'hit')[0].damage, 8, 'Barbarian 12 against armor 4');
-  assert.throws(() => createTraining({ classId: 'knight', dummyArmor: 5 }, FIXTURE), RangeError);
+  const armored = trainingAt('barbarian', -80, 0, { armor: 40, config: FIXTURE });
+  assert.equal(ofType(runTicks(armored, 1 + timing(FIXTURE, 'barbarian').W, only(0, tapOn([1])), FIXTURE), 'hit')[0].damage, 12, 'Barbarian 12 against armor 40');
+  assert.equal(armored.dummy.armor, 28);
+  assert.equal(armored.dummy.health, 80);
+  assert.throws(() => createTraining({ classId: 'knight', dummyArmor: 25 }, FIXTURE), RangeError);
   assert.throws(() => setDummyArmor(armored, 0, FIXTURE), RangeError);
 });
 
-test('3 / D14c the alternate config fixture: speed 240, Knight reach 100, and the four fighter pairings 14, 11, 16, 9', () => {
+test('3 / D14c the alternate config fixture: speed 240, Knight reach 100, and the four fighter pairings with armor on both classes', () => {
   const state = createTraining({ classId: 'knight' }, FIXTURE);
   const { dx } = stepDelta(state, { 0: frame({ moveX: -1 }) }, FIXTURE);
   assertClose(dx, -4, 1e-9, 'dx at 240 wu/s');
   assert.deepStrictEqual(tappedHits(FIXTURE, -(122 - 1e-3), 0), [1 + timing(FIXTURE).W]);
   assert.deepStrictEqual(tappedHits(FIXTURE, -(122 + 1e-3), 0), []);
   for (const [attacker, defender, damage] of [
-    ['knight', 'barbarian', 14],
-    ['barbarian', 'knight', 11],
-    ['knight', 'knight', 16],
-    ['barbarian', 'barbarian', 9],
+    ['knight', 'barbarian', 17],
+    ['barbarian', 'knight', 12],
+    ['knight', 'knight', 17],
+    ['barbarian', 'barbarian', 12],
   ]) {
     const duel = duelAt(attacker, defender, { config: FIXTURE });
     const hit = ofType(runTicks(duel, 1 + timing(FIXTURE, attacker).W, only(0, tapOn([1], 0)), FIXTURE), 'hit')[0];
     assert.equal(hit.damage, damage, `${attacker} → ${defender}`);
-    assert.equal(hit.targetHealth, FIXTURE.classes[defender].maxHealth - damage);
+    const { armor, maxHealth } = FIXTURE.classes[defender];
+    assert.equal(hit.absorbed, Math.min(armor, damage));
+    assert.equal(hit.targetArmor, Math.max(0, armor - damage));
+    assert.equal(hit.targetHealth, maxHealth - Math.max(0, damage - armor));
   }
 });
 
@@ -622,7 +628,7 @@ for (const id of Object.keys(CONFIG.kits)) {
     }
   });
 
-  test('K2 K12 ' + id + ' modified combo length, power before armor, and powered push', () => {
+  test('K2 K12 ' + id + ' modified combo length, powered hit through remaining armor, and powered push', () => {
     const config = altConfig(c => {
       c.kits[id].combo = { hits: 2, damageFactor: 4, knockbackFactor: 1.75 };
     });
@@ -630,13 +636,17 @@ for (const id of Object.keys(CONFIG.kits)) {
     const state = duelAt(id, 'knight', { config });
     const [a, b] = state.fighters;
     for (let count = 1; count <= combo.hits; count++) {
+      const { armor, health } = b;
       const events = runTicks(state, count === 1 ? a.windupTicks + 1 : a.swingTicks, [{ attack: true }], config);
       const hit = ofType(events, 'hit')[0];
       const powered = count === combo.hits;
       const power = powered ? combo.damageFactor : 1;
       assert.equal(hit.power, power);
       assert.equal(hit.streak, count % combo.hits);
-      assert.equal(hit.damage, a.baseDamage * power - b.armor);
+      assert.equal(hit.damage, a.baseDamage * power);
+      assert.equal(hit.absorbed, Math.min(armor, hit.damage));
+      assert.equal(b.armor, Math.max(0, armor - hit.damage));
+      assert.equal(b.health, health - (hit.damage - hit.absorbed));
       assert.equal(b.knockback.distance, knockback.distance * (powered ? combo.knockbackFactor : 1));
       if (!powered) b.knockback = null; // Keep the next swing in reach.
     }

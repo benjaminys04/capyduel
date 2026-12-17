@@ -6,13 +6,13 @@ import { FIGHTER_METRICS } from '../render/capybara.js';
 import { DUMMY_METRICS } from '../render/dummy.js';
 import { STAGE } from './stage.js';
 
-const { ui, damage } = STYLE.palette;
+const { ui, damage, armor } = STYLE.palette;
 const chipColors = [STYLE.palette.arena.wood ?? ui.accent, STYLE.palette.arena.sand ?? ui.warn];
-const damages = Object.values(CONFIG.classes).flatMap(fighter =>
-  CONFIG.training.dummy.armorOptions.map(armor => computeDamage(fighter.baseDamage, armor))
-);
+const damages = Object.values(CONFIG.classes).map(fighter => computeDamage(fighter.baseDamage));
+const armorLift = 8; // wu: the armor bar sits on the health bar (renderer.js), so a number over it starts that much higher
 const largest = Math.max(...damages);
-const smallest = Math.min(...damages);
+// The pale colour is for the smallest of three or more values: with two, the smaller keeps the middle colour.
+const smallest = new Set(damages).size > 2 ? Math.min(...damages) : null;
 const numberLife = 0.9;
 const numberRise = 46;
 const numberFont = `700 30px ${STYLE.font}`;
@@ -292,8 +292,23 @@ export function createEffects(kits = CONFIG.kits) {
     }
   }
 
+  // The armor is used up: its last pieces fly off.
+  function shatter(x, y) {
+    for (let i = 0; i < 14; i++) {
+      const angle = (i + Math.random()) * turn / 14;
+      const speed = 190 * (0.55 + Math.random() * 0.6);
+      particles.push({
+        x: x + 14 * Math.cos(angle), y: y - 52 + 10 * Math.sin(angle),
+        vx: speed * Math.cos(angle), vy: speed * Math.sin(angle) - 110,
+        angle, spin: (Math.random() - 0.5) * 24, size: 4 + Math.random() * 3,
+        wood: true, color: i % 2 ? armor.fill : armor.light,
+        life: 0.45 + Math.random() * 0.15, age: 0,
+      });
+    }
+  }
+
   function hit(event) {
-    const { x, y, damage: value, power = 1 } = event;
+    const { x, y, damage: value, power = 1, absorbed = 0, targetArmor = 0 } = event;
     const powered = power > 1;
     const wood = event.targetId === 'dummy';
     const bar = wood ? null : taggedBar(x, y, event.targetId);
@@ -302,6 +317,7 @@ export function createEffects(kits = CONFIG.kits) {
     let numberX = bar?.x ?? x;
     let startY = bar ? bar.y - 50 : y + DUMMY_METRICS.barY - 22;
     if (powered) startY -= 15;
+    if (targetArmor > 0) startY -= armorLift;
     // At the top edge keep the number beside the name, clear of the fight clock.
     if (startY < top + margin + numberRise) {
       if (bar) numberX += (Math.sign(numberX) || 1) * (powered ? 122 : 110);
@@ -311,9 +327,13 @@ export function createEffects(kits = CONFIG.kits) {
       const clearance = powered ? 94 : 76;
       if (Math.abs(numberX) < clearance) numberX = (Math.sign(numberX) || 1) * clearance;
     }
-    const color = powered || value === largest ? damage.big : value === smallest ? damage.small : damage.mid;
-    numbers.push({ x: numberX, y: startY, startY, rise: numberRise, value, power, text: String(value), color, age: 0 });
+    // A hit that the armor took whole is shown in the armor's colour.
+    const blocked = value > 0 && absorbed === value;
+    const color = blocked ? armor.light
+      : powered || value === largest ? damage.big : value === smallest ? damage.small : damage.mid;
+    numbers.push({ x: numberX, y: startY, startY, rise: numberRise, value, power, absorbed, text: String(value), color, age: 0 });
     burst(x, y, wood, false, powered);
+    if (absorbed > 0 && targetArmor === 0) shatter(x, y);
     if (powered) impacts.push({ x, y, age: 0 });
   }
 
@@ -415,7 +435,7 @@ export function createEffects(kits = CONFIG.kits) {
 
   function snapshot() {
     return {
-      numbers: numbers.map(({ value, x, y, power }) => ({ value, x, y, power })),
+      numbers: numbers.map(({ value, x, y, power, absorbed }) => ({ value, x, y, power, absorbed })),
       splashes: splashes.map(({ x, y }) => ({ x, y })),
       shake, pips: pips.map(entry => ({ ...entry })), meter: meter && { ...meter },
     };

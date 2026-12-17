@@ -391,7 +391,7 @@ test('6.2 garbage frames never corrupt the state: it stays finite, plain JSON an
 for (const classId of ['wizard', '', 'Knight', 'KNIGHT', 'knight ', 'dummy', 'constructor', 'toString', 'hasOwnProperty', '__proto__', 0, 1, null, undefined]) {
   test(`6.2 createTraining throws RangeError for the unknown classId ${label(classId)}`, () => {
     assert.throws(() => createTraining({ classId }), RangeError);
-    assert.throws(() => createTraining({ classId, dummyArmor: 5, name: 'x' }), RangeError);
+    assert.throws(() => createTraining({ classId, dummyArmor: 25, name: 'x' }), RangeError);
   });
 
   test(`6.2 createDuel throws RangeError for the unknown classId ${label(classId)} in either slot`, () => {
@@ -409,8 +409,8 @@ test('6.2 createTraining and createDuel accept exactly the two class ids of the 
   }
 });
 
-for (const armor of [1, 3, 4.99, -5, 10, 50, NaN, Infinity]) {
-  test(`6.2 createTraining throws RangeError for dummyArmor ${armor} (not in armorOptions [0, 5])`, () => {
+for (const armor of [1, 3, 4.99, 5, 24.99, -5, 10, 50, NaN, Infinity]) {
+  test(`6.2 createTraining throws RangeError for dummyArmor ${armor} (not in armorOptions [0, 25])`, () => {
     assert.throws(() => createTraining({ classId: 'knight', dummyArmor: armor }), RangeError);
     assert.throws(() => createTraining({ classId: 'barbarian', dummyArmor: armor }), RangeError);
   });

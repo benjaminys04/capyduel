@@ -220,7 +220,7 @@ test('2.8 a win: state.result is { winnerId: 0, reason: "ko" } and a result even
   const { state, events, last } = knockOut(10);
   assert.deepStrictEqual(state.result, { winnerId: 0, reason: 'ko' });
   assertEvents(last, [
-    { type: 'hit', power: 1, streak: 1, tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 15, targetHealth: 0, x: 40, y: 0, angle: 0 },
+    { type: 'hit', power: 1, streak: 1, tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 15, absorbed: 0, targetArmor: 0, targetHealth: 0, x: 40, y: 0, angle: 0 },
     { type: 'defeat', tick: HIT_TICK, id: 1 },
     { type: 'result', tick: HIT_TICK, winnerId: 0, reason: 'ko' },
   ]);
@@ -237,11 +237,12 @@ test('2.8 no result exists before the defeat tick', () => {
 
 test('2.8 the other fighter wins: when fighter 0 falls the winner is fighter 1', () => {
   const state = duelAt('knight', 'barbarian');
+  state.fighters[0].armor = 0;
   state.fighters[0].health = 5;
   const events = runTicks(state, HIT_TICK, only(1, tapOn([1], Math.PI)));
   assert.deepStrictEqual(state.result, { winnerId: 1, reason: 'ko' });
   assertEvents(events.filter((e) => e.tick === HIT_TICK), [
-    { type: 'hit', power: 1, streak: 1, tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 10, targetHealth: 0, x: -40, y: 0, angle: Math.PI },
+    { type: 'hit', power: 1, streak: 1, tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 15, absorbed: 0, targetArmor: 0, targetHealth: 0, x: -40, y: 0, angle: Math.PI },
     { type: 'defeat', tick: HIT_TICK, id: 0 },
     { type: 'result', tick: HIT_TICK, winnerId: 1, reason: 'ko' },
   ]);
@@ -315,8 +316,8 @@ test('2.8 a draw: both fighters fall on the same tick, winnerId null and reason 
     1: frame({ aim: Math.PI, attack: tick === 1 }),
   }));
   assertEvents(events.filter((e) => e.tick === HIT_TICK), [
-    { type: 'hit', power: 1, streak: 1, tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 15, targetHealth: 0, x: 40, y: 0, angle: 0 },
-    { type: 'hit', power: 1, streak: 1, tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 15, targetHealth: 0, x: -40, y: 0, angle: Math.PI },
+    { type: 'hit', power: 1, streak: 1, tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 15, absorbed: 0, targetArmor: 0, targetHealth: 0, x: 40, y: 0, angle: 0 },
+    { type: 'hit', power: 1, streak: 1, tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 15, absorbed: 0, targetArmor: 0, targetHealth: 0, x: -40, y: 0, angle: Math.PI },
     { type: 'defeat', tick: HIT_TICK, id: 0 },
     { type: 'defeat', tick: HIT_TICK, id: 1 },
     { type: 'result', tick: HIT_TICK, winnerId: null, reason: 'draw' },
@@ -331,9 +332,10 @@ test('2.8 a draw: both fighters fall on the same tick, winnerId null and reason 
   assertPlainJson(state);
 });
 
-test('2.8 a draw between a Knight and a Barbarian (10 damage each way)', () => {
+test('2.8 a draw between a Knight and a Barbarian (10 and 15 damage after armor is gone)', () => {
   const state = duelAt('knight', 'barbarian');
-  state.fighters[0].health = 10;
+  state.fighters[0].armor = 0;
+  state.fighters[0].health = 15;
   state.fighters[1].health = 10;
   const impact = 1 + Math.max(...state.fighters.map(f => f.windupTicks));
   const events = runTicks(state, impact, (tick) => ({

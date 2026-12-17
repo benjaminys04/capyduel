@@ -11,9 +11,9 @@ const SHARP = 2; // canvas pixels per CSS pixel, so previews stay crisp when the
 const TITLE_SCALE = 2.4; // CSS pixels per world unit for the two title capybaras
 
 // Last hit is coloured like the floating damage numbers: the largest possible hit, the smallest, and the rest.
-const DAMAGES = Object.values(CONFIG.classes).flatMap((cls) => CONFIG.training.dummy.armorOptions.map((armor) => Math.max(0, cls.baseDamage - armor)));
+const DAMAGES = Object.values(CONFIG.classes).map((cls) => Math.max(0, cls.baseDamage));
 const BIG_HIT = Math.max(...DAMAGES);
-const SMALL_HIT = Math.min(...DAMAGES);
+const SMALL_HIT = new Set(DAMAGES).size > 2 ? Math.min(...DAMAGES) : null; // with two values the smaller is the middle tier
 const hitTier = (value) => (value === BIG_HIT ? 'big' : value === SMALL_HIT ? 'small' : 'mid');
 
 // Letters of the wordmark: [character, tilt in degrees, drop in px]. The gap has no tilt.
@@ -156,8 +156,8 @@ function buildTitle(call) {
       wordmark(),
       el('p', { class: 'tagline' }, el('span', { text: 'A free 1v1 capybara fight in your browser' })),
       modeList,
-      el('a', { class: 'how-to', href: location.protocol === 'file:' ? 'https://capyduel.com/about' : '/about', text: 'How to play' }),
     ]),
+    el('a', { class: 'how-to', testid: 'link-how-to', href: location.protocol === 'file:' ? 'https://capyduel.com/about' : '/about', text: 'How to play' }),
   ]);
   return { node, setModes, previews: fighters.map((fighter) => fighter.preview) };
 }
@@ -302,8 +302,8 @@ function buildClassSelect(call, clock) {
       el('span', { class: 'rule-part', text: 'Damage dealt' }),
       el('span', { class: 'rule-sign', text: '=' }),
       el('span', { class: 'rule-part' }, [icon('burst'), 'base damage × hit power']),
-      el('span', { class: 'rule-sign', text: 'minus' }),
-      el('span', { class: 'rule-part' }, [icon('shield'), 'the defender’s armor']),
+      el('span', { class: 'rule-sign', text: '·' }),
+      el('span', { class: 'rule-part' }, [icon('shield'), 'Armor takes hits first. Once it is used up, it is gone']),
     ])),
     el('div', { class: 'actions' }, [
       button({ class: 'btn btn-back', testid: 'btn-back' }, [icon('back'), 'Back'], () => call('onBack')),
@@ -330,15 +330,32 @@ function buildClassSelect(call, clock) {
 
 // ---- training HUD
 
-function healthBlock(testid) {
+// armorTestid: where the block itself shows the armor points (the dummy's bar shows them under its name instead).
+function healthBlock(testid, armorTestid) {
   const value = el('span', { class: 'health-value', testid });
   const max = el('span');
   const fill = el('div', { class: 'bar-fill' });
   const trail = el('div', { class: 'bar-trail' });
-  const bar = el('div', { class: 'bar' }, [trail, fill]);
+  const armorFill = el('div', { class: 'bar-armor' });
+  const bar = el('div', { class: 'bar' }, [trail, fill, armorFill]);
   const label = el('span', { class: 'label', text: 'Health' });
-  const line = el('div', { class: 'health-line' }, [icon('heart'), label, el('span', { class: 'health-number' }, [value, '/', max])]);
-  return { node: el('div', { class: 'health' }, [line, bar]), label, value, max, fill, trail, bar, shown: {} };
+  const armorValue = armorTestid ? el('span', { class: 'armor-points', testid: armorTestid }) : null;
+  const chip = armorValue ? [el('span', { class: 'armor-chip', title: 'Armor' }, [icon('shield'), armorValue])] : [];
+  const line = el('div', { class: 'health-line' }, [icon('heart'), label, ...chip, el('span', { class: 'health-number' }, [value, '/', max])]);
+  const node = el('div', { class: 'health', 'data-armor': 'none' }, [line, bar]);
+  return { node, label, value, max, fill, trail, bar, armorFill, armorValue, shown: {}, armorShown: { state: 'none' } };
+}
+
+// The armor a fighter has left: a steel strip on top of the health bar, and the points. Both go when the armor is gone.
+function setArmor(block, armor, maxArmor) {
+  const has = maxArmor > 0 && armor > 0;
+  const ratio = has ? Math.min(1, armor / maxArmor) : 0;
+  const was = block.armorShown;
+  const now = { state: has ? 'on' : 'none', armor: has ? armor : 0, ratio };
+  block.armorShown = now;
+  if (now.state !== was.state) block.node.setAttribute('data-armor', now.state);
+  if (block.armorValue && now.armor !== was.armor) block.armorValue.textContent = now.armor;
+  if (now.ratio !== was.ratio) block.armorFill.style.transform = `scaleX(${ratio})`;
 }
 
 // Writes only the parts that changed: a hit moves the number and the bar, seldom the maximum or the colour.
@@ -370,7 +387,7 @@ function pop(node) {
 
 function buildTraining(call) {
   const hint = controlsHint();
-  const player = healthBlock('hud-player-health');
+  const player = healthBlock('hud-player-health', 'hud-player-armor');
   const dummy = healthBlock('hud-dummy-health');
   dummy.label.after(el('span', { class: 'broken-tag', text: 'Broken' }));
   const playerName = el('div', { class: 'topbar-name', testid: 'hud-player-name' });
@@ -444,12 +461,15 @@ function buildTraining(call) {
     }
     if (changed(view, 'playerName')) playerName.textContent = view.playerName;
     if (changed(view, 'playerHealth', 'playerMaxHealth')) setHealth(player, view.playerHealth, view.playerMaxHealth);
+    if (changed(view, 'playerArmor', 'playerMaxArmor')) setArmor(player, view.playerArmor, view.playerMaxArmor);
     if (changed(view, 'dummyName')) dummyName.textContent = view.dummyName;
     if (changed(view, 'dummyHealth', 'dummyMaxHealth')) setHealth(dummy, view.dummyHealth, view.dummyMaxHealth);
     if (changed(view, 'dummyBroken')) dummyBar.classList.toggle('is-broken', Boolean(view.dummyBroken));
-    if (changed(view, 'dummyArmor')) {
+    // dummyArmor is what the dummy has left; dummyMaxArmor is the setting of the toggle.
+    if (changed(view, 'dummyArmor', 'dummyMaxArmor')) {
       dummyArmor.textContent = view.dummyArmor;
-      for (const [armor, toggle] of Object.entries(toggles)) toggle.setAttribute('aria-pressed', String(Number(armor) === view.dummyArmor));
+      setArmor(dummy, view.dummyArmor, view.dummyMaxArmor);
+      for (const [armor, toggle] of Object.entries(toggles)) toggle.setAttribute('aria-pressed', String(Number(armor) === view.dummyMaxArmor));
     }
     if (changed(view, 'lastHit', 'lastPower')) {
       const none = view.lastHit === null || view.lastHit === undefined;
@@ -485,7 +505,7 @@ function duelBar(side) {
   const name = el('div', { class: 'topbar-name', testid: `hud-${side}-name` });
   const cls = el('div', { class: 'topbar-sub' });
   const wins = el('span', { testid: `hud-${side}-wins` });
-  const health = healthBlock(`hud-${side}-health`);
+  const health = healthBlock(`hud-${side}-health`, `hud-${side}-armor`);
   const node = el('div', { class: 'panel topbar' }, [
     el('div', { class: 'topbar-head' }, [
       el('span', { class: 'badge' }, [icon('sword'), icon('mace')]),
@@ -503,6 +523,7 @@ function duelBar(side) {
     const weapon = selected ? weaponIconName(selected) : '';
     if (node.dataset.weapon !== weapon) node.dataset.weapon = weapon;
     setHealth(health, player?.health ?? DASH, player?.maxHealth ?? DASH);
+    setArmor(health, player?.armor ?? 0, player?.maxArmor ?? 0);
   }
   return { node, set };
 }

@@ -21,7 +21,7 @@ test('6.2 an option that is undefined or null is not given: createTraining takes
 });
 
 test('6.2 exact values only: createTraining throws RangeError for an armor that only converts to a listed number', () => {
-  for (const dummyArmor of ['5', '0', true, false, [5], {}, NaN]) {
+  for (const dummyArmor of ['25', '0', true, false, [25], {}, NaN]) {
     assert.throws(() => createTraining({ classId: 'knight', dummyArmor }), RangeError, `dummyArmor: ${JSON.stringify(dummyArmor)}`);
   }
 });
@@ -61,17 +61,18 @@ test('2.8 the first result stands: no further defeats are checked (health writte
 });
 
 test('2.4 step takes baseDamage and armor from the records in the state, not from config.classes (values written by the test)', () => {
-  const state = trainingAt('knight', -60, 0);
+  const state = trainingAt('knight', -60, 0, { armor: 25 });
   state.fighters[0].baseDamage = 40;
   state.dummy.armor = 3;
   const hits = ofType(runTicks(state, T.W + 1, only(0, tapOn([1]))), 'hit');
-  assert.deepStrictEqual(hits.map((h) => h.damage), [37]);
+  assert.deepStrictEqual(hits.map(h => [h.damage, h.absorbed, h.targetArmor]), [[40, 3, 0]]);
   assert.equal(state.dummy.health, state.dummy.maxHealth - 37);
 
-  const duel = duelAt('knight', 'barbarian');
+  const duel = duelAt('knight', 'knight');
   duel.fighters[1].armor = 9;
   const blows = ofType(runTicks(duel, T.W + 1, only(0, tapOn([1]))), 'hit');
-  assert.deepStrictEqual(blows.map((h) => h.damage), [CONFIG.classes.knight.baseDamage - 9]);
+  assert.deepStrictEqual(blows.map(h => [h.damage, h.absorbed, h.targetArmor, h.targetHealth]),
+    [[CONFIG.classes.knight.baseDamage, 9, 0, 100 - (CONFIG.classes.knight.baseDamage - 9)]]);
 });
 
 test('6.2 a missing or null inputs object means neutral frames for everyone, on live ticks and during the countdown', () => {

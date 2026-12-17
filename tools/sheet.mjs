@@ -282,17 +282,17 @@ function dummySheets(art, outDir, tag) {
   const cell = (label, pose) => ({ label: `dummy: ${label}`, radius, draw: (ctx) => drawDummy(ctx, base(pose)) });
   const cells = [
     cell('idle, armor 0', {}),
-    cell('idle, armor 5', { armor: 5 }),
+    cell('idle, armor 25', { armor: 25 }),
     cell('hit=1.0 (blow travels right)', { hit: 1, hitAngle: 0 }),
     cell('hit=0.7', { hit: 0.7, hitAngle: 0 }),
     cell('hit=0.4', { hit: 0.4, hitAngle: 0 }),
     cell('hit=1.0 (blow travels left)', { hit: 1, hitAngle: Math.PI }),
     cell('hit=1.0 flash=1.0', { hit: 1, hitAngle: 0, flash: 1 }),
-    cell('hit=0.8 flash=0.5, armor 5', { hit: 0.8, hitAngle: 0, flash: 0.5, armor: 5 }),
+    cell('hit=0.8 flash=0.5, armor 25', { hit: 0.8, hitAngle: 0, flash: 0.5, armor: 25 }),
     cell('broken 0.3', { broken: 0.3 }),
     cell('broken 0.65', { broken: 0.65 }),
     cell('broken 1.0', { broken: 1 }),
-    cell('broken 1.0, armor 5', { broken: 1, armor: 5 }),
+    cell('broken 1.0, armor 25', { broken: 1, armor: 25 }),
     cell('spawn 0.15', { spawn: 0.15 }),
     cell('spawn 0.5', { spawn: 0.5 }),
     cell('spawn 0.85', { spawn: 0.85 }),
@@ -348,7 +348,7 @@ function arenaSheets(art, outDir, tag) {
   const scenes = {
     empty: [],
     training: [dummy(0, 0), fighter(-130, 0, 'knight')],
-    edges: [dummy(0, 0, { armor: 5 }), fighter(0, -R, 'knight'), fighter(0, R, 'barbarian', { facing: -1, aim: Math.PI }), fighter(-R, 0, 'barbarian'), fighter(R, 0, 'knight', { facing: -1, aim: Math.PI }), fighter(-R * 0.7, R * 0.7, 'knight'), fighter(R * 0.7, -R * 0.7, 'barbarian', { facing: -1, aim: Math.PI })],
+    edges: [dummy(0, 0, { armor: 25 }), fighter(0, -R, 'knight'), fighter(0, R, 'barbarian', { facing: -1, aim: Math.PI }), fighter(-R, 0, 'barbarian'), fighter(R, 0, 'knight', { facing: -1, aim: Math.PI }), fighter(-R * 0.7, R * 0.7, 'knight'), fighter(R * 0.7, -R * 0.7, 'barbarian', { facing: -1, aim: Math.PI })],
     // Eight fighters standing as far out as a blow can leave them on land (their feet 3 wu inside the shore line).
     shore: ring(S, 8, (x, y, i) => fighter(x, y, i % 2 ? 'barbarian' : 'knight', sideOf(x))),
     // Eight fighters floating where the rules put a fighter that fell in, and two on the island.

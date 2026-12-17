@@ -339,7 +339,7 @@ test('2.7 there is no stun: a fighter starts a swing right after a hit, inside i
   assert.equal(state.fighters[1].swing.phase, 'windup');
 
   const later = runToTick(state, HIT_TICK + 1 + T.L, inputs);
-  assert.deepStrictEqual(ofType(later, 'hit').map((h) => [h.tick, h.attackerId, h.targetId, h.damage]), [[HIT_TICK + 1 + T.W, 1, 0, 5]]);
+  assert.deepStrictEqual(ofType(later, 'hit').map((h) => [h.tick, h.attackerId, h.targetId, h.damage]), [[HIT_TICK + 1 + T.W, 1, 0, 10]]);
 });
 
 test('2.7 there is no stun: a press made during the hit reaction is buffered like any other press', () => {

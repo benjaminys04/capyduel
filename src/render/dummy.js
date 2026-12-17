@@ -10,7 +10,7 @@ import { STYLE } from './style.js';
 const TAU = Math.PI * 2;
 const LINE = STYLE.outline;
 const FOOT = CONFIG.training.dummy.radius;
-const BARE = Math.min(...CONFIG.training.dummy.armorOptions); // the lowest armor option wears no props
+const BARE = 0; // the armor props show while the dummy has armor left (SPEC 7.4)
 
 // barY: the bar (10 wu tall, centred here) floats 8 wu clear of the pot helmet and 12 of the bare head.
 // bounds: every pose the game produces, a hit landing in the middle of a reset included, draws inside

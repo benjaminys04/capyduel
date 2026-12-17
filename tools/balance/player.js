@@ -45,6 +45,7 @@ export function observe(f, view = {}) {
   view.vx = f.vx;
   view.vy = f.vy;
   view.health = f.health;
+  view.armor = f.armor;
   view.phase = f.swing.phase;
   view.elapsed = f.swing.elapsed;
   view.rolling = f.roll.active;
@@ -63,6 +64,9 @@ export function player(me, otherClass, p, skill, config, seed) {
   const { grassRadius } = config.arena;
   const { tickRate } = config;
   const { moveSpeed, radius, windupTicks, swingMoveFactor } = me;
+  // What each side started with: health and armor together (SPEC 2.4).
+  const full = me.maxHealth + me.maxArmor;
+  const foeFull = config.classes[otherClass].maxHealth + config.classes[otherClass].armor;
   const hold = Math.round(skill.reaction / 3);
   const horizon = windupTicks / tickRate;
   const spin = rng() < 0.5 ? -1 : 1;
@@ -108,8 +112,9 @@ export function player(me, otherClass, p, skill, config, seed) {
     const danger = !foe.rolling && !safe && gap < threat + moveSpeed * enemyFactor * enemyHorizon + radius * 0.5;
     const hurt = !!me.knockback || me.hitReactLeft > 0;
     const retreat = (hurt && rng() < p.disengage) || (danger && rng() < (alert ? p.respect : p.bait));
-    const urgency = Math.sign(foe.health - me.health) *
-      (p.health * Math.abs(foe.health - me.health) / me.maxHealth + p.clock * t ** 4);
+    // Who is ahead is read as the time limit reads it: by the share of health and armor each has left.
+    const behind = (foe.health + foe.armor) / foeFull - (me.health + me.armor) / full;
+    const urgency = Math.sign(behind) * (p.health * Math.abs(behind) + p.clock * t ** 4);
     const chase = !retreat && (rng() < p.press + urgency || (safe && rng() < p.punish)
       || (pinned && rng() < p.push) || (charged && rng() < p.commit));
     const goal = chase ? 2 * radius : retreat ? threat + radius : range - urgency * radius;

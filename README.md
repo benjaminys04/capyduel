@@ -16,17 +16,17 @@ A 1v1 melee duel between two capybaras on a small island, in the browser. Knock 
 
 | Class | Weapon | Health | Base damage | Armor |
 |---|---|---|---|---|
-| Knight Capybara | Sword | 100 | 10 | 5 |
+| Knight Capybara | Sword | 100 | 10 | 25 |
 | Barbarian Capybara | Mace | 100 | 15 | 0 |
 
-Damage dealt = the attacker's base damage minus the defender's armor.
+Damage dealt = the attacker's base damage (times 3 on the Barbarian's third hit in a row). Armor is a second bar on top of the health bar: hits use it up first, what a hit has left over goes on to health, and armor does not come back. Once it is used up, the bar is gone.
 
 The two classes are tuned to be an even match that plays differently:
 
 | | Knight | Barbarian |
 |---|---|---|
 | Swing | one every 0.45 s | one every 0.75 s, swung without slowing down |
-| Third hit in a row | no bonus | 3 × damage (45, or 40 against armor) and a longer push |
+| Third hit in a row | no bonus | 3 × damage (45) and a longer push |
 | Knockback dealt | 30 | 55 |
 | Roll | 0.25 s | 0.45 s |
 
@@ -37,7 +37,7 @@ There is no fence: a hit that pushes a fighter across the shore puts them in the
 - **One page, no assets.** The whole game is a single self-contained HTML file. Every capybara, weapon, ripple and lily pad is drawn in code on Canvas 2D; there are no image files. The same file runs from capyduel.com or from a double click.
 - **One simulation, two homes.** A deterministic 60 Hz simulation (`src/core/`) has no DOM and no clock. The browser runs it for Training and for prediction; the server runs it for the real fight.
 - **Authoritative server.** Online fights run on Cloudflare Workers, one Durable Object per arena (`server/`). Clients send input frames only. The server owns positions, hits, health and the result, and sends a snapshot after every tick. Quick Match pairs players from the same part of the world first and creates their arena there.
-- **Prediction.** The client redraws the fight from each snapshot forward with its own unacknowledged inputs, so your capybara answers your keys at once, and blends corrections away over a tenth of a second. Hits and health are never predicted: a damage number on screen is always one the server sent.
+- **Prediction.** The client redraws the fight from each snapshot forward with its own unacknowledged inputs, so your capybara answers your keys at once, and blends corrections away over a tenth of a second. Hits, health and armor are never predicted: a damage number on screen is always one the server sent.
 - **Nothing stored.** No accounts, no cookies, no database. A display name lives only in the arena it is used in.
 - **Locked down.** Every page is served with a strict Content-Security-Policy (scripts and styles by hash only), no framing, HSTS, and per-address limits on new connections.
 - **Balance by simulation.** `tools/balance.mjs` plays hundreds of thousands of fights between scripted players of equal skill to check that neither class is the better pick (`SPEC.md`, section 2.14).

@@ -199,7 +199,7 @@ test('2.9 a swing active on the reset tick hits the fresh dummy', () => {
   assertEvents(runTicks(state, 1), [
     { type: 'dummyReset', tick: reset },
     { type: 'hit', tick: reset, attackerId: 0, targetId: 'dummy', damage: 10, power: 1, streak: 0,
-      targetHealth: 90, x: 0, y: 0, angle: 0 },
+      absorbed: 0, targetArmor: 0, targetHealth: 90, x: 0, y: 0, angle: 0 },
   ]);
 });
 

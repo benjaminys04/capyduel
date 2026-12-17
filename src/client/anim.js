@@ -12,6 +12,7 @@ const wobbleTicks = ticks(STYLE.anim.dummyWobbleTime);
 const breakTicks = ticks(STYLE.anim.dummyBreakTime);
 const spawnTicks = ticks(STYLE.anim.dummySpawnTime);
 const moveStep = 1 / (0.1 * CONFIG.tickRate);
+const liftStep = 1 / (0.15 * CONFIG.tickRate);
 
 function swingPose(fighter, alpha, result) {
   const { swing, windupTicks, activeTicks, swingTicks } = fighter;
@@ -74,6 +75,7 @@ function track(body) {
     body, dummy, pose, swing: {}, roll: {},
     x: body.x, y: body.y, lastX: body.x, lastY: body.y, dx: 0, dy: 0,
     previousMove: 0, move: 0, cycle: 0, stride: 0, flashLeft: 0, reactLeft: 0,
+    armorLift: body.armor > 0 ? 1 : 0, // 1 while the armor bar shows above the health bar
   };
 }
 
@@ -119,6 +121,7 @@ export function createAnimation(state, { you, name } = {}) {
       item.dy = y - item.lastY;
       item.lastX = x;
       item.lastY = y;
+      item.armorLift = clamp(item.armorLift + (body.armor > 0 ? liftStep : -liftStep));
       if (item.dummy) continue;
 
       if (item.flashLeft) item.flashLeft--;

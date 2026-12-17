@@ -25,7 +25,7 @@ function expectedFighter(config, id, classId, name, spawn) {
     health: cls.maxHealth,
     maxHealth: cls.maxHealth,
     baseDamage: cls.baseDamage,
-    armor: cls.armor,
+    armor: cls.armor, maxArmor: cls.armor,
     radius: config.fighter.radius,
     moveSpeed: config.fighter.moveSpeed,
     swingMoveFactor: config.kits[classId].swing.moveFactor,
@@ -59,7 +59,7 @@ function expectedDummy(config, armor) {
     radius: d.radius,
     health: d.maxHealth,
     maxHealth: d.maxHealth,
-    armor,
+    armor, maxArmor: armor,
     broken: false,
     resetLeft: 0,
     breakCount: 0,
@@ -97,10 +97,10 @@ function expectedDuel(config, classes, names, countdownTicks) {
   };
 }
 
-test('6.2 sim.js exports ticks, computeDamage, neutralInput, arcHit, createTraining, createDuel, setDummyArmor, step', () => {
+test('6.2 sim.js exports ticks, computeDamage, splitDamage, timeResult, neutralInput, arcHit, createTraining, createDuel, setDummyArmor, step', () => {
   for (const name of [
     'ticks',
-    'computeDamage', 'swingTiming', 'predictStep',
+    'computeDamage', 'splitDamage', 'timeResult', 'swingTiming', 'predictStep',
     'neutralInput',
     'arcHit',
     'createTraining',
@@ -131,22 +131,22 @@ test('6.2 createTraining (Knight): the initial state matches the documented shap
   assertPlainJson(state);
 });
 
-test('6.2 createTraining (Barbarian, dummy armor 5, named): the initial state matches the documented shape', () => {
-  const state = createTraining({ classId: 'barbarian', dummyArmor: 5, name: 'Bruno' });
-  assertDeepClose(state, expectedTraining(CONFIG, 'barbarian', 'Bruno', 5), 0);
+test('6.2 createTraining (Barbarian, dummy armor 25, named): the initial state matches the documented shape', () => {
+  const state = createTraining({ classId: 'barbarian', dummyArmor: 25, name: 'Bruno' });
+  assertDeepClose(state, expectedTraining(CONFIG, 'barbarian', 'Bruno', 25), 0);
   assertPlainJson(state);
 });
 
-test('6.2 createTraining: the fighter copies the locked class stats (100/10/5 and 100/15/0)', () => {
+test('6.2 createTraining: the fighter copies the locked class stats (100/10/25 and 100/15/0)', () => {
   const k = createTraining({ classId: 'knight' }).fighters[0];
   assert.deepStrictEqual(
-    { health: k.health, maxHealth: k.maxHealth, baseDamage: k.baseDamage, armor: k.armor },
-    { health: 100, maxHealth: 100, baseDamage: 10, armor: 5 },
+    { health: k.health, maxHealth: k.maxHealth, baseDamage: k.baseDamage, armor: k.armor, maxArmor: k.maxArmor },
+    { health: 100, maxHealth: 100, baseDamage: 10, armor: 25, maxArmor: 25 },
   );
   const b = createTraining({ classId: 'barbarian' }).fighters[0];
   assert.deepStrictEqual(
-    { health: b.health, maxHealth: b.maxHealth, baseDamage: b.baseDamage, armor: b.armor },
-    { health: 100, maxHealth: 100, baseDamage: 15, armor: 0 },
+    { health: b.health, maxHealth: b.maxHealth, baseDamage: b.baseDamage, armor: b.armor, maxArmor: b.maxArmor },
+    { health: 100, maxHealth: 100, baseDamage: 15, armor: 0, maxArmor: 0 },
   );
 });
 

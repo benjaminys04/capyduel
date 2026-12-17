@@ -1,5 +1,5 @@
 import { CONFIG } from '../src/config.js';
-import { createDuel, step, ticks } from '../src/core/sim.js';
+import { createDuel, step, ticks, timeResult } from '../src/core/sim.js';
 import {
   CLOSE, PROTOCOL_VERSION, cleanName, guestName, packFrame, unpackFrame,
 } from '../src/net/protocol.js';
@@ -130,11 +130,6 @@ function createInputQueue(net) {
   }
 
   return { push, consume, get ack() { return ack; }, get size() { return frames.length; } };
-}
-
-function timeResult([a, b]) {
-  if (a.health === b.health) return { winnerId: null, reason: 'draw' };
-  return { winnerId: a.health > b.health ? 0 : 1, reason: 'time' };
 }
 
 export function createRoom({ code, kind, config = CONFIG, send, close, random = Math.random }) {

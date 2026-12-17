@@ -79,6 +79,7 @@ test('socket host overrides do not change the invite base', () => {
 });
 
 test('host joins on room, shows one idle tag, waits while hidden, readies once per new pairing', () => {
+  assert.equal(CONFIG.version, 5);
   const { game, page, sockets } = setup();
   assert.equal(game.inspect(), null);
   game.start('friend', profile);
@@ -317,12 +318,14 @@ test('inputBatch 2 batches pairs, flushes attack edges and neutral input on hide
 test('server events create damage numbers, result waits for animation, rematch is manual', () => {
   const { game, events, page, socket } = fight();
   const msg = snap(ticks(CONFIG.duel.countdown));
-  const damage = CONFIG.classes.knight.baseDamage - CONFIG.classes.barbarian.armor;
-  msg.ev = [{ type: 'hit', x: 25, y: 0, damage, targetId: 1 }];
+  const damage = CONFIG.classes.knight.baseDamage;
+  msg.f[1].health -= damage;
+  msg.ev = [{ type: 'hit', x: 25, y: 0, damage, absorbed: 0, targetArmor: 0, targetHealth: msg.f[1].health, targetId: 1 }];
   socket.receive(msg);
   assert.equal(game.view().countdown, 'Fight!');
   assert.deepEqual(events, msg.ev);
   assert.equal(game.effects.snapshot().numbers[0].value, damage);
+  assert.equal(game.effects.snapshot().numbers[0].absorbed, 0);
   socket.receive({ t: 'end', winner: 0, reason: 'ko', wins: [1, 0] });
   socket.receive({ ...room, round: 1, seats: [{ ...host, wins: 1 }, { ...guest, ready: true }] });
   const before = socket.sent.length;
@@ -340,6 +343,57 @@ test('server events create damage numbers, result waits for animation, rematch i
   assert.deepEqual(events, []);
   assert.equal(game.view().phase, 'countdown');
   assert.equal(game.effects.snapshot().numbers.length, 0);
+  assert.equal(game.view().me.armor, CONFIG.classes.knight.armor);
+  assert.equal(game.view().foe.armor, CONFIG.classes.barbarian.armor);
+});
+
+test('online armor updates on the hit snapshot and an untouched rematch is level at time', () => {
+  const { game, socket, page } = fight();
+  const { armor, maxHealth } = CONFIG.classes.knight;
+  const damage = CONFIG.classes.barbarian.baseDamage;
+  let left = armor;
+  for (let i = 1; i <= 2; i++) {
+    const msg = snap(ticks(CONFIG.duel.countdown) + i * ticks(CONFIG.kits.barbarian.swing.cooldown));
+    const absorbed = Math.min(left, damage);
+    left -= absorbed;
+    const health = maxHealth - Math.max(0, i * damage - armor);
+    Object.assign(msg.f[0], { armor: left, health });
+    msg.ev = [{ type: 'hit', x: 0, y: 0, attackerId: 1, targetId: 0, damage, absorbed, targetArmor: left, targetHealth: health }];
+    socket.receive(msg);
+    const { me } = game.view();
+    assert.deepEqual([me.armor, me.maxArmor, me.health], [left, armor, health]);
+    const number = game.effects.snapshot().numbers.at(-1);
+    assert.deepEqual([number.value, number.absorbed], [damage, absorbed]);
+  }
+  socket.receive({ t: 'end', reason: 'time', winner: 1, wins: [0, 1] });
+  page.time += CONFIG.duel.resultDelay * 1000;
+  game.rematch();
+  socket.receive({ ...start, round: 2 });
+  socket.receive(snap());
+  assert.equal(game.view().me.armor, armor);
+  socket.receive({ ...snap(ticks(CONFIG.duel.countdown + CONFIG.duel.timeLimit)), tl: 0 });
+  socket.receive({ t: 'end', reason: 'draw', winner: null, wins: [0, 1] });
+  page.time += CONFIG.duel.resultDelay * 1000;
+  assert.equal(game.view().result.outcome, 'draw');
+  assert.equal(game.view().result.explanation, 'Level when time ran out');
+});
+
+test('a Knight tag descends smoothly after armor breaks while the Barbarian tag stays down', () => {
+  const state = createDuel({ fighters: room.seats, countdown: 0 });
+  const animation = createAnimation(state, { you: 0 });
+  const lift = () => animation.sample(0, 0).map(item => item.armorLift);
+  assert.deepEqual(lift(), [1, 0]);
+  state.fighters[0].armor = 0;
+  let previous = 1;
+  const duration = ticks(0.15);
+  for (let i = 1; i <= duration; i++) {
+    animation.advance();
+    const [knight, barbarian] = lift();
+    assert.ok(knight < previous && knight >= 0);
+    assert.equal(barbarian, 0);
+    previous = knight;
+  }
+  assert.ok(previous < 1e-6);
 });
 
 test('forfeit preserves the final score and restores the invite before the next pairing', () => {
@@ -572,6 +626,30 @@ test('a shore crossing centres the splash at the float position before the delay
   assert.equal(game.view().result.explanation, 'Knocked into the water');
 });
 
+test('a broken dummy takes a new setting immediately and keeps it on reset', () => {
+  const { debug } = setup();
+  const input = { frame: () => ({ aim: 0, attack: true }) };
+  const game = startTraining('knight', input, debug);
+  const { dummy, fighters: [player], stats } = game.state;
+  const [low, high] = CONFIG.training.dummy.armorOptions;
+  player.x = dummy.x - player.radius - dummy.radius;
+  const hits = Math.ceil((dummy.maxHealth + low) / CONFIG.classes.knight.baseDamage);
+  for (let i = 0; i < hits * player.swingTicks && !dummy.broken; i++) game.advance();
+  assert.ok(dummy.broken);
+  input.frame = () => ({});
+  const before = structuredClone(stats);
+  const count = player.swing.count;
+  for (const setting of [high, low, high]) {
+    game.setArmor(setting);
+    const v = game.view();
+    assert.deepEqual([v.dummyBroken, v.dummyHealth, v.dummyArmor, v.dummyMaxArmor], [true, 0, setting, setting]);
+  }
+  for (let i = 0; i < ticks(CONFIG.training.dummy.resetDelay); i++) game.advance();
+  assert.deepEqual([dummy.broken, dummy.health, dummy.armor, dummy.maxArmor], [false, dummy.maxHealth, high, high]);
+  assert.deepEqual(stats, before);
+  assert.equal(player.swing.count, count);
+});
+
 test('Training keeps the last hit power on the panel, emits it on the number and shakes only for a combo', () => {
   const { debug } = setup();
   const input = { frame: () => ({ moveX: 0, moveY: 0, aim: 0, attack: true, roll: false }) };
@@ -582,15 +660,28 @@ test('Training keeps the last hit power on the panel, emits it on the number and
   player.x = dummy.x - player.radius - dummy.radius;
   player.y = dummy.y;
   assert.equal(game.view().lastPower, 1);
+  const setting = CONFIG.training.dummy.armorOptions.at(-1);
+  game.setArmor(setting);
+  let armor = setting;
+  let health = dummy.maxHealth;
   for (let n = 1; n <= combo.hits; n++) {
     for (let i = 0; i < player.swingTicks && stats.hitCount < n; i++) game.advance();
     assert.equal(stats.hitCount, n);
     const power = n === combo.hits ? combo.damageFactor : 1;
+    const damage = CONFIG.classes.barbarian.baseDamage * power;
+    const absorbed = Math.min(armor, damage);
+    armor -= absorbed;
+    health = Math.max(0, health - (damage - absorbed));
+    const view = game.view();
+    assert.deepEqual([view.dummyArmor, view.dummyMaxArmor, view.dummyHealth], [armor, setting, health]);
+    assert.equal(game.sample(0, 0).find(item => item.dummy).pose.armor, armor);
     assert.equal(game.view().lastPower, power);
     game.effects.begin(0);
     const fx = game.effects.snapshot();
     assert.equal(fx.shake > 0, power > 1);
     assert.equal(fx.numbers.at(-1).power, power);
+    assert.equal(fx.numbers.at(-1).absorbed, absorbed);
+    assert.equal(stats.lastHit, damage);
     assert.equal(fx.numbers.at(-1).value, stats.lastHit);
   }
   input.frame = () => ({});

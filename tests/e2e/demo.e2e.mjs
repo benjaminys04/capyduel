@@ -12,6 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildPage, findExternalReferences, ROOT } from '../../tools/build.mjs';
+import { afterHit, damageOf, checkGuide, checkHit, checkTraining } from './armor-checks.mjs';
 import { CONFIG } from '../../src/config.js';
 import { CONFIG as ALT } from '../fixtures/alt-config.js';
 
@@ -111,6 +112,7 @@ class Game {
     await this.page.waitForFunction((n) => window.__capy.screen() === n, name, { timeout: 5000 }).catch(() => {});
     const now = await this.screen();
     expect(now === name, `expected screen "${name}", the hook says "${now}"`);
+    if (name !== 'title') await checkGuide(this.page, false);
     const visible = await this.visibleScreens();
     expect(visible.length === 1 && visible[0] === testid, `expected exactly ${testid} visible, got [${visible.join(', ')}]`);
   }
@@ -225,7 +227,7 @@ class Game {
             tick: s.tick, x: f.x, y: f.y, vx: f.vx, vy: f.vy, aim: f.aim, phase: f.swing.phase, count: f.swing.count, health: f.health,
             rolling: f.roll.active, rollCount: f.roll.count, rollCd: f.rollCooldownLeft, streak: f.streak, moving: f.moving,
             dx: d.x, dy: d.y, dHealth: d.health, dFlash: d.flashLeft, dLastHit: d.lastHitTick, broken: d.broken, armor: d.armor,
-            numbers: window.__capy.fx().numbers.map((n) => ({ value: n.value, x: n.x, y: n.y, power: n.power })),
+            numbers: window.__capy.fx().numbers.map((n) => ({ value: n.value, x: n.x, y: n.y, power: n.power, absorbed: n.absorbed })),
             shake: window.__capy.fx().shake, meter: window.__capy.fx().meter, pips: window.__capy.fx().pips,
             hudDummy: read('hud-dummy-health'), hudPlayer: read('hud-player-health'), lastHit: read('stat-last-hit'),
             scrollX: window.scrollX, scrollY: window.scrollY, top: document.scrollingElement ? document.scrollingElement.scrollTop : 0,
@@ -287,16 +289,12 @@ async function test(id, title, fn) {
   console.log(`${entry.status === 'pass' ? 'PASS' : 'FAIL'}  ${id}  ${title}${entry.error ? `\n      ${entry.error}` : ''}${entry.notes.length ? `\n      ${entry.notes.join('\n      ')}` : ''}`);
 }
 
-const CLASS_TABLE = {
-  knight: { name: 'Knight Capybara', weapon: 'Sword', health: '100', damage: '10', armor: '5' },
-  barbarian: { name: 'Barbarian Capybara', weapon: 'Mace', health: '100', damage: '15', armor: '0' },
-};
-const DAMAGE_TABLE = [
-  ['knight', 0, 10],
-  ['knight', 5, 5],
-  ['barbarian', 0, 15],
-  ['barbarian', 5, 10],
-];
+const [low, high] = CONFIG.training.dummy.armorOptions;
+const CLASS_TABLE = Object.fromEntries(Object.values(CONFIG.classes).map(c => [c.id, {
+  name: c.name, weapon: c.weapon, health: String(c.maxHealth), damage: String(c.baseDamage), armor: String(c.armor),
+}]));
+const DAMAGE_TABLE = Object.keys(CONFIG.classes).flatMap(cls =>
+  CONFIG.training.dummy.armorOptions.map(armor => [cls, armor, damageOf(cls)]));
 // Kit numbers in ticks, per class (SPEC 2.3, 2.6, 2.11). They are tuned, so every expectation is computed from the config.
 const kitOf = (cls, config = CONFIG) => {
   const k = config.kits[cls];
@@ -309,28 +307,23 @@ const KIT = { knight: kitOf('knight'), barbarian: kitOf('barbarian') };
 const C = Math.max(KIT.knight.C, KIT.barbarian.C); // a wait that covers one whole swing of either class
 const ROLL_BUFFER = ticksOf(CONFIG.roll.inputBuffer);
 // The damage of consecutive hits of one class on a dummy (SPEC 2.4, 2.13), and the hits that break it.
-const hitValue = (cls, armor, power = 1, config = CONFIG) => Math.max(0, config.classes[cls].baseDamage * power - armor);
-function hitSeries(cls, armor, count, config = CONFIG, streak = 0) {
-  const combo = config.kits[cls].combo;
+function hitSeries(cls, armor, count, config = CONFIG, health = config.training.dummy.maxHealth) {
+  const { combo } = config.kits[cls];
   const out = [];
-  let run = streak;
-  for (let i = 0; i < count; i += 1) {
-    run += 1;
-    const powered = Boolean(combo) && run === combo.hits;
-    if (powered) run = 0;
-    out.push({ damage: hitValue(cls, armor, powered ? combo.damageFactor : 1, config), power: powered ? combo.damageFactor : 1, streak: combo ? run : 0 });
+  for (let n = 1; n <= count && health > 0; n++) {
+    const streak = combo ? n % combo.hits : 0;
+    const power = combo && !streak ? combo.damageFactor : 1;
+    const next = afterHit(armor, health, damageOf(cls, power, config));
+    out.push({ ...next, power, streak });
+    armor = next.targetArmor;
+    health = next.targetHealth;
   }
   return out;
 }
 function hitsToBreak(cls, armor, health, config = CONFIG) {
-  const out = [];
-  let left = health;
-  while (left > 0 && out.length < 200) {
-    const next = hitSeries(cls, armor, out.length + 1, config).pop();
-    out.push(next);
-    left -= next.damage;
-  }
-  return out;
+  const hits = hitSeries(cls, armor, 200, config, health);
+  expect(hits.at(-1)?.targetHealth === 0, 'test setup: the dummy must break');
+  return hits;
 }
 const FLASH = ticksOf(CONFIG.hit.flashTime);
 const RESET = ticksOf(CONFIG.training.dummy.resetDelay);
@@ -351,7 +344,7 @@ async function armorShown(game, armor) {
     )
     .catch(() => {});
   const state = await game.state();
-  expect(state.dummy.armor === armor, `the dummy armor is ${state.dummy.armor}, expected ${armor}`);
+  expect(state.dummy.maxArmor === armor && state.dummy.armor === armor, `the dummy armor is ${state.dummy.armor}, expected ${armor}`);
   expect((await game.pressed(`toggle-armor-${armor}`)) === 'true', `toggle-armor-${armor} is not pressed although the dummy armor is ${armor}`);
   expect((await game.text('hud-dummy-armor')) === String(armor), `hud-dummy-armor shows "${await game.text('hud-dummy-armor')}", expected "${armor}"`);
 }
@@ -366,6 +359,8 @@ chrome = await chromium.launch({ channel: 'chrome', headless: true });
 await test('D2', 'Navigation with the mouse and Esc', async ({ open }) => {
   const g = await open();
   await g.expectScreen('title', 'screen-title');
+  await checkGuide(g.page, true);
+  expect(await g.page.evaluate(() => window.__capy.version === '5'), 'expected version 5');
   const modes = await g.page.locator('[data-testid^="btn-mode-"]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-testid')));
   expect(modes.join(',') === 'btn-mode-training,btn-mode-friend,btn-mode-quick', `the title must list Training Arena, Play a Friend and Quick Match, got [${modes.join(', ')}]`);
   expect((await g.page.evaluate(() => window.__capy.net())) === null, 'net() must be null before an online mode is chosen');
@@ -398,6 +393,8 @@ await test('D3', 'Class cards show the locked stats; selection works and survive
   const g = await open();
   await g.click('btn-mode-training');
   expect((await g.pressed('card-knight')) === 'true' && (await g.pressed('card-barbarian')) === 'false', 'the Knight must be preselected on first use');
+  const rule = await g.page.locator('.rule-line > span').allTextContents();
+  expect(rule.join(' ') === 'Damage dealt = base damage × hit power · Armor takes hits first. Once it is used up, it is gone', rule.join(' '));
   for (const [cls, want] of Object.entries(CLASS_TABLE)) {
     const got = {
       name: await g.text('class-name', `card-${cls}`),
@@ -585,50 +582,55 @@ await test('D5', 'Aim follows the mouse; click and Space swing; held swings are 
   expect(hits.every((h) => h.targetId === 'dummy' && h.attackerId === 0), 'hit events must be fighter 0 on the dummy');
 });
 
-await test('D6', 'The four damage values and the two powered ones, read from the side panel and from the hit events', async ({ open, note }) => {
-  const seen = [];
-  for (const cls of ['knight', 'barbarian']) {
-    const g = await open();
-    await g.toTraining(cls);
-    await g.walkTo(STRIKE_X, 0);
-    for (const [c, armor, damage] of DAMAGE_TABLE.filter((row) => row[0] === cls)) {
-      await setArmor(g, armor);
-      const hit = await g.strikeDummy({ withSpace: armor === 5 });
-      await g.page.waitForFunction((d) => document.querySelector('[data-testid="stat-last-hit"]').textContent.trim() === String(d), damage, { timeout: 2000 }).catch(() => {});
-      const shown = await g.text('stat-last-hit');
-      seen.push(`${c} vs armor ${armor}: event ${hit.damage}, panel ${shown}`);
-      expect(hit.damage === damage, `${c} vs armor ${armor}: the hit event says ${hit.damage}, expected ${damage}`);
-      expect(shown === String(damage), `${c} vs armor ${armor}: Last hit shows "${shown}", expected "${damage}"`);
-      expect((await g.text('hud-dummy-armor')) === String(armor), `the HUD must show dummy armor ${armor}`);
-      expect(hit.power === 1, `${c} vs armor ${armor}: a first or second hit in a row must have power 1, got ${hit.power}`);
-    }
-    // The third hit in a row (SPEC 2.13). The two hits above were this fighter's first two, the second at armor 5.
-    const combo = CONFIG.kits[cls].combo;
-    const third = await g.strikeDummy();
-    await g.page.waitForFunction((d) => document.querySelector('[data-testid="stat-last-hit"]').textContent.trim() === String(d), third.damage, { timeout: 2000 }).catch(() => {});
-    if (combo && combo.hits === 3) {
-      const want = hitValue(cls, 5, combo.damageFactor);
-      expect(third.damage === want && third.power === combo.damageFactor && third.streak === 0, `${cls}: the third hit in a row at armor 5 must be ${want} with power ${combo.damageFactor}, got ${third.damage} (power ${third.power}, streak ${third.streak})`);
-      expect((await g.text('stat-last-hit')) === String(want), `${cls}: Last hit must show the powered ${want}, shows "${await g.text('stat-last-hit')}"`);
-      expect((await g.loc('stat-last-hit').getAttribute('data-power')) === String(combo.damageFactor), `${cls}: stat-last-hit must carry data-power="${combo.damageFactor}" after a powered hit`);
-      seen.push(`${cls} third hit in a row vs armor 5: event ${third.damage}, power ${third.power}`);
-      // And at armor 0: two plain hits, then the powered one.
-      await setArmor(g, 0);
-      const run = [await g.strikeDummy(), await g.strikeDummy(), await g.strikeDummy()];
-      const wantRun = hitSeries(cls, 0, 3);
-      expect(run.map((h) => h.damage).join() === wantRun.map((h) => h.damage).join() && run.map((h) => h.power).join() === wantRun.map((h) => h.power).join(),
-        `${cls} vs armor 0: three hits in a row gave ${run.map((h) => `${h.damage} (power ${h.power})`).join(', ')}, expected ${wantRun.map((h) => `${h.damage} (power ${h.power})`).join(', ')}`);
-      await g.page.waitForFunction((d) => document.querySelector('[data-testid="stat-last-hit"]').textContent.trim() === String(d), wantRun[2].damage, { timeout: 2000 }).catch(() => {});
-      expect((await g.text('stat-last-hit')) === String(wantRun[2].damage), `${cls}: Last hit must show ${wantRun[2].damage}, shows "${await g.text('stat-last-hit')}"`);
-      seen.push(`${cls} three in a row vs armor 0: ${run.map((h) => h.damage).join(', ')}`);
-    } else {
-      const want = hitValue(cls, 5);
-      expect(third.damage === want && third.power === 1 && third.streak === 0, `${cls} has no combo: its third hit in a row must be a plain ${want}, got ${third.damage} (power ${third.power}, streak ${third.streak})`);
-      expect((await g.loc('stat-last-hit').getAttribute('data-power')) === '1', `${cls}: stat-last-hit must carry data-power="1"`);
-      seen.push(`${cls} third hit in a row vs armor 5: ${third.damage}, not powered`);
+// Start each pairing fresh. A swing can expend the last armor and take health on the same tick.
+async function playTrainingSeries(g, note) {
+  const { config } = g;
+  const { dummy } = config.training;
+  for (const cls of Object.keys(config.classes)) {
+    for (const setting of dummy.armorOptions) {
+      if (await g.screen() === 'training') await g.click('btn-change-class');
+      await g.toTraining(cls);
+      await g.walkTo(dummy.x - config.fighter.radius - dummy.radius - 24, dummy.y);
+      await setArmor(g, setting);
+      const hud = (armor, hp) => checkTraining(g.page, cls, setting, armor, hp, config);
+      await hud(setting, dummy.maxHealth);
+      const capture = config === CONFIG && setting === high;
+      if (capture) await g.shot(`armor-${cls}-${setting}`);
+      const hits = hitsToBreak(cls, setting, dummy.maxHealth, config);
+      let total = 0;
+      for (const [i, want] of hits.entries()) {
+        const label = `${cls} vs ${setting}, hit ${i + 1}`;
+        const hit = await g.strikeDummy({ withSpace: setting !== dummy.defaultArmor });
+        checkHit(hit, want, label);
+        total += want.damage;
+        const number = await g.page.evaluate(() => window.__capy.fx().numbers.at(-1));
+        expect(number?.value === want.damage && number.power === want.power && number.absorbed === want.absorbed,
+          `${label}: floating number ${JSON.stringify(number)} expected ${JSON.stringify(want)}`);
+        const state = await g.state();
+        expect(state.stats.hitCount === i + 1 && state.stats.lastHit === want.damage && state.stats.totalDamage === total, label + ': wrong statistics');
+        expect(await g.text('stat-last-hit') === String(want.damage) && await g.text('stat-total-damage') === String(total)
+          && await g.text('stat-hit-count') === String(i + 1) && await g.loc('stat-last-hit').getAttribute('data-power') === String(want.power),
+          label + ': panel does not show damage, power, total and count');
+        const broken = i + 1 === hits.length;
+        expect(state.dummy.broken === broken && state.dummy.breakCount === Number(broken), label + ': wrong break count');
+        await hud(want.targetArmor, want.targetHealth);
+        if (capture && want.absorbed) await g.shot(`armor-${cls}-${want.targetArmor}`);
+      }
+      await g.page.waitForFunction(() => window.__capy.events().some(e => e.type === 'dummyReset'));
+      const events = await g.events();
+      const broke = events.find(e => e.type === 'dummyBroken');
+      const reset = events.find(e => e.type === 'dummyReset');
+      expect(broke.tick === events.findLast(e => e.type === 'hit').tick && reset.tick - broke.tick === ticksOf(dummy.resetDelay, config),
+        `${cls} vs ${setting}: wrong break/reset ticks`);
+      await hud(setting, dummy.maxHealth);
+      expect(!(await g.state()).dummy.broken && await g.text('stat-total-damage') === String(total), 'reset changed statistics or left dummy broken');
+      note(`${cls} vs ${setting}, broke on hit ${hits.length}, reset to ${setting}/${dummy.maxHealth}. Armor/health: ${hits.map(h => h.targetArmor + '/' + h.targetHealth).join(', ')}`);
     }
   }
-  for (const line of seen) note(line);
+}
+
+await test('D6', 'Both classes against both settings, every hit through break and reset', async ({ open, note }) => {
+  await playTrainingSeries(await open({ dpr: 2 }), note);
 });
 
 await test('D7', 'Every hit shows a floating number at once, a flash and a wobble', async ({ open, note }) => {
@@ -640,7 +642,8 @@ await test('D7', 'Every hit shows a floating number at once, a flash and a wobbl
   await g.startRecorder();
   await g.page.mouse.down();
   await g.waitTicks(3 * C);
-  await setArmor(g, 5).catch(() => {});
+  await g.page.keyboard.press('KeyT');
+  await armorShown(g, high);
   await g.waitTicks(3 * C);
   await g.page.mouse.up();
   await g.waitTicks(20);
@@ -651,7 +654,7 @@ await test('D7', 'Every hit shows a floating number at once, a flash and a wobbl
   for (const hit of hits) {
     const i = frames.findIndex((f) => f.tick >= hit.tick);
     expect(i >= 0, `no frame recorded at or after hit tick ${hit.tick}`);
-    const lag = [0, 1, 2].find((k) => frames[i + k] && frames[i + k].numbers.some((n) => n.value === hit.damage && Math.abs(n.x - hit.x) <= 70 && n.y <= hit.y + 20 && n.y >= hit.y - 220));
+    const lag = [0, 1, 2].find((k) => frames[i + k] && frames[i + k].numbers.some((n) => n.value === hit.damage && n.absorbed === hit.absorbed && Math.abs(n.x - hit.x) <= 70 && n.y <= hit.y + 20 && n.y >= hit.y - 220));
     expect(lag !== undefined, `hit at tick ${hit.tick} (${hit.damage}): no floating number with that value near the dummy within 2 frames (numbers: ${JSON.stringify(frames[i].numbers)})`);
     worstLag = Math.max(worstLag, lag);
     const f = frames[i];
@@ -668,9 +671,9 @@ await test('D8', 'Side panel statistics match the events across both armor setti
   expect((await g.text('stat-last-hit')) === '–' && (await g.text('stat-total-damage')) === '0' && (await g.text('stat-hit-count')) === '0', 'fresh statistics must read dash, 0, 0');
   await g.walkTo(STRIKE_X, 0);
   for (let i = 0; i < 3; i += 1) await g.strikeDummy();
-  await setArmor(g, 5);
+  await setArmor(g, high);
   for (let i = 0; i < 2; i += 1) await g.strikeDummy({ withSpace: true });
-  await setArmor(g, 0);
+  await setArmor(g, low);
   await g.aimAt(0, 0);
   await g.page.mouse.down();
   await g.page.waitForFunction(() => window.__capy.events().some((e) => e.type === 'dummyReset'), null, { timeout: 20000 });
@@ -686,7 +689,7 @@ await test('D8', 'Side panel statistics match the events across both armor setti
   expect(shown.last === String(last) && shown.total === String(total) && shown.count === String(hits.length), `panel ${JSON.stringify(shown)} does not match the events (last ${last}, total ${total}, count ${hits.length})`);
   const s = await g.state();
   expect(s.stats.totalDamage === total && s.stats.hitCount === hits.length && s.stats.lastHit === last, 'state.stats does not match the events');
-  expect(hits.some((h) => h.damage === 15) && hits.some((h) => h.damage === 10), 'the sequence should include hits at both armor settings');
+  expect(hits.some(h => h.absorbed > 0) && hits.some(h => h.absorbed === 0) && hits.every(h => h.damage === damageOf('barbarian', h.power)), 'the sequence should include hits at both armor settings');
   expect(s.dummy.breakCount >= 1, 'the dummy should have broken once');
 });
 
@@ -694,8 +697,10 @@ await test('D9', 'The dummy starts at 100, breaks at 0, cannot be hit while brok
   const g = await open();
   await g.toTraining('barbarian');
   const start = (await g.state()).dummy;
-  expect(start.health === 100 && start.maxHealth === 100 && start.broken === false, `the dummy must start at 100 health, got ${start.health}`);
-  expect((await g.text('hud-dummy-health')) === '100', 'the HUD must show dummy health 100');
+  const { maxHealth } = CONFIG.training.dummy;
+  const playerHealth = CONFIG.classes.barbarian.maxHealth;
+  expect(start.health === maxHealth && start.maxHealth === maxHealth && start.broken === false, `the dummy must start at 100 health, got ${start.health}`);
+  expect((await g.text('hud-dummy-health')) === String(maxHealth), 'the HUD must show full dummy health');
   await g.walkTo(STRIKE_X, 0);
   await g.aimAt(0, 0);
   await g.waitTicks(2);
@@ -716,16 +721,16 @@ await test('D9', 'The dummy starts at 100, breaks at 0, cannot be hit while brok
     expect(breaking.length === 1 && breaking[0].targetHealth === 0, 'the break must come on the tick of the hit that took the dummy to 0');
   }
   const firstBreakHits = hits.filter((h) => h.tick <= broke[0]);
-  const wantBreak = hitsToBreak('barbarian', 0, start.maxHealth);
+  const wantBreak = hitsToBreak('barbarian', low, start.maxHealth);
   expect(firstBreakHits.map((h) => h.damage).join() === wantBreak.map((h) => h.damage).join(), `the Barbarian must break the armor 0 dummy with hits of ${wantBreak.map((h) => h.damage).join(', ')} (got ${firstBreakHits.map((h) => h.damage).join(', ')})`);
   expect(firstBreakHits[firstBreakHits.length - 1].tick - firstBreakHits[0].tick === (firstBreakHits.length - 1) * KIT.barbarian.C, 'the hits must be one Barbarian cooldown apart');
   const whileBroken = frames.filter((f) => f.tick > broke[0] && f.tick < reset[0]);
   expect(whileBroken.length > 20 && whileBroken.every((f) => f.broken === true && f.dHealth === 0), 'the dummy must stay broken at 0 health until the reset');
   const afterReset = frames.find((f) => f.tick >= reset[0]);
   const hitOnReset = hits.filter((h) => h.tick >= reset[0] && h.tick <= afterReset.tick).reduce((sum, h) => sum + h.damage, 0);
-  expect(afterReset.dHealth === 100 - hitOnReset && afterReset.broken === false, `after the reset the dummy must be back at 100 (found ${afterReset.dHealth} with ${hitOnReset} damage since)`);
+  expect(afterReset.dHealth === maxHealth - hitOnReset && afterReset.broken === false, `after the reset the dummy must be back at 100 (found ${afterReset.dHealth} with ${hitOnReset} damage since)`);
   expect(frames.every((f) => f.dx === start.x && f.dy === start.y), 'the dummy moved');
-  expect(frames.every((f) => f.health === 100 && f.hudPlayer === '100'), 'the player health must stay 100');
+  expect(frames.every((f) => f.health === playerHealth && f.hudPlayer === String(playerHealth)), 'the player health must stay 100');
   note(`breaks at ticks ${broke.slice(0, 2).join(', ')}; resets at ${reset.slice(0, 2).join(', ')} (${RESET} ticks later); no hit in between; hits of ${wantBreak.map((h) => h.damage).join(', ')} to break`);
 });
 
@@ -743,7 +748,7 @@ await test('D10', 'The top bars track health; screenshots show world bars and to
   const frames = await g.stopRecorder();
   const wrong = frames.filter((f) => f.hudDummy !== String(f.dHealth));
   expect(wrong.length === 0, `hud-dummy-health disagreed with the state on ${wrong.length} of ${frames.length} frames (first: shows ${wrong[0] && wrong[0].hudDummy}, state ${wrong[0] && wrong[0].dHealth})`);
-  expect(frames.every((f) => f.hudPlayer === '100'), 'hud-player-health must stay 100');
+  expect(frames.every((f) => f.hudPlayer === String(CONFIG.classes.barbarian.maxHealth)), 'hud-player-health must stay 100');
   expect(new Set(frames.map((f) => f.dHealth)).size >= 4, 'the dummy health should have stepped down several times');
   expect((await g.text('hud-player-name')).length > 0 && (await g.text('hud-dummy-name')).length > 0, 'both top bars must carry a name');
   note(`HUD matched the state on all ${frames.length} frames`);
@@ -758,33 +763,38 @@ await test('D16', 'Spawn, dash, controls hint, T and the toggles, no swing from 
   expect(s0.dummy.armor === CONFIG.training.dummy.defaultArmor, 'the dummy must start with the default armor');
   expect((await g.text('stat-last-hit')) === '–', 'Last hit must show an en dash before the first hit');
   expect(await g.loc('controls-hint').isVisible(), 'the controls hint must be visible');
-  expect((await g.pressed('toggle-armor-0')) === 'true' && (await g.pressed('toggle-armor-5')) === 'false', 'the armor 0 toggle must start pressed');
+  expect((await g.pressed(`toggle-armor-${low}`)) === 'true' && (await g.pressed(`toggle-armor-${high}`)) === 'false', 'the armor 0 toggle must start pressed');
 
   await g.walkTo(STRIKE_X, 0);
   await g.strikeDummy();
-  const before = await g.state();
-  const snap = (s) => JSON.stringify([s.dummy.health, s.stats, s.fighters[0].swing.count, s.fighters[0].health]);
-  await g.page.keyboard.press('KeyT');
-  await armorShown(g, 5);
-  await g.page.keyboard.press('KeyT');
-  await armorShown(g, 0);
-  await g.click('toggle-armor-5');
-  await armorShown(g, 5);
-  await g.click('toggle-armor-5'); // pressing the pressed option again changes nothing
-  await armorShown(g, 5);
-  await g.click('toggle-armor-0');
-  await armorShown(g, 0);
-  await g.waitTicks(C + 12);
+  const snap = s => JSON.stringify([s.dummy.health, s.stats, s.fighters[0].swing.count, s.fighters[0].health]);
+  async function change(value, key = false) {
+    const before = snap(await g.state());
+    if (key) await g.page.keyboard.press('KeyT');
+    else await g.click(`toggle-armor-${value}`);
+    await armorShown(g, value);
+    const after = snap(await g.state());
+    expect(after === before, `setting armor to ${value} changed health, statistics or swing count: ${before} -> ${after}`);
+  }
+  await change(high, true);
+  await g.strikeDummy();
+  await change(low, true); // T uses the setting even after some points have gone.
+  await change(high);
+  await g.strikeDummy();
+  await change(high); // reselecting restores the full amount
+  await change(low);
+  const beforeWait = snap(await g.state());
+  await g.waitTicks(C + 12); // Finish recovery and catch an unintended buffered swing.
   const after = await g.state();
-  expect(snap(after) === snap(before), `toggling the armor (T and buttons) changed health, statistics or swing count: ${snap(before)} -> ${snap(after)}`);
 
+  expect(snap(after) === beforeWait, 'a toggle buffered a swing');
   // Space after a button click must swing, not press the button again.
   await g.page.keyboard.down('Space');
   await g.page.keyboard.up('Space');
   await g.waitTicks(C + 12);
   const later = await g.state();
   expect(later.fighters[0].swing.count === after.fighters[0].swing.count + 1, 'Space after a UI click must start one swing');
-  expect(later.dummy.armor === 0, 'Space after a UI click must not toggle the armor again');
+  expect(later.dummy.armor === low, 'Space after a UI click must not toggle the armor again');
 
   // Scrolling and the player's safety.
   await g.startRecorder();
@@ -796,7 +806,7 @@ await test('D16', 'Spawn, dash, controls hint, T and the toggles, no swing from 
   const frames = await g.stopRecorder();
   expect(frames.every((f) => f.scrollX === 0 && f.scrollY === 0 && f.top === 0), 'the page scrolled');
   expect(!(await g.events()).some((e) => e.type === 'hit' && e.targetId !== 'dummy'), 'a hit targeted something other than the dummy');
-  expect((await g.state()).fighters[0].health === 100, 'the player lost health');
+  expect((await g.state()).fighters[0].health === CONFIG.classes.knight.maxHealth, 'the player lost health');
 
   // A fresh Start resets statistics and armor.
   await g.page.keyboard.press('KeyT');
@@ -804,7 +814,7 @@ await test('D16', 'Spawn, dash, controls hint, T and the toggles, no swing from 
   await g.click('btn-start');
   await g.waitTick(2);
   const fresh = await g.state();
-  expect(fresh.dummy.armor === CONFIG.training.dummy.defaultArmor && fresh.stats.hitCount === 0 && fresh.stats.lastHit === null && fresh.dummy.health === 100, 'Start must create a fresh state with default armor and zero statistics');
+  expect(fresh.dummy.armor === CONFIG.training.dummy.defaultArmor && fresh.stats.hitCount === 0 && fresh.stats.lastHit === null && fresh.dummy.health === CONFIG.training.dummy.maxHealth, 'Start must create a fresh state with default armor and zero statistics');
   expect((await g.events()).length === 0 || (await g.events()).every((e) => e.tick <= fresh.tick + 5), 'events() must restart with the new state');
 });
 
@@ -934,7 +944,7 @@ await test('K21', 'Combo: the third hit in a row is the powered one and is shown
   const fresh = await pipsOf();
   expect(fresh && fresh.total === combo.hits - 1 && fresh.filled === 0, `the Barbarian must carry ${combo.hits - 1} empty streak pips at the start (${JSON.stringify(fresh)})`);
   // hits - 1 plain hits, each filling a pip, then the powered one.
-  const want = hitSeries('barbarian', 0, combo.hits);
+  const want = hitSeries('barbarian', low, combo.hits);
   for (let i = 0; i < combo.hits; i += 1) {
     const last = i === combo.hits - 1;
     if (last) await g.startRecorder();
@@ -985,7 +995,7 @@ await test('K21', 'Combo: the third hit in a row is the powered one and is shown
   expect(CONFIG.kits.knight.combo === null ? !kPips : true, `the Knight has no combo and must carry no pips (${JSON.stringify(kPips)})`);
   const kHits = [];
   for (let i = 0; i < 4; i += 1) kHits.push(await k.strikeDummy());
-  const kWant = hitSeries('knight', 0, 4);
+  const kWant = hitSeries('knight', low, 4);
   expect(kHits.map((h) => `${h.damage}/${h.power}`).join() === kWant.map((h) => `${h.damage}/${h.power}`).join(), `Knight: four hits in a row gave ${kHits.map((h) => `${h.damage} (power ${h.power})`).join(', ')}`);
   note(`Knight: ${kHits.map((h) => h.damage).join(', ')}, none powered`);
 });
@@ -1046,18 +1056,25 @@ await test('D14c', 'A bundle built with another config shows and plays by the ot
   const moving = (await g.state()).fighters[0];
   await g.page.keyboard.up('KeyA');
   expect(near(Math.hypot(moving.vx, moving.vy), ALT.fighter.moveSpeed, 0.01), `speed ${Math.hypot(moving.vx, moving.vy)}, the alternate config says ${ALT.fighter.moveSpeed}`);
+  // The alternate roll is short enough to fit between spawn and the south shore.
+  await g.waitTicks(2);
+  const at = (await g.state()).fighters[0];
+  await g.aimAt(at.x, at.y + ALT.kits.knight.roll.distance);
+  await g.waitTicks(2);
+  await g.page.keyboard.press('ShiftLeft');
+  await g.waitTicks(kitOf('knight', ALT).roll + 4);
+  const rolled = (await g.state()).fighters[0];
+  expect(rolled.roll.count === 1 && !rolled.roll.active && near(rolled.y - at.y, ALT.kits.knight.roll.distance, 0.01),
+    `alternate roll: ${rolled.y - at.y} wu, expected ${ALT.kits.knight.roll.distance}`);
   // Damage at both armor options, swing spacing, reset delay.
   const touch = ALT.fighter.radius + d.radius;
   await g.walkTo(-(touch + 30), 0);
   // Consecutive hits of the alternate Knight, one per armor option, with whatever combo the alternate kit gives it.
-  const altSeries = d.armorOptions.map((armor, i) => {
-    const all = hitSeries('knight', armor, i + 1, ALT);
-    return all[i];
-  });
+  const altSeries = hitSeries('knight', d.defaultArmor, d.armorOptions.length, ALT);
   for (const armor of d.armorOptions) {
     await setArmor(g, armor);
     const hit = await g.strikeDummy();
-    const want = altSeries.shift().damage - 0 * armor;
+    const want = altSeries.shift().damage;
     expect(!DAMAGE_TABLE.some((row) => row[2] === want), `fixture problem: the alternate damage ${want} is also a real damage value, so this check proves nothing`);
     expect(hit.damage === want && (await g.text('stat-last-hit')) === String(want), `Knight vs armor ${armor}: got ${hit.damage}, the alternate config gives ${want}`);
   }
@@ -1074,6 +1091,7 @@ await test('D14c', 'A bundle built with another config shows and plays by the ot
   const broke = ev.find((e) => e.type === 'dummyBroken').tick;
   const reset = ev.find((e) => e.type === 'dummyReset').tick;
   expect(reset - broke === ticksOf(d.resetDelay, ALT), `reset after ${reset - broke} ticks, the alternate config gives ${ticksOf(d.resetDelay, ALT)}`);
+  await playTrainingSeries(g, note);
   note(`alternate build: cards, health ${d.maxHealth}, armor options ${d.armorOptions.join('/')}, speed ${ALT.fighter.moveSpeed}, swing gap ${altC}, reset ${ticksOf(d.resetDelay, ALT)} all followed`);
 });
 
@@ -1274,7 +1292,7 @@ async function edgeCases({ open, note }, browser, name) {
   await tall.page.mouse.up();
   await tall.waitTicks(C + 5);
   expect((await swingCount(tall)) === 1, `${name}: a click in the band around the stage (on ${under}) must swing`);
-  await tall.click('toggle-armor-5');
+  await tall.click(`toggle-armor-${high}`);
   await tall.waitTicks(C + 5);
   expect((await swingCount(tall)) === 1, `${name}: a click on a HUD control must still not swing`);
   done.push('a click in the letterbox band swings');
@@ -1309,7 +1327,7 @@ async function edgeCases({ open, note }, browser, name) {
 await test('D18', 'Input edge cases: double clicks, right click, Cmd, T by letter, selection, focus loss, letterbox clicks, pixel grid', (ctx) => edgeCases(ctx, null, 'chrome'));
 
 await test('SHOTS', 'Screenshots of every screen for the look review', async ({ open, note }) => {
-  const g = await open();
+  const g = await open({ dpr: 2 });
   await g.page.waitForTimeout(400);
   await g.shot('01-title');
   await g.click('btn-mode-training');
@@ -1356,9 +1374,9 @@ await test('SHOTS', 'Screenshots of every screen for the look review', async ({ 
       await g.shot('04-training-knight-roll');
     } else {
       await g.page.mouse.up();
-      await setArmor(g, 5);
+      await setArmor(g, high);
       await g.strikeDummy();
-      await g.shot('05-training-barbarian-armor5-hit');
+      await g.shot('05-training-barbarian-armored-hit');
       await g.walkTo(60, -120);
       await g.aimAt(200, -200);
       await g.waitTicks(4);
@@ -1426,7 +1444,7 @@ for (const name of ['webkit', 'firefox']) {
         await g.walkTo(STRIKE_X, 0);
         for (const [c, armor, damage] of DAMAGE_TABLE.filter((row) => row[0] === cls)) {
           await setArmor(g, armor);
-          const hit = await g.strikeDummy({ withSpace: armor === 5 });
+          const hit = await g.strikeDummy({ withSpace: armor === high });
           await g.page.waitForTimeout(80);
           const shown = await g.text('stat-last-hit');
           seen.push(`${c} vs ${armor}: ${hit.damage}`);
@@ -1434,9 +1452,9 @@ for (const name of ['webkit', 'firefox']) {
         }
         // The third hit in a row, and one roll.
         const third = await g.strikeDummy();
-        const wantThird = hitSeries(cls, 5, 3)[2];
-        seen.push(`${cls} third in a row vs 5: ${third.damage}`);
-        expect(third.damage === wantThird.damage && third.power === wantThird.power, `${name}: ${cls}'s third hit in a row at armor 5 gave ${third.damage} (power ${third.power}), expected ${wantThird.damage} (power ${wantThird.power})`);
+        const wantThird = hitSeries(cls, high, 3)[2];
+        seen.push(`${cls} third in a row vs ${high}: ${third.damage}`);
+        expect(third.damage === wantThird.damage && third.power === wantThird.power, `${name}: ${cls}'s third hit in a row at setting ${high} gave ${third.damage} (power ${third.power}), expected ${wantThird.damage} (power ${wantThird.power})`);
         const rolls = (await g.state()).fighters[0].roll.count;
         await g.aimAt(-300, 0);
         await g.waitTicks(3);

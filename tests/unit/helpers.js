@@ -318,13 +318,16 @@ export function hitSeries(classId, armor = 0, config = CONFIG, health = config.t
   const { combo } = config.kits[classId];
   const hits = [];
   let total = 0;
-  for (let i = 0; total < health; i++) {
+  for (let i = 0; total < health + armor; i++) {
     const streak = combo ? (i + 1) % combo.hits : 0;
     const power = powerAt(i + 1, classId, config);
-    const damage = Math.max(0, config.classes[classId].baseDamage * power - armor);
+    const damage = Math.max(0, config.classes[classId].baseDamage * power);
     assert.ok(damage > 0, 'hitSeries expects damaging hits');
+    const absorbed = Math.min(damage, Math.max(0, armor - total));
     total += damage;
-    hits.push({ tick: 1 + W + i * L, damage, power, streak, total, targetHealth: Math.max(0, health - total) });
+    const targetArmor = Math.max(0, armor - total);
+    const targetHealth = Math.max(0, health - Math.max(0, total - armor));
+    hits.push({ tick: 1 + W + i * L, damage, absorbed, targetArmor, targetHealth, power, streak, total });
   }
   return hits;
 }

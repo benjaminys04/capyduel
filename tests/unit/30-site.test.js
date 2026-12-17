@@ -101,13 +101,30 @@ for (const [prefix, config] of [['', CONFIG], ['alt/', ALT]]) {
       if (k.combo) {
         assert.deepEqual(combo.match(/\d+(\.\d+)?/g).map(Number), [k.combo.hits, k.combo.damageFactor, k.combo.knockbackFactor]);
       } else assert.equal(combo, 'None');
-      for (const opponent of Object.values(config.classes)) {
-        const line = `${c.name.split(' ')[0]} vs ${opponent.name.split(' ')[0]} → ${c.baseDamage} − ${opponent.armor} = ${Math.max(0, c.baseDamage - opponent.armor)}`;
-        const factor = k.combo?.damageFactor;
-        const powered = factor ? ` (${c.baseDamage} × ${factor} − ${opponent.armor} = ${Math.max(0, c.baseDamage * factor - opponent.armor)} on a combo)` : '';
-        assert.ok(page.includes(`<li>${line}${powered}</li>`));
-      }
     }
+
+    const section = page.split('<h2>How much damage does a hit do?</h2>')[1].split('<h2>Common questions</h2>')[0];
+    assert.ok(section.includes('<p>Multiply base damage by the hit’s power. Armor sits on top of health: a hit uses up the defender’s armor first, and only what the armor can’t take reaches their health. Armor never comes back during a fight. Once it is used up, it is gone.</p>'));
+    const examples = [];
+    const pools = [];
+    for (const { id, name, baseDamage, armor, maxHealth } of Object.values(config.classes)) {
+      const cls = name.split(' ')[0];
+      const factor = config.kits[id].combo?.damageFactor;
+      const combo = factor ? ` (${baseDamage} × ${factor} = ${Math.max(0, baseDamage * factor)} on a combo)` : '';
+      examples.push(`A ${cls} hit deals ${baseDamage}${combo}`);
+      if (armor > 0) pools.push(`The ${cls} starts with ${armor} armor on top of ${maxHealth} health, so the first ${armor} damage it takes never reaches its health`);
+    }
+    assert.deepEqual([...section.matchAll(/<li>(.*?)<\/li>/g)].map(m => m[1]), [...examples, ...pools]);
+    assert.match(page, /Give it armor and watch your hits use the armor up before they reach its health/);
+    assert.match(page, /your armor takes the first hits for you. Armor does not come back/);
+    const questions = [...page.matchAll(/<h3>([^<]+)<\/h3><p>([^<]+)<\/p>/g)];
+    assert.deepEqual(entities(page).FAQPage.mainEntity, questions.map(([, name, text]) =>
+      ({ '@type': 'Question', name, acceptedAnswer: { '@type': 'Answer', text } })));
+    const answers = Object.fromEntries(questions.map(m => m.slice(1)));
+    assert.match(answers['Which capybara is better, Knight or Barbarian?'], /The Knight has fast swings, a layer of armor on top of its health and a very quick roll/);
+    assert.equal(answers['How do I win a duel?'], 'Knock your opponent out or knock them into the water, even if they still have health. If time runs out, the player with the larger share of their health and armor left wins. It’s a draw if the two are level then or if both players fall at once.');
+    assert.ok(brief.includes('When time runs out, the player with the larger share of health and armor left wins. Equal shares mean a draw.'));
+    assert.ok(brief.includes('A hit deals base damage times hit power. Armor is a pool of points on top of health: a hit uses the armor up first, what the armor cannot take goes to health, and armor never comes back during a fight.'));
   });
 }
 

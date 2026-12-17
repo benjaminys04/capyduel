@@ -194,8 +194,10 @@ for (const classId of classes) {
   await page.mouse.down();
   for (let guard = 0; guard < 1200; guard += 1) {
     const s = await g.state();
-    const damage = Math.max(0, CONFIG.classes[classId].baseDamage - s.dummy.armor);
-    if (s.dummy.health <= damage && s.fighters[0].swing.phase === 'windup') break;
+    const { combo } = CONFIG.kits[classId];
+    const power = combo && s.fighters[0].streak === combo.hits - 1 ? combo.damageFactor : 1;
+    const damage = CONFIG.classes[classId].baseDamage * power;
+    if (s.dummy.health + s.dummy.armor <= damage && s.fighters[0].swing.phase === 'windup') break;
     await step(1);
   }
   const scene = [-(TOUCH + 28) - 100, -140, 110, 90];

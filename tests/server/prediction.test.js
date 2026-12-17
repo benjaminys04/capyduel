@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../../src/config.js';
+import { checkHits } from './helpers.js';
 import { play, quantile } from './netsim.js';
 
 for (const [delay, jitter] of [[0, 0], [0, 20], [60, 20], [150, 20]]) {
@@ -10,17 +11,13 @@ for (const [delay, jitter] of [[0, 0], [0, 20], [60, 20], [150, 20]]) {
       const { clients } = play({ delay, jitter, classes, seed: 1234 + delay + classes.join('').length });
       for (const c of clients) {
         assert.ok(c.ended, `client ${c.id} never got end`);
-        assert.deepEqual(c.violations.slice(0, 3), [], 'health, defeat and result are never predicted');
+        assert.deepEqual(c.violations.slice(0, 3), [], 'health, armor, defeat and result are never predicted');
         const hits = c.events.filter(e => e.type === 'hit');
         assert.ok(hits.length >= 5, `only ${hits.length} hits`);
         const bySeat = c.players.map(player => player.classId);
         assert.deepEqual([...bySeat].sort(), [...classes].sort());
         for (const id of [0, 1]) assert.ok(c.events.some(e => e.type === 'roll' && e.id === id));
-        for (const hit of hits) {
-          const id = bySeat[hit.attackerId];
-          assert.ok(hit.power === 1 || hit.power === CONFIG.kits[id].combo?.damageFactor);
-          assert.equal(hit.damage, CONFIG.classes[id].baseDamage * hit.power - CONFIG.classes[bySeat[hit.targetId]].armor);
-        }
+        checkHits(hits, bySeat, c.confirmed.f);
         // The predictor's own measure (SPEC 9.3 "Prediction error"), for the snapshots after "Fight!".
         const errors = c.errors;
         assert.ok(errors.length >= 60, `only ${errors.length} snapshots after the fight began`);
@@ -32,8 +29,10 @@ for (const [delay, jitter] of [[0, 0], [0, 20], [60, 20], [150, 20]]) {
         assert.ok(c.strict.every(Number.isFinite));
         if (delay === 0) assert.ok(c.strict.filter(e => e <= 30).length / c.strict.length >= 0.95);
         assert.ok(c.noUnseenHit.filter(e => e <= 30).length / c.noUnseenHit.length >= 0.95);
-        // After end the predicted fighters hold exactly the server's last word on health and defeat.
+        // After end the predicted fighters hold exactly the server's last word on health, armor and defeat.
         for (const f of c.predictor.state.fighters) {
+          assert.equal(f.armor, c.confirmed.f[f.id].armor);
+          assert.equal(f.maxArmor, c.confirmed.f[f.id].maxArmor);
           assert.equal(f.health, c.confirmed.f[f.id].health);
           assert.equal(f.alive, c.confirmed.f[f.id].alive);
           assert.equal(f.inWater, c.confirmed.f[f.id].inWater);

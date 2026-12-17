@@ -5,8 +5,23 @@ export function ticks(seconds, config = CONFIG) {
   return Math.max(1, Math.round(seconds * config.tickRate));
 }
 
-export function computeDamage(baseDamage, armor, power = 1) {
-  return Math.max(0, baseDamage * power - armor);
+// The damage of a hit (SPEC 2.4). Armor does not make it smaller: armor is what the damage lands on first.
+export function computeDamage(baseDamage, power = 1) {
+  return Math.max(0, baseDamage * power);
+}
+
+// How a hit lands on a target with `armor` points left: the armor takes what it can, the rest goes through to health.
+export function splitDamage(armor, damage) {
+  const absorbed = Math.min(Math.max(0, armor), damage);
+  return { absorbed, through: damage - absorbed };
+}
+
+// A fight that ran out of time (SPEC 9.3): the fighter with the larger share of its health and armor left wins.
+// Compared by cross-multiplying, so that equal shares are exactly equal.
+export function timeResult([a, b]) {
+  const lead = (a.health + a.armor) * (b.maxHealth + b.maxArmor) - (b.health + b.armor) * (a.maxHealth + a.maxArmor);
+  if (lead === 0) return { winnerId: null, reason: 'draw' };
+  return { winnerId: lead > 0 ? 0 : 1, reason: 'time' };
 }
 
 export function swingTiming(classId, config = CONFIG) {
@@ -59,7 +74,7 @@ function createFighter(id, player, spawn, config) {
     id, classId, name: typeof name === 'string' ? name : stats.name,
     x: spawn.x || 0, y: spawn.y || 0, vx: 0, vy: 0, moving: false, aim: wrap(spawn.aim),
     health: stats.maxHealth, maxHealth: stats.maxHealth,
-    baseDamage: stats.baseDamage, armor: stats.armor,
+    baseDamage: stats.baseDamage, armor: stats.armor, maxArmor: stats.armor,
     radius, moveSpeed, swingMoveFactor, speedFactor: 1,
     windupTicks: timing.windup, activeTicks: timing.active, swingTicks: timing.length,
     rollTicks,
@@ -82,14 +97,15 @@ function checkedArmor(armor, config) {
 export function createTraining({ classId, dummyArmor, name }, config = CONFIG) {
   const { playerSpawn, dummy } = config.training;
   const { x, y, radius, maxHealth } = dummy;
-  const armor = dummyArmor ?? dummy.defaultArmor;
   const player = { classId, name: typeof name === 'string' ? name : 'You' };
+  const fighters = [createFighter(0, player, playerSpawn, config)];
+  const armor = checkedArmor(dummyArmor ?? dummy.defaultArmor, config);
   return {
     mode: 'training', tick: 0,
-    fighters: [createFighter(0, player, playerSpawn, config)],
+    fighters,
     dummy: {
       id: 'dummy', x: x || 0, y: y || 0, radius, health: maxHealth, maxHealth,
-      armor: checkedArmor(armor, config),
+      armor, maxArmor: armor,
       broken: false, resetLeft: 0, breakCount: 0, flashLeft: 0,
       lastHitTick: null, lastHitAngle: 0, lastResetTick: null,
     },
@@ -114,8 +130,9 @@ export function createDuel(options, config = CONFIG) {
   };
 }
 
+// Gives the dummy that much armor, whole: the choice is also what a reset brings back.
 export function setDummyArmor(state, armor, config = CONFIG) {
-  state.dummy.armor = checkedArmor(armor, config);
+  state.dummy.armor = state.dummy.maxArmor = checkedArmor(armor, config);
 }
 
 function sanitize(frame, previousAim) {
@@ -155,6 +172,7 @@ function updateTimers({ fighters, dummy, tick }, events) {
   dummy.resetLeft -= 1;
   if (dummy.resetLeft === 0) {
     dummy.health = dummy.maxHealth;
+    dummy.armor = dummy.maxArmor;
     dummy.broken = false;
     dummy.lastResetTick = tick;
     events.push({ type: 'dummyReset', tick });
@@ -321,12 +339,15 @@ function applyHit({ attacker, target }, state, events, config) {
   const powered = combo && attacker.streak === combo.hits;
   if (powered) attacker.streak = 0;
   const power = powered ? combo.damageFactor : 1;
-  const damage = computeDamage(attacker.baseDamage, target.armor, power);
+  const damage = computeDamage(attacker.baseDamage, power);
+  const { absorbed, through } = splitDamage(target.armor, damage);
   attacker.swing.hitIds.push(target.id);
-  target.health = Math.max(0, target.health - damage);
+  target.armor -= absorbed;
+  target.health = Math.max(0, target.health - through);
   events.push({
     type: 'hit', tick, attackerId: attacker.id, targetId: target.id,
-    damage, targetHealth: target.health, x, y, angle, power, streak: attacker.streak,
+    damage, absorbed, targetArmor: target.armor, targetHealth: target.health,
+    x, y, angle, power, streak: attacker.streak,
   });
   target.flashLeft = ticks(config.hit.flashTime, config);
   target.lastHitAngle = angle;

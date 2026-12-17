@@ -26,14 +26,15 @@ export function startTraining(classId, input, debug, name) {
 
   function toggleArmor() {
     const options = CONFIG.training.dummy.armorOptions;
-    setArmor(options[(options.indexOf(dummy.armor) + 1) % options.length]);
+    setArmor(options[(options.indexOf(dummy.maxArmor) + 1) % options.length]);
   }
 
   function view() {
     return {
       classId, playerName: player.name, playerHealth: player.health, playerMaxHealth: player.maxHealth,
+      playerArmor: player.armor, playerMaxArmor: player.maxArmor,
       dummyName: 'Training Dummy', dummyHealth: dummy.health, dummyMaxHealth: dummy.maxHealth,
-      dummyArmor: dummy.armor, dummyBroken: dummy.broken,
+      dummyArmor: dummy.armor, dummyMaxArmor: dummy.maxArmor, dummyBroken: dummy.broken,
       lastHit: stats.lastHit, lastPower, totalDamage: stats.totalDamage, hitCount: stats.hitCount,
     };
   }

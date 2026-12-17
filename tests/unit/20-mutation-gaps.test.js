@@ -160,7 +160,7 @@ for (const [label, classId] of [
 
 // SPEC 6.2 "Exact values only" now settles this: the value itself must be a number in armorOptions; undefined and
 // null count as not given and take the default (tested in 21-settled-points.test.js).
-for (const [label, armor] of [['the string "5"', '5'], ['the string "0"', '0'], ['true', true], ['[5]', [5]]]) {
+for (const [label, armor] of [['the string "25"', '25'], ['the string "0"', '0'], ['true', true], ['[25]', [25]]]) {
   test(`6.2 createTraining throws RangeError for dummyArmor ${label}: only the listed numbers are accepted`, () => {
     assert.throws(() => createTraining({ classId: 'knight', dummyArmor: armor }), RangeError);
     assert.throws(() => createTraining({ classId: 'barbarian', dummyArmor: armor, name: 'x' }), RangeError);

@@ -223,14 +223,19 @@ function playTraining(seed, ticks, classId) {
   const f = state.fighters[0];
   const dummy = state.dummy;
   const model = makeSwingModel(f.aim, f.classId);
-  const ref = { health: dummy.maxHealth, broken: false, resetLeft: 0, breakCount: 0, flashLeft: 0, lastHitTick: null, lastResetTick: null };
+  const { defaultArmor, armorOptions } = CONFIG.training.dummy;
+  const ref = { health: dummy.maxHealth, armor: defaultArmor, maxArmor: defaultArmor,
+    broken: false, resetLeft: 0, breakCount: 0, flashLeft: 0, lastHitTick: null, lastResetTick: null };
   const totals = { swings: 0, hits: 0, breaks: 0, resets: 0, freeMoves: 0, hitChecks: 0, missChecks: 0 };
   let hitThisSwing = false;
   let lastSwingTick = -Infinity;
 
   for (let tick = 1; tick <= ticks; tick += 1) {
-    if (rng() < 0.004) setDummyArmor(state, dummy.armor === 0 ? 5 : 0);
-    const armor = dummy.armor;
+    if (rng() < 0.004) {
+      ref.maxArmor = armorOptions.find(option => option !== ref.maxArmor);
+      ref.armor = ref.maxArmor;
+      setDummyArmor(state, ref.maxArmor);
+    }
     const input = withNoise(rng, wander(tick, state));
     const before = { x: f.x, y: f.y, streak: f.streak };
     const events = step(state, { 0: input });
@@ -289,6 +294,7 @@ function playTraining(seed, ticks, classId) {
       ref.resetLeft -= 1;
       if (ref.resetLeft === 0) {
         ref.health = dummy.maxHealth;
+        ref.armor = ref.maxArmor;
         ref.broken = false;
         ref.lastResetTick = tick;
         expectReset = true;
@@ -307,9 +313,13 @@ function playTraining(seed, ticks, classId) {
       hitThisSwing = true;
       assert.equal(hit.attackerId, 0);
       assert.equal(hit.targetId, 'dummy');
-      assert.equal(hit.damage, Math.max(0, f.baseDamage * hit.power - armor), `${where}: damage`);
+      assert.equal(hit.damage, Math.max(0, f.baseDamage * hit.power), `${where}: damage`);
       checkPower(f, before.streak, hit);
-      ref.health = Math.max(0, ref.health - hit.damage);
+      const absorbed = Math.min(ref.armor, hit.damage);
+      ref.armor -= absorbed;
+      ref.health = Math.max(0, ref.health - (hit.damage - absorbed));
+      assert.equal(hit.absorbed, absorbed, where);
+      assert.equal(hit.targetArmor, ref.armor, where);
       assert.equal(hit.targetHealth, ref.health, `${where}: targetHealth`);
       assert.ok(hit.x === dummy.x && hit.y === dummy.y, `${where}: hit position`);
       assert.ok(angleGap(hit.angle, Math.atan2(dummy.y - f.y, dummy.x - f.x)) < 1e-9, `${where}: hit angle`);
@@ -340,10 +350,11 @@ function playTraining(seed, ticks, classId) {
     assert.equal(events.filter((e) => e.type === 'dummyBroken').length, expectBroken ? 1 : 0, `${where}: dummyBroken`);
     if (expectReset) totals.resets += 1;
     if (expectBroken) totals.breaks += 1;
-    for (const key of ['health', 'broken', 'resetLeft', 'breakCount', 'flashLeft', 'lastHitTick', 'lastResetTick']) {
+    for (const key of ['health', 'armor', 'maxArmor', 'broken', 'resetLeft', 'breakCount', 'flashLeft', 'lastHitTick', 'lastResetTick']) {
       assert.strictEqual(dummy[key], ref[key], `${where}: dummy.${key}`);
     }
-    assert.equal(dummy.armor, armor, `${where}: dummy.armor`);
+    assert.equal(f.armor, CONFIG.classes[classId].armor, where);
+    assert.equal(f.maxArmor, CONFIG.classes[classId].armor, where);
 
     // 2.4 / 2.9: nothing attacks the player in training.
     assert.equal(f.health, f.maxHealth, `${where}: the player lost health`);
@@ -453,7 +464,7 @@ function playDuel(seed, ticks, classes, countdown) {
     const before = state.fighters.map((f) => ({
       x: f.x,
       y: f.y,
-      health: f.health, streak: f.streak,
+      health: f.health, armor: f.armor, streak: f.streak,
       rolling: f.roll.active && f.roll.elapsed + 1 < f.rollTicks,
       alive: f.alive,
       aim: f.aim,
@@ -501,6 +512,9 @@ function playDuel(seed, ticks, classes, countdown) {
       if (f.alive) assert.ok(radial(f) <= CONFIG.arena.grassRadius);
       if (f.alive && (!old.knockback || resultBefore)) assert.ok(radial(f) <= Math.max(HOLD, radial(old)) + EPS, `${who}: beyond the shore hold (${radial(f)})`);
       assert.ok(Number.isInteger(f.health) && f.health >= 0 && f.health <= f.maxHealth, `${who}: health ${f.health}`);
+      assert.equal(f.maxArmor, CONFIG.classes[f.classId].armor, who);
+      assert.ok(Number.isInteger(f.armor) && f.armor >= 0 && f.armor <= old.armor && f.armor <= f.maxArmor, who);
+      assert.ok(f.health > 0 || f.armor === 0, who);
       assert.ok(f.health <= before[f.id].health, `${who}: health went up`);
       assert.strictEqual(f.alive, f.health > 0 && !f.inWater, `${who}: alive with health ${f.health}`);
       assert.strictEqual(f.defeatedAtTick === null, f.alive, `${who}: defeatedAtTick ${f.defeatedAtTick}`);
@@ -580,13 +594,18 @@ function playDuel(seed, ticks, classes, countdown) {
       assert.ok(before[hit.attackerId].alive && before[hit.targetId].alive, `${where}: a hit by or on a defeated fighter`);
       assert.ok(!hitBySwing[hit.attackerId].has(hit.targetId), `${where}: a second hit from the same swing`);
       hitBySwing[hit.attackerId].add(hit.targetId);
-      assert.equal(hit.damage, Math.max(0, attacker.baseDamage * hit.power - target.armor), `${where}: damage`);
+      assert.equal(hit.damage, Math.max(0, attacker.baseDamage * hit.power), `${where}: damage`);
       const powered = checkPower(attacker, before[attacker.id].streak, hit);
       if (target.alive) {
         const kit = CONFIG.kits[attacker.classId];
         assert.equal(target.knockback.distance, kit.knockback.distance * (powered ? kit.combo.knockbackFactor : 1));
       }
-      assert.equal(hit.targetHealth, Math.max(0, before[hit.targetId].health - hit.damage), `${where}: targetHealth`);
+      const { health, armor } = before[hit.targetId];
+      const absorbed = Math.min(armor, hit.damage);
+      assert.equal(hit.absorbed, absorbed, where);
+      assert.equal(hit.targetArmor, armor - absorbed, where);
+      assert.equal(target.armor, hit.targetArmor, where);
+      assert.equal(hit.targetHealth, Math.max(0, health - (hit.damage - absorbed)), `${where}: targetHealth`);
       assert.equal(target.health, hit.targetHealth, `${where}: target health`);
       assert.ok(Math.abs(hit.x - target.x) < 1e-9 && Math.abs(hit.y - target.y) < 1e-9, `${where}: hit position`);
       const direction = dist(attacker, target) === 0 ? attacker.swing.angle : Math.atan2(target.y - attacker.y, target.x - attacker.x);
@@ -631,6 +650,8 @@ function playDuel(seed, ticks, classes, countdown) {
       const hitNow = hits.some((h) => h.targetId === i);
       // Step 2: the two display timers count down on every tick, also for a defeated fighter and during the countdown.
       if (!hitNow) {
+        assert.equal(f.armor, before[i].armor, who);
+        assert.equal(f.health, before[i].health, who);
         assert.equal(f.flashLeft, Math.max(0, before[i].flashLeft - 1), `${who}: flashLeft`);
         assert.equal(f.hitReactLeft, Math.max(0, before[i].hitReactLeft - 1), `${who}: hitReactLeft`);
       }
@@ -779,7 +800,7 @@ matching.kits.barbarian = structuredClone(matching.kits.knight);
 matching.arena.grassRadius = 10000;
 // ---- 2.3 ------------------------------
 
-const CLASS_FIELDS = ['classId', 'name', 'health', 'maxHealth', 'baseDamage', 'armor'];
+const CLASS_FIELDS = ['classId', 'name', 'health', 'maxHealth', 'baseDamage', 'armor', 'maxArmor'];
 
 function withoutClassFields(fighter) {
   const rest = { ...fighter };
@@ -788,11 +809,11 @@ function withoutClassFields(fighter) {
 }
 
 function withoutDamage(event) {
-  const { damage, targetHealth, ...rest } = event;
+  const { damage, absorbed, targetArmor, targetHealth, ...rest } = event;
   return rest;
 }
 
-test('2.3 with matching kits in a duel with damage and remaining health excluded, the same inputs give a Knight pair and a Barbarian pair the same positions, swings, knockbacks, timers and events', () => {
+test('2.3 with matching kits in a duel with damage, armor and remaining health excluded, the same inputs give a Knight pair and a Barbarian pair the same positions, swings, knockbacks, timers and events', () => {
   // Health is raised by the test so that nobody falls and the two fights stay comparable for 3000 ticks.
   const make = (classId) => {
     const state = createDuel({ fighters: [{ classId }, { classId }], countdown: 0.5 }, matching);
@@ -814,7 +835,7 @@ test('2.3 with matching kits in a duel with damage and remaining health excluded
     const eventsB = step(barbarians, JSON.parse(JSON.stringify(inputs)), matching);
     assert.deepStrictEqual(eventsB.map(withoutDamage), eventsK.map(withoutDamage), `events of tick ${tick}`);
     for (const e of eventsK.filter((x) => x.type === 'hit')) {
-      assert.equal(e.damage, 5, 'Knight → Knight');
+      assert.equal(e.damage, 10, 'Knight → Knight');
       hits += 1;
     }
     for (const e of eventsB.filter((x) => x.type === 'hit')) assert.equal(e.damage, 15, 'Barbarian → Barbarian');

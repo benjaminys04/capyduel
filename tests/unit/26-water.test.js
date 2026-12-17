@@ -113,6 +113,7 @@ for (const fallingAttacks of [true, false]) {
     'K5 lethal hit while crossing the shore still counts as a ring-out', () => {
     const state = duelAt('knight', 'knight', { ax: hold - 2 * CONFIG.fighter.radius, bx: hold });
     const attacker = fallingAttacks ? 1 : 0;
+    state.fighters[1 - attacker].armor = 0;
     state.fighters[1 - attacker].health = 1;
     runTicks(state, K.W, only(attacker, tapOn([1], fallingAttacks ? Math.PI : 0)));
     state.fighters[1].knockback = push(shore - hold + 1);

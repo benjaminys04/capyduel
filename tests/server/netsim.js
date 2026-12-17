@@ -107,9 +107,12 @@ export function play({ delay, jitter, classes, seed, config = CONFIG, trace, onI
     }
     c.lastAttack = frame.attack;
     c.lastRoll = frame.roll;
-    // Never predicted: health, defeat, result (SPEC 9.3).
+    // Never predicted: health, armor, defeat, result (SPEC 9.3).
     for (const f of p.state.fighters) {
       const truth = c.confirmed.f[f.id];
+      if (f.armor !== truth.armor || f.maxArmor !== truth.maxArmor) {
+        c.violations.push(`tick ${p.state.tick}: fighter ${f.id} armor ${f.armor}/${f.maxArmor}, confirmed ${truth.armor}/${truth.maxArmor}`);
+      }
       if (f.health !== truth.health || f.alive !== truth.alive || f.inWater !== truth.inWater) c.violations.push(`tick ${p.state.tick}: fighter ${f.id} health ${f.health}/${truth.health} alive ${f.alive}/${truth.alive}`);
     }
     if (p.state.result) c.violations.push(`tick ${p.state.tick}: a result before end`);

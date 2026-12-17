@@ -172,7 +172,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     }
     if (!predictor) {
       // Build only the idle draw records for occupied spawns. No waiting simulation runs.
-      const idle = createDuel({ fighters: room.seats.map(seat => seat ?? room.seats[you]) });
+      const idle = createDuel({ fighters: room.seats.map(seat => seat ?? room.seats[you]) }, config);
       idle.fighters = idle.fighters.filter(fighter => room.seats[fighter.id]);
       animation = createAnimation(idle, { you });
     }
@@ -187,7 +187,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     you = msg.you;
     input.reset();
     notify(false);
-    animation = createAnimation(createDuel({ fighters: msg.players }), { you });
+    animation = createAnimation(createDuel({ fighters: msg.players }, config), { you });
   }
 
   function snapshot(msg) {
@@ -202,7 +202,8 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
       predictor.snapshot(msg);
     }
     animation.reconcile(predictor.state, predictor.offsets, msg);
-    effects.emit(msg.ev, msg.f);
+    // Effects age in the frame loop, which stands still while the page is hidden: start none then (SPEC 9.3).
+    if (visible()) effects.emit(msg.ev, msg.f);
     debug.record(msg.ev);
     if (visible() && predictor.wantsExtraTick()) sendInput(true);
   }
@@ -214,7 +215,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     const outcome = msg.winner == null ? 'draw' : msg.winner === you ? 'victory' : 'defeat';
     const explanations = {
       ko: 'Knockout', ringout: 'Knocked into the water', time: 'Time is up', forfeit: 'Your opponent left',
-      draw: opponent.alive ? 'Equal health when time ran out' : 'Both fell at once',
+      draw: opponent.alive ? 'Level when time ran out' : 'Both fell at once',
     };
     result = { outcome, reason: msg.reason, explanation: explanations[msg.reason],
       score: `You ${msg.wins[you]} – ${msg.wins[foe]} ${opponent.name}` };
@@ -288,8 +289,14 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     const player = room?.seats[id];
     if (!player) return null;
     const fighter = predictor?.state.fighters[id];
-    const maxHealth = CONFIG.classes[player.classId].maxHealth;
-    return { ...player, health: fighter?.health ?? maxHealth, maxHealth: fighter?.maxHealth ?? maxHealth };
+    const { maxHealth, armor } = config.classes[player.classId];
+    // After a fight a player may pick another class for the next one (SPEC 8.3). The armor of the finished fight
+    // belongs to the class that fought, so it is shown only while that is still the class of the seat.
+    const worn = fighter?.classId === player.classId;
+    return {
+      ...player, health: fighter?.health ?? maxHealth, maxHealth: fighter?.maxHealth ?? maxHealth,
+      armor: fighter ? (worn ? fighter.armor : 0) : armor, maxArmor: fighter ? (worn ? fighter.maxArmor : 0) : armor,
+    };
   }
 
   function view() {

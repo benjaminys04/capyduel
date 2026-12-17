@@ -20,8 +20,8 @@ const faq = [
   ['Do I need an account or a download?', 'No. Open capyduel.com in your browser, pick a mode and choose a capybara. You can leave the name field blank.'],
   ['How do I play Capy Duel with a friend?', 'Choose Play a Friend, pick your capybara and press Open arena. Use Copy link and send the link to your friend. They choose a capybara and press Enter arena. Keep both tabs visible for the countdown.'],
   ['Can I play on my phone?', 'Yes. Turn your phone sideways. Use the stick to move and the buttons to swing and roll. You can duel a friend who plays on a computer.'],
-  ['Which capybara is better, Knight or Barbarian?', 'Neither. They are tuned to be an even match that plays differently. The Knight has fast swings, armor and a very quick roll. It wins by stepping in, landing hits and getting out again. The Barbarian swings more slowly, pushes much farther and hits extra hard when it lands swings in a row. The Barbarian is a little easier to pick up and the Knight rewards practice. Both players can pick the same class.'],
-  ['How do I win a duel?', 'Knock your opponent out or knock them into the water, even if they still have health. If time runs out, the player with more health wins. It’s a draw if health is tied then or if both players fall at once.'],
+  ['Which capybara is better, Knight or Barbarian?', 'Neither. They are tuned to be an even match that plays differently. The Knight has fast swings, a layer of armor on top of its health and a very quick roll. It wins by stepping in, landing hits and getting out again. The Barbarian swings more slowly, pushes much farther and hits extra hard when it lands swings in a row. The Barbarian is a little easier to pick up and the Knight rewards practice. Both players can pick the same class.'],
+  ['How do I win a duel?', 'Knock your opponent out or knock them into the water, even if they still have health. If time runs out, the player with the larger share of their health and armor left wins. It’s a draw if the two are level then or if both players fall at once.'],
   ['What happens if someone leaves?', 'Leaving or disconnecting during the countdown or fight forfeits the round. The other player wins. In a friend arena, the player who stays can reuse the same link.'],
   ['Does Capy Duel collect my data?', 'There are no accounts, cookies, ads or analytics. Your opponent sees your guest name. Your browser remembers your name and class on this device. The game uses your IP address to limit new connections. In Quick Match it also works out which part of the world you are in, to find you a nearby opponent and server. It stores neither.'],
 ];
@@ -116,14 +116,16 @@ function stats({ classes, kits }) {
 
 function examples({ classes, kits }) {
   const result = [];
+  const short = cls => cls.name.split(' ')[0];
   for (const attacker of Object.values(classes)) {
     const combo = kits[attacker.id].combo;
-    for (const defender of Object.values(classes)) {
-      const hit = power => Math.max(0, attacker.baseDamage * power - defender.armor);
-      const normal = `${attacker.baseDamage} − ${defender.armor} = ${hit(1)}`;
-      const powered = combo ? ` (${attacker.baseDamage} × ${combo.damageFactor} − ${defender.armor} = ${hit(combo.damageFactor)} on a combo)` : '';
-      result.push(`${attacker.name.split(' ')[0]} vs ${defender.name.split(' ')[0]} → ${normal}${powered}`);
-    }
+    const base = Math.max(0, attacker.baseDamage);
+    const powered = combo ? ` (${base} × ${combo.damageFactor} = ${base * combo.damageFactor} on a combo)` : '';
+    result.push(`A ${short(attacker)} hit deals ${base}${powered}`);
+  }
+  for (const defender of Object.values(classes)) {
+    if (!(defender.armor > 0)) continue;
+    result.push(`The ${short(defender)} starts with ${defender.armor} armor on top of ${defender.maxHealth} health, so the first ${defender.armor} damage it takes never reaches its health`);
   }
   return result;
 }
@@ -146,7 +148,7 @@ ${guideHead()}
 <p class="lead">Pick a Knight or a Barbarian for a free 1v1 capybara fight on a small island. Knock your opponent out or send them into the water: near the shore, one hit can end the duel.</p>
 <h2>Choose a mode</h2>
 <ul>
-<li><strong>Training Arena</strong> lets you swing at a wooden dummy. Change its armor and watch the damage numbers. Practice how close you need to get before you swing.</li>
+<li><strong>Training Arena</strong> lets you swing at a wooden dummy. Give it armor and watch your hits use the armor up before they reach its health. Practice how close you need to get before you swing.</li>
 <li><strong>Play a Friend</strong> opens an arena for two. Pick a class, press Open arena, then Copy link. Send the link to your friend so they can enter.</li>
 <li><strong>Quick Match</strong> pairs you with the next waiting player. Choose your class and press Find match.</li>
 </ul>
@@ -155,7 +157,7 @@ ${guideHead()}
 <p><strong>On a phone</strong>, play in landscape. Move with the stick and tap the swing button. Your capybara aims automatically. Point the stick and tap the roll button to roll in that direction.</p>
 <p>You can roll through a rival to get back toward the center. You can still take a hit while rolling.</p>
 <h2>Choose your capybara</h2>
-<p><strong>Knight.</strong> Your sword swings quickly and your armor softens incoming hits. Step in, land a hit and step out again before the mace arrives. Your roll is over in a blink, so save it for the big hit or for getting away from the shore.</p>
+<p><strong>Knight.</strong> Your sword swings quickly and your armor takes the first hits for you. Armor does not come back, so don’t waste it. Step in, land a hit and step out again before the mace arrives. Your roll is over in a blink, so save it for the big hit or for getting away from the shore.</p>
 <p><strong>Barbarian.</strong> Your mace swings more slowly but pushes rivals farther${config.kits.barbarian.swing.moveFactor === 1 ? ', and you keep your full speed while you swing' : ''}. Wait until you’re in reach before swinging because a miss resets your streak.</p>
 <p>After a roll you wait a moment before you can roll again. The small blue bar above your capybara fills up when the next roll is ready.</p>
 <table>
@@ -163,7 +165,7 @@ ${guideHead()}
 <tbody>${rows.join('\n')}</tbody>
 </table>
 <h2>How much damage does a hit do?</h2>
-<p>Multiply base damage by the hit’s power, then subtract the defender’s armor. Damage can’t go below zero.</p>
+<p>Multiply base damage by the hit’s power. Armor sits on top of health: a hit uses up the defender’s armor first, and only what the armor can’t take reaches their health. Armor never comes back during a fight. Once it is used up, it is gone.</p>
 <ul>${examples(config).map(text => `<li>${text}</li>`).join('\n')}</ul>
 <h2>Common questions</h2>
 ${faq.map(([q, a]) => `<h3>${q}</h3><p>${a}</p>`).join('\n')}
@@ -179,7 +181,7 @@ function brief(config) {
 
 > A free 1v1 capybara fight game for friends and online opponents on phones and computers. Play in a web browser without an account or download.
 
-Knock your rival out or into the water. When time runs out, the player with more health wins. Equal health means a draw.
+Knock your rival out or into the water. When time runs out, the player with the larger share of health and armor left wins. Equal shares mean a draw.
 Practice on a dummy in Training Arena, share a link through Play a Friend, or join Quick Match.
 Move with WASD or arrows, aim with the mouse, click or press Space to swing, and use Shift or right click to roll.
 On a phone, turn sideways and use the stick, swing and roll buttons.
@@ -190,7 +192,7 @@ Stat | Knight | Barbarian
 --- | --- | ---
 ${stats(config).map(row => row.join(' | ')).join('\n')}
 
-A miss resets the combo. Subtract armor after multiplying base damage by hit power, with a minimum damage of zero.
+A miss resets the combo. A hit deals base damage times hit power. Armor is a pool of points on top of health: a hit uses the armor up first, what the armor cannot take goes to health, and armor never comes back during a fight.
 
 ## Links
 

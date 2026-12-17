@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { CONFIG } from '../../src/config.js';
 import { ticks } from '../../src/core/sim.js';
 import { CLOSE } from '../../src/net/protocol.js';
-import { host, ready, walkAndSwing } from './helpers.js';
+import { checkHits, host, ready, walkAndSwing } from './helpers.js';
 
 const countdown = ticks(CONFIG.duel.countdown);
 const limit = ticks(CONFIG.duel.timeLimit);
@@ -133,7 +133,7 @@ for (const id of Object.keys(CONFIG.kits)) {
       if (i % tickRate === 0) h.ping(1);
       for (let j = 1; j <= 4; j++) {
         h.message(0, { t: 'in', s: (i - 1) * 4 + j, f: [[1000, 1000, 0, 1, 1]],
-          health: 9000, x: 0, damage: 1000, result: { winnerId: 0 } });
+          health: 9000, armor: 9000, maxArmor: 9000, x: 0, damage: 1000, result: { winnerId: 0 } });
       }
     });
     assert.deepEqual(h.closed, []);
@@ -144,6 +144,8 @@ for (const id of Object.keys(CONFIG.kits)) {
       const max = b.roll.active ? 2 * kit.roll.distance / (initial.rollTicks + 1) : config.fighter.moveSpeed / tickRate;
       assert.ok(Math.hypot(b.x - a.x, b.y - a.y) <= max + 1e-6);
       assert.equal(b.health, config.classes[id].maxHealth);
+      assert.equal(b.armor, config.classes[id].armor);
+      assert.equal(b.maxArmor, config.classes[id].armor);
     }
     assert.equal(h.events().filter(e => e.type === 'roll').length, 1, 'holding does not repeat');
     assert.ok(h.events().filter(e => e.type === 'swing').length >= 2);
@@ -180,11 +182,11 @@ function playRound(h, draw = false) {
   assert.equal(h.game.fighting, false);
 }
 
-for (const [a, b, damage] of [
-  ['knight', 'barbarian', 10], ['barbarian', 'knight', 10],
-  ['knight', 'knight', 5], ['barbarian', 'barbarian', 15],
+for (const [a, b] of [
+  ['knight', 'barbarian'], ['barbarian', 'knight'],
+  ['knight', 'knight'], ['barbarian', 'barbarian'],
 ]) {
-  test(`N4 full fight: ${a} vs ${b}, ordinary hits do ${damage}, final snapshot precedes end`, () => {
+  test(`N4 full fight: ${a} vs ${b}, ordinary hits do base damage, final snapshot precedes end`, () => {
     const h = host();
     h.start(a, b);
     const initial = h.last(0);
@@ -194,16 +196,15 @@ for (const [a, b, damage] of [
     assert.deepEqual(h.events(0), h.events(1));
     const hits = h.events().filter(e => e.type === 'hit');
     assert.ok(hits.some(e => e.attackerId === 1));
+    checkHits(hits, [a, b], h.last(0, 'snap').f);
     for (const [seat, classId] of [a, b].entries()) {
-      const target = CONFIG.classes[[b, a][seat]];
+      const damage = CONFIG.classes[classId].baseDamage;
+      assert.equal(initial.f[seat].armor, CONFIG.classes[classId].armor);
+      assert.equal(initial.f[seat].maxArmor, CONFIG.classes[classId].armor);
       const combo = CONFIG.kits[classId].combo;
       const blows = hits.filter(e => e.attackerId === seat);
-      assert.ok(blows.some(hit => hit.damage === damage));
+      assert.ok(blows.some(hit => hit.power === 1 && hit.damage === damage));
       if (combo) assert.ok(blows.some(hit => hit.power === combo.damageFactor));
-      for (const hit of blows) {
-        assert.ok(hit.power === 1 || hit.power === combo?.damageFactor);
-        assert.equal(hit.damage, CONFIG.classes[classId].baseDamage * hit.power - target.armor);
-      }
     }
     for (const id of [0, 1]) {
       const [snap, end, room] = h.all(id).slice(-3);
@@ -338,7 +339,7 @@ test('N5 simultaneous silence disconnects both players without awarding a win', 
 });
 
 for (const hurt of [false, true]) {
-  test(`N6 exactly the full time limit after fight: ${hurt ? 'higher health wins' : 'draw'}`, () => {
+  test(`N6 exactly the full time limit after fight: ${hurt ? 'larger remaining share wins' : 'draw'}`, () => {
     const h = host();
     h.start();
     h.advance(countdown);
@@ -391,7 +392,9 @@ test('N4 N21 a ring-out sends both clients the plunge and events before end and 
     const lastHit = h.events(id).filter(e => e.type === 'hit').at(-1);
     assert.equal(lastHit.x, hold);
     assert.equal(lastHit.power, combo.damageFactor);
-    assert.equal(lastHit.damage, CONFIG.classes.barbarian.baseDamage * combo.damageFactor - CONFIG.classes.knight.armor);
+    assert.equal(lastHit.damage, CONFIG.classes.barbarian.baseDamage * combo.damageFactor);
+    assert.equal(lastHit.targetArmor, loser.armor);
+    assert.equal(lastHit.targetHealth, loser.health);
     assert.deepEqual(snap.ev.slice(-3), [
       { type: 'splash', tick: snap.k, id: 1, x: loser.x, y: loser.y },
       { type: 'defeat', tick: snap.k, id: 1 },

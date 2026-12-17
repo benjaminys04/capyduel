@@ -13,7 +13,8 @@ const view = {
 const arena = CONFIG.arena;
 const noShadow = { shadow: false };
 const empty = [];
-const { ui } = STYLE.palette;
+const { ui, armor } = STYLE.palette;
+export const ARMOR_BAR_LIFT = 8; // wu that the armor bar adds above the health bar: the name tag moves up by it
 
 function depth(a, b) {
   if (a.y !== b.y) return a.y - b.y;
@@ -36,6 +37,26 @@ function drawBody(ctx, item, shadow) {
   ctx.restore();
 }
 
+// The armor that is left, as a steel bar that sits on the health bar. It is drawn only while there is armor.
+function armorBar(ctx, fraction) {
+  const width = 42 * Math.min(1, fraction);
+  ctx.save();
+  ctx.fillStyle = ui.ink;
+  ctx.beginPath();
+  ctx.roundRect(-23, -5 - ARMOR_BAR_LIFT, 46, ARMOR_BAR_LIFT + 4, 4.5);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.roundRect(-21, -3 - ARMOR_BAR_LIFT, 42, 5, 2.5);
+  ctx.clip();
+  ctx.fillStyle = armor.empty;
+  ctx.fillRect(-21, -3 - ARMOR_BAR_LIFT, 42, 5);
+  ctx.fillStyle = armor.fill;
+  ctx.fillRect(-21, -3 - ARMOR_BAR_LIFT, width, 5);
+  ctx.fillStyle = armor.light;
+  ctx.fillRect(-21, -3 - ARMOR_BAR_LIFT, width, 2);
+  ctx.restore();
+}
+
 function healthBar(ctx, item, items, effects) {
   const { body, dummy, x, y, tag } = item;
   if (body.inWater || (dummy && body.broken)) return;
@@ -49,6 +70,7 @@ function healthBar(ctx, item, items, effects) {
     const other = items.find(entry => entry !== item);
     effects?.hud(ctx, item, x < (other?.x ?? 0) ? -1 : 1);
   }
+  if (body.armor > 0) armorBar(ctx, body.armor / body.maxArmor);
   ctx.fillStyle = ui.ink;
   ctx.beginPath();
   ctx.roundRect(-23, -5, 46, 10, 5);
@@ -76,7 +98,7 @@ function drawTags(ctx, items, tags) {
     if (!item.tag) continue;
     const { tag: text, local, body } = item;
     const bar = taggedBar(item.x, item.y + item.pose.water * 53, body.id);
-    tags.push({ id: body.id, text, x: bar.x, y: bar.y - 19, local });
+    tags.push({ id: body.id, text, x: bar.x, y: bar.y - 19 - ARMOR_BAR_LIFT * (item.armorLift ?? 0), local });
   }
 
   const widths = tags.map(tag => Math.ceil(ctx.measureText(tag.text).width) + 16);

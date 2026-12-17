@@ -53,7 +53,7 @@ test('N7 malformed, binary, oversized UTF-8, missing and mistyped fields close o
 test('N7 version checks, name cleaning, deterministic guest name and same-name seats', () => {
   const h = host();
   h.connect(0);
-  for (const old of [{ v: 1 }, { cv: 2 }, { cv: 3 }]) {
+  for (const old of [{ v: 1 }, { cv: 2 }, { cv: 3 }, { cv: 4 }]) {
     h.connect('old');
     h.message('old', { ...join, ...old });
     checkError(h, 'old', 'badVersion');

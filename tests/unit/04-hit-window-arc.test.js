@@ -119,11 +119,13 @@ test('2.6 one swing hits a fighter once; hitIds holds the numeric fighter id', (
 });
 
 test('2.6 with attack held for sixteen full swings and one start there is exactly one hit per swing that reaches its hit window and hitCount never exceeds swing.count', () => {
-  const state = trainingAt('knight', -70, 20, { armor: 5 });
+  // Keep the dummy standing for all sixteen hit windows.
+  const config = altConfig(c => { c.training.dummy.maxHealth = 17 * c.classes.knight.baseDamage; });
+  const state = trainingAt('knight', -70, 20, { armor: 25, config });
   let hitsSinceSwing = 0;
   for (let tick = 1; tick <= 16 * T.L + 1; tick += 1) {
     const aim = Math.atan2(-state.fighters[0].y, -state.fighters[0].x);
-    const events = runTicks(state, 1, only(0, holdAttack(aim)));
+    const events = runTicks(state, 1, only(0, holdAttack(aim)), config);
     for (const e of events) {
       if (e.type === 'swing') hitsSinceSwing = 0;
       if (e.type === 'hit') hitsSinceSwing += 1;

@@ -24,12 +24,16 @@ for (const id of Object.keys(CONFIG.kits)) {
       const count = 2 * combo.hits;
       const hits = ofType(runTicks(state, count * L, [{ attack: true }]), 'hit');
       assert.equal(hits.length, count);
+      let remaining = armor;
       for (const [i, hit] of hits.entries()) {
         const streak = kit.combo ? (i + 1) % kit.combo.hits : 0;
         const power = kit.combo && streak === 0 ? kit.combo.damageFactor : 1;
         const base = CONFIG.classes[id].baseDamage;
-        assert.equal(computeDamage(base, armor, power), base * power - armor);
-        assert.deepEqual([hit.damage, hit.power, hit.streak], [base * power - armor, power, streak]);
+        const absorbed = Math.min(remaining, base * power);
+        remaining -= absorbed;
+        assert.equal(computeDamage(base, power), base * power);
+        assert.deepEqual([hit.damage, hit.power, hit.streak, hit.absorbed, hit.targetArmor],
+          [base * power, power, streak, absorbed, remaining]);
       }
     });
   }

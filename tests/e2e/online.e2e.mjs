@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { get as httpsGet } from 'node:https';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import { checkDuel, checkGuide, damageOf, duelShots, watchDuel } from './armor-checks.mjs';
 import { CONFIG } from '../../src/config.js';
 import { ticks } from '../../src/core/sim.js';
 
@@ -51,10 +52,10 @@ const KIT = Object.fromEntries(Object.entries(CONFIG.kits).map(([cls, k]) => [cl
   push: k.knockback.distance, pushTicks: ticks(k.knockback.time),
   roll: ticks(k.roll.time), rollCd: ticks(k.roll.cooldown), rollDist: k.roll.distance, combo: k.combo,
 }]));
-// SPEC 2.4: damage = max(0, base damage × hit power − the defender's armor).
-const damageOf = (attacker, target, power = 1) => Math.max(0, CONFIG.classes[attacker].baseDamage * power - CONFIG.classes[target].armor);
-// Every value a hit by `attacker` on `target` may show: the plain one and, with a combo, the powered one.
-const valuesOf = (attacker, target) => [damageOf(attacker, target), ...(KIT[attacker].combo ? [damageOf(attacker, target, KIT[attacker].combo.damageFactor)] : [])];
+const valuesOf = attacker => {
+  const { combo } = KIT[attacker];
+  return [damageOf(attacker), ...(combo ? [damageOf(attacker, combo.damageFactor)] : [])];
+};
 const pushOf = (attacker, power = 1) => KIT[attacker].push * (power > 1 ? KIT[attacker].combo.knockbackFactor : 1);
 const sameSet = (x, y) => x.length === y.length && [...x].sort((m, n) => m - n).join() === [...y].sort((m, n) => m - n).join();
 const CENTRE = { x: 0, y: 0 };
@@ -76,7 +77,7 @@ class Player {
   }
 
   static async open(browser, label, url = `${base}/`, { wait = 'title' } = {}) {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 });
     const page = await context.newPage();
     const player = new Player(page, label);
     player.context = context;
@@ -145,6 +146,7 @@ class Player {
     await this.page.waitForFunction((n) => window.__capy.screen() === n, name, { timeout }).catch(() => {});
     const now = await this.screen();
     expect(now === name, `${this.label}: expected screen "${name}", the hook says "${now}"`);
+    await checkGuide(this.page, name === 'title');
     const visible = await this.visibleScreens();
     expect(visible.length === 1 && visible[0] === testid, `${this.label}: expected exactly ${testid} visible, got [${visible.join(', ')}]`);
   }
@@ -407,6 +409,7 @@ async function hands(player, { swings = Infinity, stop, home = null, post = null
 // A player with a limited number of swings waits in the middle of the arena, where no push can reach the water:
 // so the fight ends in a knockout. `until` (async, optional) ends the playing before the fight is over.
 async function playFight(a, b, plan = {}, { until = null } = {}) {
+  await watchDuel(a, b);
   const stop = { done: false };
   const ended = async (p) => (await p.phase()) === 'result';
   const options = (value) => {
@@ -495,6 +498,7 @@ async function checkFight(a, b, { classes: byPage, winner, reason = 'ko', note, 
   const want = winner === 0 ? ['victory', 'defeat'] : winner === 1 ? ['defeat', 'victory'] : ['draw', 'draw'];
   if (winner !== undefined) expect(titles[0] === want[0] && titles[1] === want[1], `${label}: result titles are ${JSON.stringify(titles)}, expected ${JSON.stringify(want)}`);
   expect(reasons[0] === reasons[1] && [].concat(reason).includes(reasons[0]), `${label}: result reasons are ${JSON.stringify(reasons)}, expected ${JSON.stringify(reason)}`);
+  await checkDuel(a, b, classes);
   const counts = [];
   let powered = [0, 0];
   for (const p of [a, b]) {
@@ -504,7 +508,7 @@ async function checkFight(a, b, { classes: byPage, winner, reason = 'ko', note, 
     for (const h of hits) {
       const combo = KIT[classes[h.attackerId]].combo;
       expect(h.power === 1 || (combo && h.power === combo.damageFactor), `${label}: ${p.label} saw a hit of power ${h.power} by ${classes[h.attackerId]}`);
-      const wantDamage = damageOf(classes[h.attackerId], classes[h.targetId], h.power);
+      const wantDamage = damageOf(classes[h.attackerId], h.power);
       expect(h.damage === wantDamage, `${label}: ${p.label} saw a hit of ${h.damage} (power ${h.power}) by ${classes[h.attackerId]} on ${classes[h.targetId]}, SPEC 2.4 says ${wantDamage}`);
     }
     powered = replayCombo(events, classes, `${label}, ${p.label}`);
@@ -534,6 +538,7 @@ async function checkNumbers(p, rec, label, allowed) {
 async function meet(browserA, browserB, { nameA = 'Hazel', nameB = 'Biscuit', classA = 'knight', classB = 'barbarian', urlA, joinUrl, note, track = () => {} } = {}) {
   const a = await Player.open(browserA, 'A', urlA);
   track(a);
+  await checkGuide(a.page, true);
   await a.pickAndStart({ mode: 'friend', classId: classA, name: nameA, label: 'Open arena' });
   await a.expectScreen('duel', 'screen-duel');
   await a.waitPhase('waiting');
@@ -694,6 +699,10 @@ await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names
     await context.close();
     note('health answers on both hosts; www and http end on https://capyduel.com; the page carries its security headers; /r/CODE is noindex; the guide, robots.txt, sitemap.xml, llms.txt and the icons are served');
   }
+  if (!live) {
+    const health = await (await fetch(`${base}/api/health`)).json();
+    expect(health.ok && health.cv === CONFIG.version && health.cv === 5, JSON.stringify(health));
+  }
   const m = await meet(chrome, chrome, { note, track });
   const { a, b } = m;
   await a.shot('01-host-waiting');
@@ -748,7 +757,7 @@ await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names
     const rec = await p.stopRecorder();
     const seq = rec.countdown.filter((t) => t !== '').join(' ');
     expect(seq === '3 2 1 Fight!', `${p.label}: the countdown showed "${seq}"`);
-    await checkNumbers(p, rec, 'fight 1', [...valuesOf('knight', 'barbarian'), ...valuesOf('barbarian', 'knight')]);
+    await checkNumbers(p, rec, 'fight 1', [...valuesOf('knight'), ...valuesOf('barbarian')]);
     expect(rec.clock.length > 2 && rec.clock.every((t) => /^\d:\d\d$/.test(t)), `${p.label}: the fight clock showed ${JSON.stringify(rec.clock.slice(0, 5))}`);
     const state = await p.state();
     expect(state.fighters[1].health === 0 && state.fighters[0].health > 0, `${p.label}: final health ${state.fighters.map((f) => f.health).join(' / ')}`);
@@ -773,12 +782,13 @@ await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names
   const net2 = await a.net();
   expect(net2.round === 2 && net2.seats[1].classId === 'knight', `round ${net2.round}, the guest's class is ${net2.seats[1]?.classId}`);
   await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
+  await duelShots(a, b, shotDir, true);
   await playFight(a, b, { a: 4, b: Infinity });
   await checkFight(a, b, { classes: ['knight', 'knight'], winner: 1, note, label: 'fight 2 (mirror)' });
   for (const p of [a, b]) {
     const rec = await p.stopRecorder();
-    await checkNumbers(p, rec, 'fight 2 (mirror)', valuesOf('knight', 'knight'));
-    expect(rec.numbers.length === 1 && rec.numbers[0] === damageOf('knight', 'knight'), `${p.label}: floating numbers in the mirror fight were ${JSON.stringify(rec.numbers)}, every one must be ${damageOf('knight', 'knight')}`);
+    await checkNumbers(p, rec, 'fight 2 (mirror)', valuesOf('knight'));
+    expect(rec.numbers.length === 1 && rec.numbers[0] === damageOf('knight'), `${p.label}: floating numbers in the mirror fight were ${JSON.stringify(rec.numbers)}, every one must be ${damageOf('knight')}`);
   }
   expect((await a.text('hud-you-wins')) === '1' && (await a.text('hud-foe-wins')) === '1', `A: wins read ${await a.text('hud-you-wins')} : ${await a.text('hud-foe-wins')} after two fights`);
 
@@ -890,12 +900,14 @@ const ringOut = async ({ note, track }) => {
     const fight = await checkFight(a, b, { classes: winner === 0 ? [winnerClass, loserClass] : [loserClass, winnerClass], winner, reason: 'ringout', note, label });
     const loserSeat = fight.seats[1 - winner];
     expect(fight.hits.length === hitsWanted && fight.hits.every((h) => h.targetId === loserSeat), `${label}: ${fight.hits.length} hits (${fight.hits.map((h) => `${h.attackerId}→${h.targetId}`).join(', ')}), expected ${hitsWanted} on the player at the shore`);
-    const left = CONFIG.classes[loserClass].maxHealth - fight.hits.reduce((sum, h) => sum + h.damage, 0);
+    const { armor, maxHealth } = CONFIG.classes[loserClass];
+    const dealt = fight.hits.reduce((sum, h) => sum + damageOf(winnerClass, h.power), 0);
+    const left = maxHealth - Math.max(0, dealt - armor);
     for (const p of [a, b]) {
       const s = await p.state();
       const loser = s.fighters[loserSeat];
       const victor = s.fighters[1 - loserSeat];
-      expect(!loser.alive && loser.inWater === true && loser.health === left && left > 0, `${label}: ${p.label} has the loser alive ${loser.alive}, in the water ${loser.inWater}, health ${loser.health} (expected ${left})`);
+      expect(!loser.alive && loser.inWater === true && loser.armor === Math.max(0, armor - dealt) && loser.health === left && left > 0, `${label}: ${p.label} has the loser alive ${loser.alive}, in the water ${loser.inWater}, health ${loser.health} (expected ${left})`);
       expect(Math.abs(Math.hypot(loser.x, loser.y) - FLOAT) < 1e-6, `${label}: ${p.label} has the loser floating ${Math.hypot(loser.x, loser.y).toFixed(3)} wu from the centre, expected ${FLOAT}`);
       expect(victor.alive && !victor.inWater && Math.hypot(victor.x, victor.y) <= HOLD + 1e-6, `${label}: ${p.label} has the winner alive ${victor.alive} at ${Math.hypot(victor.x, victor.y).toFixed(2)} wu`);
       const events = await p.events();
@@ -906,7 +918,7 @@ const ringOut = async ({ note, track }) => {
       expect((await p.text('result-reason')) === 'Knocked into the water', `${label}: ${p.label} reads "${await p.text('result-reason')}" under the result`);
       const rec = await p.stopRecorder();
       expect(rec.splashFrames > 0, `${label}: ${p.label} never showed a splash`);
-      await checkNumbers(p, rec, label, valuesOf(winnerClass, loserClass));
+      await checkNumbers(p, rec, label, valuesOf(winnerClass));
       // In the water: no health bar, pips or roll meter over the fighter, and the name tag stays (SPEC 7.7).
       const fx = await p.page.evaluate(() => window.__capy.fx());
       expect(!fx.pips.some((x) => x.id === loserSeat) && !(fx.meter && fx.meter.id === loserSeat), `${label}: ${p.label} still shows pips or a roll meter for the fighter in the water (${JSON.stringify({ pips: fx.pips, meter: fx.meter })})`);
@@ -929,7 +941,7 @@ const ringOut = async ({ note, track }) => {
   await a.walkTo(-spot, 0);
   await playFight(a, b, { a: { post: { x: -spot, y: 0 } }, b: Infinity });
   await check('ring-out by the Knight', { winner: 1, loserClass: 'barbarian', winnerClass: 'knight', hitsWanted: 2 });
-  note(`from ${spot} wu out, the Barbarian's push (${KIT.barbarian.push} wu) put the Knight in the water with one hit and ${CONFIG.classes.knight.maxHealth - damageOf('barbarian', 'knight')} health left; the Knight's (${KIT.knight.push} wu) needed two`);
+  note(`from ${spot} wu out, the Barbarian's push (${KIT.barbarian.push} wu) put the Knight in the water with one hit and ${CONFIG.classes.knight.maxHealth - Math.max(0, damageOf('barbarian') - CONFIG.classes.knight.armor)} health left; the Knight's (${KIT.knight.push} wu) needed two`);
 };
 
 await test(live ? 'N18-ringout' : 'K22', `Knocked into the water on ${base}: the fight ends at once, both pages agree, the loser floats`, ringOut);
@@ -964,6 +976,7 @@ if (!live) {
       const tracks = [await a.stopTrack(), await b.stopTrack()];
       const hits = await hitsOf(a);
       expect(hits.length === swings && hits.every((h) => h.attackerId === 0 && h.targetId === 1), `${attacker}: ${hits.length} hits after ${swings} swings at a player who stands still`);
+      await checkDuel(a, b, [attacker, target]);
       const pushes = [];
       for (const [i, frames] of tracks.entries()) {
         const page = i === 0 ? 'the pusher' : 'the pushed player';
@@ -983,7 +996,7 @@ if (!live) {
         }
         expect(frames.some((f) => f.pushed), `${attacker}: the page of ${page} never showed the target being pushed`);
       }
-      const wantDamage = hits.map((h) => damageOf(attacker, target, h.power));
+      const wantDamage = hits.map((h) => damageOf(attacker, h.power));
       expect(hits.map((h) => h.damage).join() === wantDamage.join(), `${attacker}: damages ${hits.map((h) => h.damage).join(', ')}`);
       if (KIT[attacker].combo && KIT[attacker].combo.hits === 3) expect(hits[2].power === KIT[attacker].combo.damageFactor, `${attacker}: the third hit in a row at a standing target was not the powered one`);
       seen.push(`${attacker}: pushes ${pushes.join(', ')} wu for ${hits.map((h) => h.damage).join(', ')} damage`);
@@ -1104,7 +1117,7 @@ if (live) {
 }
 
 if (!live) {
-  await test('N13', 'Damage online: the Barbarian\'s third hit in a row is the big one (45 on a Barbarian, 40 on a Knight); the Knight never has one', async ({ note, track }) => {
+  await test('N13', 'Damage online: the Barbarian\'s third hit in a row is the big one against either class; the Knight never has one', async ({ note, track }) => {
     const combo = KIT.barbarian.combo;
     expect(Boolean(combo), 'the Barbarian must have a combo in the config');
     const m = await meet(chrome, chrome, { classA: 'barbarian', classB: 'barbarian', nameA: 'Mace One', nameB: 'Mace Two', track });
@@ -1117,19 +1130,19 @@ if (!live) {
     // The host swings twice and then waits in the middle; the guest keeps swinging, so its hits come in a row.
     await playFight(a, b, { a: 2, b: Infinity });
     const one = await checkFight(a, b, { classes: ['barbarian', 'barbarian'], winner: 1, note, label: 'Barbarian against Barbarian' });
-    const plain = damageOf('barbarian', 'barbarian');
-    const big = damageOf('barbarian', 'barbarian', combo.damageFactor);
+    const plain = damageOf('barbarian');
+    const big = damageOf('barbarian', combo.damageFactor);
     expect(one.big[1] >= 1, `Barbarian against Barbarian: the guest landed ${one.by[1]} hits and none was the powered one`);
     const guestHits = one.hits.filter((h) => h.attackerId === one.seats[1]).map((h) => h.damage);
     const wantStart = Array.from({ length: combo.hits }, (_, i) => (i === combo.hits - 1 ? big : plain));
     expect(guestHits.slice(0, combo.hits).join() === wantStart.join(), `Barbarian against Barbarian: the guest's first hits were ${guestHits.slice(0, combo.hits).join(', ')}, expected ${wantStart.join(', ')}`);
     for (const p of [a, b]) {
       const rec = await p.stopRecorder();
-      await checkNumbers(p, rec, 'Barbarian against Barbarian', valuesOf('barbarian', 'barbarian'));
+      await checkNumbers(p, rec, 'Barbarian against Barbarian', valuesOf('barbarian'));
       expect(rec.numbers.includes(plain) && rec.numbers.includes(big), `${p.label}: floating numbers were ${JSON.stringify(rec.numbers)}; both ${plain} and ${big} must have shown`);
     }
     await a.shot('15-powered-result-host');
-    // The host changes to the Knight: the mace now does 10 and, on the third hit in a row, 40.
+    // The host changes to the Knight. The same mace blows spend armor first.
     await a.click('next-class-knight');
     await a.click('btn-rematch');
     await b.click('btn-rematch');
@@ -1137,17 +1150,40 @@ if (!live) {
     await a.startRecorder();
     await b.startRecorder();
     await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
-    await playFight(a, b, { a: 1, b: Infinity });
+    await Promise.all([duelShots(a, b, shotDir), playFight(a, b, { a: 1, b: Infinity })]);
     const two = await checkFight(a, b, { classes: ['knight', 'barbarian'], winner: 1, note, label: 'Barbarian against Knight' });
-    const plainK = damageOf('barbarian', 'knight');
-    const bigK = damageOf('barbarian', 'knight', combo.damageFactor);
+    const onKnight = two.hits.filter(h => h.attackerId === two.seats[1]);
+    expect(onKnight.slice(0, combo.hits).map(h => h.damage).join() === wantStart.join(), 'mace combo changed on Knight');
+    const { maxHealth, armor } = CONFIG.classes.knight;
+    let remaining = maxHealth + armor;
+    let blows = 0;
+    while (remaining > 0) remaining -= wantStart[blows++ % combo.hits];
+    expect(onKnight.length === blows, `Knight fell in ${onKnight.length} hits, expected ${blows}`);
     expect(two.big[1] >= 1 && two.big[0] === 0, `Barbarian against Knight: powered hits by seat ${JSON.stringify(two.big)}`);
     for (const p of [a, b]) {
       const rec = await p.stopRecorder();
-      await checkNumbers(p, rec, 'Barbarian against Knight', [...valuesOf('barbarian', 'knight'), ...valuesOf('knight', 'barbarian')]);
-      expect(rec.numbers.includes(plainK) && rec.numbers.includes(bigK), `${p.label}: floating numbers were ${JSON.stringify(rec.numbers)}; both ${plainK} and ${bigK} must have shown`);
+      await checkNumbers(p, rec, 'Barbarian against Knight', [...valuesOf('barbarian'), ...valuesOf('knight')]);
+      expect(rec.numbers.includes(plain) && rec.numbers.includes(big), `${p.label}: floating numbers were ${JSON.stringify(rec.numbers)}; both ${plain} and ${big} must have shown`);
     }
-    note(`seen on both pages: ${plain} and ${big} between Barbarians, ${plainK} and ${bigK} by the Barbarian on the Knight; the Knight's hits were never powered`);
+    note(`seen on both pages: ${plain} and ${big} between Barbarians, ${plain} and ${big} by the Barbarian on the Knight; the Knight's hits were never powered`);
+  });
+
+  await test('N13-time', 'Untouched Knight and Barbarian draw on time with both pools full', async ({ track }) => {
+    const { a, b, nameB } = await meet(chrome, chrome, { track });
+    await b.pickAndStart({ classId: 'barbarian', name: nameB, label: 'Enter arena' });
+    await Promise.all([a, b].map(p => p.waitPhase('countdown')));
+    await watchDuel(a, b);
+    const timeout = 1000 * (CONFIG.duel.countdown + CONFIG.duel.timeLimit + CONFIG.duel.resultDelay + 15);
+    await Promise.all([a, b].map(p => p.waitPhase('result', timeout)));
+    await checkDuel(a, b, ['knight', 'barbarian']);
+    for (const p of [a, b]) {
+      const result = (await p.state()).result;
+      expect(result?.reason === 'draw' && result.winnerId === null && (await hitsOf(p)).length === 0, JSON.stringify(result));
+      expect(await p.attr('result-title', 'data-value') === 'draw', `${p.label}: time limit should give a draw`);
+      const text = await p.text('result-reason');
+      expect(await p.visible('result-reason') && text === 'Level when time ran out', `${p.label}: time draw reads "${text}"`);
+    }
+    await a.shot('time-draw');
   });
 
   await test('N14', 'Quick Match: two players meet and fight; a lone player can cancel', quickMatch);

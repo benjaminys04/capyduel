@@ -66,6 +66,30 @@ export function host({ config = CONFIG, kind = 'friend', openRoom } = {}) {
   };
 }
 
+// Reconstruct both targets from the stream each client received, including overkill.
+export function checkHits(hits, classes, final) {
+  const targets = classes.map(id => {
+    const { armor, maxHealth } = CONFIG.classes[id];
+    return { armor, health: maxHealth };
+  });
+  for (const hit of hits) {
+    const id = classes[hit.attackerId];
+    const target = targets[hit.targetId];
+    assert.ok(hit.power === 1 || hit.power === CONFIG.kits[id].combo?.damageFactor);
+    const damage = CONFIG.classes[id].baseDamage * hit.power;
+    const absorbed = Math.min(target.armor, damage);
+    target.armor -= absorbed;
+    target.health = Math.max(0, target.health - (damage - absorbed));
+    assert.deepEqual([hit.damage, hit.absorbed, hit.targetArmor, hit.targetHealth],
+      [damage, absorbed, target.armor, target.health], 'hit at tick ' + hit.tick);
+  }
+  final.forEach((f, i) => {
+    assert.equal(f.maxArmor, CONFIG.classes[classes[i]].armor);
+    assert.equal(f.armor, targets[i].armor);
+    assert.equal(f.health, targets[i].health);
+  });
+}
+
 // Each player walks toward the other from their spawn, facing inward.
 export function walkAndSwing(h, id, attack = () => true) {
   const direction = id === 0 ? 1 : -1;

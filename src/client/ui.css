@@ -13,6 +13,9 @@
   --capy-hit-big: #ff6b4a;
   --capy-hit-mid: #ffb23e;
   --capy-hit-small: #ffe27a;
+  --capy-armor: #c9d3dc;
+  --capy-armor-hi: #eef3f7;
+  --capy-armor-lo: #66717e;
   --capy-meadow: #7fbf5a; /* the bank of the arena, which is also the page background */
   --capy-font: "Fredoka", ui-rounded, "Arial Rounded MT Bold", system-ui, sans-serif;
   /* tints and shades of them */
@@ -183,11 +186,14 @@
 #ui .tagline::before { left: -20px; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 11px 50%); }
 #ui .tagline::after { right: -20px; clip-path: polygon(0 0, 100% 0, calc(100% - 11px) 50%, 100% 100%, 0 100%); }
 
+/* the link to the guide: a small plate in the top-left corner of the screen */
 #ui .how-to {
-  position: absolute; bottom: -5px; padding: 8px 24px; pointer-events: auto;
-  color: var(--capy-ink-deep); font-size: 23px; font-weight: 600; text-underline-offset: 3px;
+  position: absolute; left: 14px; top: 12px; padding: 9px 18px 10px; pointer-events: auto;
+  border: 3px solid var(--capy-line-lo); border-radius: 22px 14px 14px 14px; background: var(--capy-panel);
+  box-shadow: 0 4px 0 var(--capy-line-lo);
+  color: var(--capy-ink-deep); font-size: 20px; font-weight: 600; line-height: 1; text-underline-offset: 3px;
 }
-#ui .how-to:hover, #ui .how-to:focus-visible { background: var(--capy-panel); border-radius: 20px; }
+#ui .how-to:hover, #ui .how-to:focus-visible { border-color: var(--capy-accent); background: var(--capy-panel-hi); }
 
 #ui .modes { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 17px; width: 410px; }
 #ui .mode { justify-content: flex-start; gap: 16px; height: 108px; padding: 10px 18px; border-radius: 24px; text-align: left; }
@@ -410,6 +416,13 @@
 #ui .bar::after { content: ""; position: absolute; left: 6px; right: 6px; top: 2px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.4); }
 #ui .bar[data-level="warn"] .bar-fill { background: var(--capy-warn); }
 #ui .bar[data-level="bad"] .bar-fill { background: var(--capy-bad); }
+/* armor: a steel strip on top of the health bar, and the points beside the health. Both are shown only while armor is left */
+#ui .bar-armor { display: none; position: absolute; left: 0; top: 0; width: 100%; height: 8px; transform-origin: 0 50%; border-bottom: 2px solid var(--capy-ink); background: linear-gradient(var(--capy-armor-hi), var(--capy-armor) 55%); transition: transform 280ms cubic-bezier(0.3, 0.9, 0.3, 1); }
+#ui .health[data-armor="on"] .bar-armor { display: block; }
+#ui .health[data-armor="on"] .bar::after { opacity: 0; }
+#ui .armor-chip { display: none; align-items: center; gap: 3px; margin-left: 6px; padding: 0 7px 0 4px; height: 22px; border: 2px solid var(--capy-armor-lo); border-radius: 11px; background: var(--capy-armor-hi); font-size: 16px; font-weight: 700; line-height: 1; color: var(--capy-ink-deep); }
+#ui .health-line .armor-chip .icon { width: 15px; height: 15px; }
+#ui .health[data-armor="on"] .armor-chip { display: flex; }
 
 /* the dummy is broken: striped bar, a tag, a red zero and a toppled badge */
 #ui .broken-tag { display: none; height: 22px; margin-left: 3px; padding: 0 9px; border-radius: 11px; background: var(--capy-bad-lo); color: var(--capy-panel-hi); font-size: 14px; font-weight: 600; line-height: 22px; }

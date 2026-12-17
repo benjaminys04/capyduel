@@ -265,7 +265,8 @@ for (const [label, config] of [['default', CONFIG], ['alternate', ALT]]) {
       const winner = state.fighters[id], loser = state.fighters[1 - id];
       winner.x = sign * hold;
       loser.x = sign * (hold - config.kits.barbarian.swing.reach);
-      loser.health = winner.baseDamage - loser.armor;
+      loser.armor = 0;
+      loser.health = winner.baseDamage;
       const inputs = state.fighters.map(f => frame({ aim: f.aim, attack: true }));
       runTicks(state, heavy.W, inputs, config);
       const p = createPredictor({ you: id, config });

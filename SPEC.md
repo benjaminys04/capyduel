@@ -20,6 +20,7 @@ This file is the design of the game: the rules, the constants, the module contra
 | 6 Kits | The two classes fight differently: swing speed, the Barbarian's third hit, knockback into the water (no fence), the roll; the two are balanced (2.14) | Done on 15 Dec 2026 |
 | 7 Site | The site is made to be found (search engines, link previews, answer engines) and hardened: a guide page, structured data, one address per page, security headers, connection limits | Done on 15 Dec 2026 |
 | 8 Latency | Less delay between a press and the server's answer (9.9), arenas near their players (9.8), the pages sent compressed (9.7), and what many players cost (9.10) | Done on 15 Dec 2026 |
+| 9 Armor | Armor is a pool of points on top of health that hits use up first (2.4), with a bar of its own (7.7); the guide link sits in the top-left corner | Done on 17 Dec 2026 |
 
 **What the owner asked for on 14 Dec 2026** (after approving the demo): swap the two classes' damage and armor (2.3);
 build online PvP into the next version of the same file, played by sending a friend a link; let players enter a name that
@@ -31,6 +32,8 @@ section 9 are the confirmed design for that.
 **On 15 Dec 2026** the owner asked for phase 6: a slower swing for the Barbarian and a faster one for the Knight; triple damage on the Barbarian's third hit in a row (45 instead of 15); no fence around the water; knockback, more from the Barbarian and less from the Knight, with which each can knock the other into the water; a roll on Shift in the direction the fighter aims, quick for the Knight and slow for the Barbarian, during which a fighter can still be hit; and two classes that are balanced, both good to play, each with a slightly different way of playing. Sections 2.11 to 2.14 and the kit numbers of section 3 are the design for that.
 
 **Also on 15 Dec 2026** the owner asked for phase 7: that capyduel.com be the first result for "capyduel" and "capybara fight", in search engines and in answer engines, and that its security be strengthened. The head of the page and the site files (6.5) and section 9.7 are the design for that. What the site says about itself is the part this file controls; where a search engine ranks it is not.
+
+**On 16 Dec 2026** the owner changed what armor is (phase 9). It is no longer 5 taken off every hit on a Knight: the Knight now has 25 points of armor on top of its health, hits use the armor up first, and once it is gone it is gone and its bar disappears. Damage dealt stays what it was (10 for the Knight, 15 for the Barbarian). The owner also asked for the "How to play" link in the top-left corner of the screen. Sections 2.3, 2.4 and 2.9, the armor parts of 6.2, 6.4, 7.4 and 7.7, and the time-limit rule of 8.3 and 9.3 are the design for that.
 
 ---
 
@@ -76,9 +79,9 @@ The page is in one of two input modes, `keys` or `touch` (6.4). Both produce the
 | Weapon      | Sword           | Mace               |
 | Health      | 100             | 100                |
 | Base damage | 10              | 15                 |
-| Armor       | 5               | 0                  |
+| Armor       | 25              | 0                  |
 
-The owner swapped the damage and armor rows on 14 Dec 2026 (the brief had Knight 15 and 0, Barbarian 10 and 5): the Knight is now the one with the armor and the Barbarian the one that hits harder.
+The owner swapped the damage and armor rows on 14 Dec 2026 (the brief had Knight 15 and 0, Barbarian 10 and 5): the Knight is now the one with the armor and the Barbarian the one that hits harder. On 16 Dec 2026 the owner changed what the armor is: 25 points on top of the Knight's health (2.4), where it had been 5 taken off every hit.
 
 **Kits.** Since phase 6 the classes also fight differently. How a class fights is its kit, `CONFIG.kits[classId]`. The kit numbers are not locked: they are the balance of the game (2.14).
 
@@ -95,23 +98,36 @@ In one line each: the Knight is quick (fast sword, fast roll, a light push, and 
 
 Move speed and body size are identical for both classes. Reach and arc are kit numbers too; today they are the same for both.
 
-### 2.4 Damage
+### 2.4 Damage and armor
 
-`damage = max(0, attacker.baseDamage × power − defender.armor)`, where `power` is 1 for an ordinary hit and the kit's `combo.damageFactor` (3) for a powered hit (2.13).
+`damage = max(0, attacker.baseDamage × power)`, where `power` is 1 for an ordinary hit and the kit's `combo.damageFactor` (3) for a powered hit (2.13). The target does not change the damage of a hit.
 
-| Attacker → Defender | Damage | Powered hit |
+| Attacker | Damage | Powered hit |
 |---|---|---|
-| Knight → Barbarian | 10 | none: the Knight has no combo |
-| Barbarian → Knight | 10 | 40 |
-| Knight → Knight | 5 | none |
-| Barbarian → Barbarian | 15 | 45 |
+| Knight | 10 | none: the Knight has no combo |
+| Barbarian | 15 | 45 |
 
-- Armor applies only to incoming attack hits. It never changes the wearer's outgoing damage, health or speed, and it never depletes. Armor is taken off after the power is applied: a powered hit on a Knight is 45 − 5 = 40.
-- `health = max(0, health − damage)`. Health is never negative.
-- The damage of a hit is always the rule value above, even when the target had less health left. The floating number, the `hit` event and the training statistics all use the rule value.
-- The dummy takes damage by the same rule, with its `armor` 0 or 5 (a Barbarian's powered hit on it is 45 or 40). It never attacks.
-- A blow whose damage is 0 (armor at least as high as the base damage, which only a changed config can produce) is still a full hit: the event, the number, the flash, the knockback, the reaction and the statistics all happen.
-- `step` takes `baseDamage` and `armor` from the fighter and dummy records in the state (copied from the class at creation), not from `config.classes`.
+**Armor** is a pool of points on top of health. A fighter starts with the `armor` of its class (Knight 25, Barbarian 0) in two fields: `armor`, the points it has left, and `maxArmor`, the points it started with.
+
+- **A hit lands on the armor first.** `absorbed = min(target.armor, damage)`; then `target.armor −= absorbed` and `target.health = max(0, target.health − (damage − absorbed))`. What the armor cannot take goes through to health on the same hit: a hit of 15 on a Knight with 10 armor left takes the 10 armor and 5 health.
+- **Armor never comes back.** Nothing in a fight raises `armor`. At 0 it is gone, and its bar disappears (7.7).
+- Armor protects health and nothing else. It does not change the wearer's own damage, speed or knockback, and it does not keep anybody out of the water (2.12).
+- Health is never negative. A fighter is knocked out when its health reaches 0 (2.8).
+- The damage of a hit is always the rule value above, even when the target had less health or armor left. The floating number, the `hit` event and the training statistics all use the rule value.
+- The dummy takes damage by the same rule, with 0 or 25 points of armor (2.9). It never attacks.
+- A blow whose damage is 0 (a base damage of 0, which only a changed config can produce) is still a full hit: the event, the number, the flash, the knockback, the reaction and the statistics all happen.
+- `step` takes `baseDamage`, `armor` and `maxArmor` from the fighter and dummy records in the state (copied from the class at creation), not from `config.classes`.
+
+What it takes to knock a fighter out, when every swing lands:
+
+| Attacker → Defender | The defender has | Knocked out by |
+|---|---|---|
+| Knight → Barbarian | 100 health | the 10th hit |
+| Barbarian → Knight | 25 armor and 100 health | the 6th hit (15, 15, 45, 15, 15, 45); the 9th when no hit is powered |
+| Knight → Knight | 25 armor and 100 health | the 13th hit |
+| Barbarian → Barbarian | 100 health | the 5th hit (15, 15, 45, 15, 15) |
+
+Until 16 Dec 2026 armor was a number taken off every hit (`damage = max(0, baseDamage × power − armor)`, with 5 for the Knight: a Barbarian's hit on a Knight was 10, or 40 powered, and a Knight's hit on a Knight 5). The owner replaced that rule with the pool.
 
 ### 2.5 Movement
 
@@ -174,7 +190,7 @@ A swing is one attack. Its timing comes from the fighter's kit (`kit = config.ki
 
 When a swing hits a target on tick `T`:
 
-1. The attacker's streak and the power of the hit are worked out (2.13), then the damage is computed (2.4) and subtracted from the target's health.
+1. The attacker's streak and the power of the hit are worked out (2.13), then the damage is computed and lands on the target: on its armor first, and what the armor cannot take on its health (2.4).
 2. A `hit` event is emitted (6.2). The client shows a floating damage number at the target.
 3. **Flash.** The target's `flashLeft` is set to `ticks(hit.flashTime)` = 7.
 4. **Knockback (fighters).** The numbers come from the attacker's kit: `distance = kit.knockback.distance`, times `kit.combo.knockbackFactor` for a powered hit (Knight 30 wu; Barbarian 55 wu, powered 82.5 wu), and `N = ticks(kit.knockback.time)` (Knight 9, Barbarian 12). The target is pushed that distance along the direction attacker → target (or along `swing.angle` if the two positions coincide), spread over `N` ticks with a linear ease-out. The hit sets `knockback = { dirX, dirY, k: 0, total: N, distance }` and moves nothing on tick `T`. The movement step of tick `T + 1` applies displacement `k = 0`, and so on; displacement `k` is `distance × 2(N − k) / (N(N + 1))`. After displacement `N − 1` (tick `T + N`) `knockback` is set to `null`. A new hit replaces any knockback in progress. While `knockback` is not null the target's own input moves nothing (2.5) and it cannot start a roll (2.11); it can still aim and swing. A knockback is subject to body collision but not to the shore hold (2.5), so it can carry the target into the water (2.12). If the target was rolling, the hit ends its roll (2.11).
@@ -196,10 +212,10 @@ A fighter is defeated in one of two ways: its health reaches 0 (a knockout), or 
 ### 2.9 Dummy (Training)
 
 - Stands at the `training.dummy` position (the arena centre). Never moves, never attacks.
-- 100 health. Armor is 0 or 5, set by the player.
+- 100 health, and 0 or 25 points of armor (2.4), set by the player: `armor` is what it has left, `maxArmor` the setting.
 - On the tick its health reaches 0 it **breaks** (once): `broken = true`, `resetLeft = ticks(training.dummy.resetDelay)` = 72, `breakCount += 1`, and `dummyBroken` is emitted. It cannot be hit while broken. It stays solid.
-- When `resetLeft` reaches 0 it **resets**: `health = maxHealth`, `broken = false`, `lastResetTick = tick`, and `dummyReset` is emitted. Nothing else changes. So a dummy that breaks on tick `B` is back at full health on tick `B + 72`, and can be hit again on that same tick.
-- Changing the dummy's armor takes effect on the next hit. It does not change the dummy's health or the statistics, and it works while the dummy is broken.
+- When `resetLeft` reaches 0 it **resets**: `health = maxHealth`, `armor = maxArmor`, `broken = false`, `lastResetTick = tick`, and `dummyReset` is emitted. Nothing else changes. So a dummy that breaks on tick `B` is back at full health, with its armor, on tick `B + 72`, and can be hit again on that same tick.
+- Setting the dummy's armor (`setDummyArmor`) gives it that much armor, whole: `maxArmor` and `armor` both take the value, also when the value is the one it already had (so the second press of a toggle mends the armor). It does not change the dummy's health or the statistics, and it works while the dummy is broken.
 
 ### 2.10 Order of one simulation tick
 
@@ -218,7 +234,7 @@ A fighter is defeated in one of two ways: its health reaches 0 (a knockout), or 
 
 `step` returns the events of that tick in emission order. The simulation is deterministic: in one JavaScript engine the same state and inputs always produce the same next state and events. It uses no wall clock and no `Math.random`. Between two engines (Node and Chrome against Safari or Firefox) the results agree only to the last bits of a number, because the language does not fix the last bit of `Math.atan2`, `Math.asin`, `Math.sin` and `Math.cos`. To keep the difference that small the simulation computes every length as `Math.sqrt(x × x + y × y)` and never calls `Math.hypot`. Nothing in the game needs two engines to agree bit for bit: online the server's state is the truth and every snapshot corrects the client (9.2).
 
-**Worked example.** A Barbarian stands in range of the armor 0 dummy and holds attack from tick 1. The swing starts on tick 1. The phase is `active` on ticks 13 to 18 and the hit lands on tick 13 for 15. Swings start on ticks 1, 46, 91, 136 and 181, and hits land on ticks 13, 58, 103, 148 and 193 for 15, 15, 45, 15 and 15: the third is the powered hit (2.13). The fifth hit breaks the dummy on tick 193 (105 total damage, 3.2 s after the first swing started). The dummy resets on tick 265. A Knight in the same place hits on ticks 8, 35, 62 and so on, every 27 ticks, for 10 each, and breaks the dummy with its tenth hit on tick 251.
+**Worked example.** A Barbarian stands in range of the armor 0 dummy and holds attack from tick 1. The swing starts on tick 1. The phase is `active` on ticks 13 to 18 and the hit lands on tick 13 for 15. Swings start on ticks 1, 46, 91, 136 and 181, and hits land on ticks 13, 58, 103, 148 and 193 for 15, 15, 45, 15 and 15: the third is the powered hit (2.13). The fifth hit breaks the dummy on tick 193 (105 total damage, 3.2 s after the first swing started). The dummy resets on tick 265. A Knight in the same place hits on ticks 8, 35, 62 and so on, every 27 ticks, for 10 each, and breaks the dummy with its tenth hit on tick 251. Against the dummy with 25 armor the Barbarian's hits are the same numbers, landing as 15 (armor 10 left), 15 (armor 0, health 95), 45 (health 50), 15, 15 and 45: the dummy breaks with the sixth hit on tick 238. The Knight's hits take the armor to 15, 5 and 0 (the third also takes 5 health), and its thirteenth hit breaks the dummy on tick 332.
 
 ### 2.11 Roll
 
@@ -261,7 +277,7 @@ The owner asked for two classes that are both good to play and that differ in ho
 
 **How the two classes differ**
 
-- **The trade.** Against each other both classes deal 10 a hit. In a plain exchange of blows the Knight lands one every 0.45 s; the Barbarian lands one every 0.75 s, but every third in a row is 40. With every swing landing that is 22 damage a second for the Knight and 27 for the Barbarian; when three swings in ten miss the two are level; below that the Knight is ahead. The Barbarian is the stronger the better its swings connect, and the Knight wins by making them miss.
+- **The trade.** The Knight deals 10 a hit and has 100 health to get through. The Barbarian deals 15, and 45 with every third hit in a row, and has 125 to get through: the Knight's 25 armor and its 100 health (2.4). In a plain exchange of blows the Knight lands one every 0.45 s and the Barbarian one every 0.75 s. With every swing landing, the Knight takes 22% of what the Barbarian has a second, and the Barbarian 27% of what the Knight has; when nearly four swings in ten miss the two are level; below that the Knight is ahead. (Under the armor rule of before 16 Dec 2026 the two figures were also 22% and 27%, and the level point three misses in ten: the change of the rule left the trade almost where it was.) The Barbarian is the stronger the better its swings connect, and the Knight wins by making them miss.
 - **Swinging on the run.** A Knight slows to half speed while its sword winds up and hits; a Barbarian keeps its full speed. The mace needs 0.20 s to arrive, the sword 0.12 s. If the Barbarian slowed down too, a Knight could walk out of every mace swing, and between good players the big third hit would almost never land: that is what the first kit numbers did. Now a mace swing that starts in reach lands on a fighter who only walks away. Getting out of it takes a roll.
 - **The roll.** The Knight's roll is over in a quarter of a second and takes it out of reach or away from the shore; the Barbarian's takes almost twice as long for the same distance. The quicker roll comes back more slowly: after 3 s, against 2.5 s. A Barbarian's three swings take 2.25 s, so a roll takes a Knight away from one swing of a streak and not from every one. (With the first value, 1 s for both, it took the Knight away from all of them.)
 - **The shore.** A Barbarian's hit pushes almost twice as far as a Knight's (55 wu against 30), and a powered hit almost three times as far (82.5 wu). The island is small: its shore is 210 wu from the centre and the fighters start 75 wu from it. A Barbarian's three hits in a row carry a fighter 192.5 wu, so a fighter who takes all three a few steps out from the centre ends in the water. A fighter with its back to the water and less than a push from the shore line is one hit from losing. The Knight's push wins at the very edge only, or with two hits in a row on a fighter that cannot get away. The push does more than threaten the water: every hit also puts the Knight out of its own reach for a moment, so the length of the Barbarian's push is the strongest single number for the balance between the two (below).
@@ -315,6 +331,8 @@ What the numbers say:
 
 **What the check is not.** No person played these fights. They have no network delay. A script's habits are a model of play, and a model can miss a way of playing. The numbers are the reason for the kit values; they are not a promise about any two people.
 
+**Measured again on 16 Dec 2026, under the armor rule of 2.4** (25 points on top of health instead of 5 off every hit; no kit number was changed): the three crowds read 49%, 46% and 46% at the novice level, 48%, 44% and 41% at the average level and 51%, 50% and 43% at the expert level; the pool read 48%, 58% and 64%. Every figure is within a point of the final numbers in the table above, so the change of the rule did not move the balance. The reason is in the hit counts: a Barbarian that lands its third hits needs six blows for a Knight under either rule (10, 10, 40, 10, 10, 40 for 100 health before; 15, 15, 45, 15, 15, 45 for 25 armor and 100 health now), and seven when only one of its hits is a powered one, under either rule; only a Barbarian that never lands three in a row gains a blow (nine instead of ten). The tool's own control fights (`node tools/balance/sanity.js`, one fixed way of playing for both classes) gave the Knight 1,304 of 4,000 fights before the change and 1,305 after it. The scripted players now read who is ahead from the share of health and armor each fighter has left, as the time limit does (9.3). No new search was run under the new rule.
+
 Mirror fights are even by construction: both fighters have the same kit, the simulation treats the two seats alike, and simultaneous hits and falls are draws.
 
 ---
@@ -325,7 +343,7 @@ All gameplay numbers live in one object, `CONFIG`, in `src/config.js`. No other 
 
 ```js
 export const CONFIG = deepFreeze({
-  version: 4,
+  version: 5,
   tickRate: 60, // simulation ticks per second
 
   arena: {
@@ -334,8 +352,9 @@ export const CONFIG = deepFreeze({
   },
 
   classes: {
-    // LOCKED (swapped on the owner's word, 14 Dec 2026: the Knight has the armor, the Barbarian the damage)
-    knight: { id: 'knight', name: 'Knight Capybara', weapon: 'Sword', maxHealth: 100, baseDamage: 10, armor: 5 },
+    // LOCKED (swapped on the owner's word, 14 Dec 2026: the Knight has the armor, the Barbarian the damage;
+    // on 16 Dec 2026 the owner made the armor 25 points on top of the health instead of 5 off every hit)
+    knight: { id: 'knight', name: 'Knight Capybara', weapon: 'Sword', maxHealth: 100, baseDamage: 10, armor: 25 },
     barbarian: { id: 'barbarian', name: 'Barbarian Capybara', weapon: 'Mace', maxHealth: 100, baseDamage: 15, armor: 0 },
   },
 
@@ -383,7 +402,7 @@ export const CONFIG = deepFreeze({
 
   training: {
     playerSpawn: { x: -130, y: 0, aim: 0 },
-    dummy: { x: 0, y: 0, radius: 22, maxHealth: 100, armorOptions: [0, 5], defaultArmor: 0, resetDelay: 1.2 },
+    dummy: { x: 0, y: 0, radius: 22, maxHealth: 100, armorOptions: [0, 25], defaultArmor: 0, resetDelay: 1.2 },
   },
 
   duel: {
@@ -394,7 +413,7 @@ export const CONFIG = deepFreeze({
     ],
     countdown: 3.0, // s before "Fight!"
     resultDelay: 1.5, // s the client waits between the result and the result panel
-    timeLimit: 120, // s of fighting before an online fight is decided on health
+    timeLimit: 120, // s of fighting before an online fight is decided on what each fighter has left
   },
 
   net: {
@@ -453,7 +472,7 @@ BOOT ──▶ TITLE ──(Training Arena)──▶ CLASS_SELECT ──(Start)�
 BOOT at an invite address (/r/CODE) ──▶ CLASS_SELECT (invited) ──(Enter arena)──▶ ARENA …
 ```
 
-- The title screen lists only the modes that exist in the current build: Training Arena, Play a Friend and Quick Match. No disabled or "coming soon" controls. Under the wordmark a ribbon says what the page is, in words a search engine can read once the page has run: "A free 1v1 capybara fight in your browser". Below the modes a plain link, "How to play", leads to the guide (`/about`, 9.7; `https://capyduel.com/about` when the page runs from a file).
+- The title screen lists only the modes that exist in the current build: Training Arena, Play a Friend and Quick Match. No disabled or "coming soon" controls. Under the wordmark a ribbon says what the page is, in words a search engine can read once the page has run: "A free 1v1 capybara fight in your browser". In the top-left corner of the screen a small plate, "How to play" (`link-how-to`), leads to the guide (`/about`, 9.7; `https://capyduel.com/about` when the page runs from a file). The owner asked for that place on 16 Dec 2026; the link was under the mode buttons before.
 - Class select opens with a class already selected (the player's last choice, remembered across visits; the Knight on first use) and with the name field filled with the last name used. Start creates a fresh simulation state: statistics and dummy armor start from their defaults.
 - The Start button's label follows the mode: `Start` (Training), `Open arena` (Play a Friend), `Enter arena` (invited by a link), `Find match` (Quick Match).
 - Esc: on class select it goes back to the title (an invitation is dropped); in Training it acts as Change class; in the queue it cancels; in an arena it acts as the Leave button (8.3).
@@ -554,6 +573,7 @@ capyduel/
     e2e/demo.e2e.mjs             Playwright playtest of the built file (Training)
     e2e/online.e2e.mjs           Playwright: two pages against a local or the live server
     e2e/touch.e2e.mjs            Playwright: an emulated phone plays Training and an online fight by touch
+    e2e/armor-checks.mjs         checks the three playtests share: a hit under the armor rule, the armor chips and strips, the guide link
     fixtures/alt-config.js       an alternate CONFIG for test D14c
   tools/
     build.mjs                    bundle + inline → capy-duel-demo.html and dist/index.html, and the site files
@@ -587,7 +607,10 @@ Modules are ES modules with relative imports that end in `.js`. Drawing function
 
 ```js
 ticks(seconds, config = CONFIG)                      // → max(1, round(seconds × tickRate))
-computeDamage(baseDamage, armor, power = 1)          // → max(0, baseDamage × power − armor)
+computeDamage(baseDamage, power = 1)                 // → max(0, baseDamage × power): the damage of a hit (2.4)
+splitDamage(armor, damage)                           // → { absorbed, through }: absorbed = min(max(0, armor), damage), through = damage − absorbed
+timeResult([a, b])                                   // → the result of a fight that ran out of time (9.3): { winnerId, reason: 'time' },
+                                                     //   or { winnerId: null, reason: 'draw' }; a and b are fighter records
 swingTiming(classId, config = CONFIG)                // → { windup: W, active: A, length: L } of 2.6: 7, 6, 27 for the Knight; 12, 6, 45 for the Barbarian
 neutralInput()                                       // → { moveX: 0, moveY: 0, aim: null, attack: false, roll: false }; a null aim keeps the facing
 arcHit(attacker, target, config = CONFIG)            // → boolean; the hit test of 2.6 for attacker.swing.angle, with the reach
@@ -598,17 +621,17 @@ createTraining({ classId, dummyArmor, name }, config = CONFIG)
 createDuel({ fighters: [{ classId, name }, { classId, name }], countdown }, config = CONFIG)
                                                      // → state. countdown in seconds, default duel.countdown; 0 starts live;
                                                      //   a missing name defaults to the class name
-setDummyArmor(state, armor, config = CONFIG)         // armor must be in training.dummy.armorOptions
+setDummyArmor(state, armor, config = CONFIG)         // gives the dummy that much armor, whole (2.9); armor must be in training.dummy.armorOptions
 step(state, inputs, config = CONFIG)                 // → events[]; advances one tick; mutates state
 predictStep(state, inputs, config = CONFIG)          // → nothing; one tick of step() without steps 7 and 8 of 2.10 (9.3)
 ```
 
 - `createTraining`, `createDuel` and `setDummyArmor` throw `RangeError` for an unknown `classId` or an armor value that is not in `armorOptions`. Creating a fighter throws `RangeError` when its kit has no finite `swing.reach` and `swing.arcDegrees`, or a `swing.moveFactor` that is not a number from 0 to 1 (`arcHit` throws for the first of these too). `createDuel` also throws `RangeError` when a countdown, a swing length or a roll time comes to a tick count that is not a safe integer, and when `fighters` is not an array of exactly two entries or when `countdown` is given and is not a finite number of at least 0. A `name` that is missing, `null` or not a string becomes the default name (`'You'` in training, the class name in a duel), so a state never holds anything that is not plain JSON; any string is kept, the empty one too.
-- **Exact values only.** A `classId` is known only if it is a string naming a class of `config.classes`; an armor value is in `armorOptions` only if it is a number equal to one of the entries (`'5'`, `true` and `[5]` are not). An option that is `undefined` or `null` counts as not given and takes its default (`dummyArmor`, `countdown`, `name`); the `armor` argument of `setDummyArmor` is required, so `null` throws there.
+- **Exact values only.** A `classId` is known only if it is a string naming a class of `config.classes`; an armor value is in `armorOptions` only if it is a number equal to one of the entries (`'25'`, `true` and `[25]` are not). An option that is `undefined` or `null` counts as not given and takes its default (`dummyArmor`, `countdown`, `name`); the `armor` argument of `setDummyArmor` is required, so `null` throws there.
 - **Fresh values.** `neutralInput()` returns a new object and `step` a new array on every call; the caller may keep or change them.
-- **Initial values.** A new fighter has `vx = vy = 0`, `health = maxHealth`, and its spawn's aim wrapped into (−π, π].
+- **Initial values.** A new fighter has `vx = vy = 0`, `health = maxHealth`, `armor = maxArmor` (its class's armor), and its spawn's aim wrapped into (−π, π].
 - `predictStep` runs steps 1 to 6 of 2.10 exactly as `step` does and then stops: no hit is tested or applied, nobody is defeated, nobody falls into the water (a fighter that the server already put there finishes its plunge, which is movement), the dummy does not break, no result is set, and nothing is returned. The online client uses it to simulate ahead of the server (9.3).
-- **A state belongs to the config it was created with.** Pass that same config to every later call on the state. `step` reads `radius`, `moveSpeed`, `swingMoveFactor`, `speedFactor`, `windupTicks`, `activeTicks`, `swingTicks`, `rollTicks`, `baseDamage`, `armor` and `maxHealth` from the fighter or dummy record (they were copied or derived from the config at creation) and every other number from `config`: the arena, the buffers, and from the kit of the fighter's `classId` the reach and the arc, the knockback, the roll distance and cooldown, and the combo.
+- **A state belongs to the config it was created with.** Pass that same config to every later call on the state. `step` reads `radius`, `moveSpeed`, `swingMoveFactor`, `speedFactor`, `windupTicks`, `activeTicks`, `swingTicks`, `rollTicks`, `baseDamage`, `armor`, `maxArmor` and `maxHealth` from the fighter or dummy record (they were copied or derived from the config at creation) and every other number from `config`: the arena, the buffers, and from the kit of the fighter's `classId` the reach and the arc, the knockback, the roll distance and cooldown, and the combo.
 
 **Input frame** (one per fighter per tick): `{ moveX, moveY, aim, attack, roll }`. `inputs` is an object keyed by fighter id; it is read as `inputs[fighter.id]`, so an array works too. A missing or `null` frame, and a missing or `null` `inputs`, mean "no movement, keep the aim, attack and roll released". Other keys and other fields are ignored.
 
@@ -634,7 +657,8 @@ Fighter = {
   vx, vy,                              // displacement of the last tick × tickRate, including knockback and roll
   moving: false,                       // true on a tick on which the fighter walked with a non-zero move vector
   aim,                                 // facing angle; equals swing.angle or roll.angle while the aim is locked
-  health, maxHealth, baseDamage, armor,       // copied from the class at creation
+  health, maxHealth, baseDamage,              // copied from the class at creation
+  armor, maxArmor,                            // armor = the points left (2.4); maxArmor = the class's armor, copied at creation
   radius, moveSpeed, swingMoveFactor,         // copied at creation: the first two from CONFIG.fighter, the third from the kit's swing.moveFactor
   speedFactor: 1, isBot: false,               // spare fields left from the dropped phase 3: always 1 and false
   windupTicks, activeTicks, swingTicks,       // W, A and L of the fighter's kit (2.6)
@@ -657,7 +681,8 @@ Fighter = {
 
 Dummy = {
   id: 'dummy', x, y, radius,
-  health, maxHealth, armor,
+  health, maxHealth,
+  armor, maxArmor,                     // armor = the points left; maxArmor = the option that was chosen (2.9)
   broken: false, resetLeft: 0, breakCount: 0,
   flashLeft: 0,
   lastHitTick: null, lastHitAngle: 0,  // for the wobble animation
@@ -673,7 +698,7 @@ Dummy = {
 |---|---|
 | `swing` | `id`, `angle` |
 | `roll` | `id`, `angle` |
-| `hit` | `attackerId`, `targetId`, `damage`, `targetHealth` (after the hit), `x`, `y` (the target's position), `angle` (direction attacker → target), `power` (1, or the combo's damage factor for a powered hit), `streak` (the attacker's streak after the hit) |
+| `hit` | `attackerId`, `targetId`, `damage` (the rule value of 2.4), `absorbed` (the part of it the target's armor took), `targetArmor` and `targetHealth` (both after the hit), `x`, `y` (the target's position), `angle` (direction attacker → target), `power` (1, or the combo's damage factor for a powered hit), `streak` (the attacker's streak after the hit) |
 | `splash` | `id`, `x`, `y` (where the fighter was when it fell into the water) |
 | `defeat` | `id` |
 | `dummyBroken` | none |
@@ -743,7 +768,7 @@ pose = {
   flash,          // 0 … 1
   broken,         // 0 intact … 1 fully broken (stays 1 until the reset)
   spawn,          // 0 … 1 pop-up after a reset (1 = settled; default 1)
-  armor,          // 0 or 5; 5 shows the armor props (7.4)
+  armor,          // the dummy's armor left (2.9); above 0 it shows the armor props (7.4)
 }
 ```
 
@@ -850,9 +875,9 @@ createUI(root, handlers) → ui      // root is the #ui element
 ui.show(screen, params)            // 'title'       { modes: [{ id, label, blurb }] }      id: 'training' (later 'pvai', 'pvp')
                                    // 'classSelect' { modeId, classId }                     classId = the preselected class
                                    // 'training'    { classId }
-ui.setTraining(view)               // view: { classId, playerName, playerHealth, playerMaxHealth,
-                                   //         dummyName, dummyHealth, dummyMaxHealth, dummyArmor, dummyBroken,
-                                   //         lastHit, totalDamage, hitCount }
+ui.setTraining(view)               // view: { classId, playerName, playerHealth, playerMaxHealth, playerArmor, playerMaxArmor,
+                                   //         dummyName, dummyHealth, dummyMaxHealth, dummyArmor (left), dummyMaxArmor (the setting),
+                                   //         dummyBroken, lastHit, totalDamage, hitCount }
 ui.tick(timeSeconds)               // animates the canvases the UI owns (title art, class previews); called every frame
 handlers = { onMode(modeId), onClass(classId), onStart(), onBack(), onDummyArmor(armor), onChangeClass(), onMenu() }
 ```
@@ -886,6 +911,8 @@ handlers = { onMode(modeId), onClass(classId), onStart(), onBack(), onDummyArmor
 | Dummy `broken` | while `broken`: `clamp((ticks(resetDelay) − resetLeft + alpha) / ticks(STYLE.anim.dummyBreakTime))`; else 0 |
 | Dummy `spawn` | `clamp((tick + alpha − lastResetTick) / ticks(STYLE.anim.dummySpawnTime))`, 1 if never reset |
 | Dummy `armor`, `flash`, `hitAngle` | `dummy.armor`, `clamp((flashLeft − alpha) / ticks(hit.flashTime))`, `lastHitAngle` |
+
+`anim.js` also keeps `armorLift` for every entity: 1 while its `armor` is above 0, and eased to 0 over about 0.15 s once the armor is gone. The renderer raises the name tag by `ARMOR_BAR_LIFT` (8 wu) times that value, so the tag stands clear of the armor bar and settles back when the bar goes (7.7).
 
 Every progress value follows the render interpolation (`tick + alpha`, or a countdown minus `alpha`), like the swing pose, so these animations advance on every rendered frame and run smoothly on a 120 Hz display. `clamp` keeps a value in 0 … 1.
 
@@ -930,7 +957,7 @@ window.__capy = {
 - title: `btn-mode-friend`, `btn-mode-quick`.
 - class select: `input-name` (the text field); `invite-banner` (present only for an invited player, with `data-status` `checking`, `open`, `full` or `closed`; its text names the host when the status is `open`).
 - queue: `screen-queue`, `queue-status`, `btn-cancel-queue`, and after a timeout `btn-queue-retry`.
-- arena: `screen-duel` (with `data-phase` `waiting`, `countdown`, `fight` or `result`); `hud-you-name`, `hud-you-health`, `hud-you-wins`, `hud-foe-name`, `hud-foe-health`, `hud-foe-wins` (health and wins are bare integers; the opponent's three read `–` while the seat is empty); `invite-panel`, `invite-link` (its text is the link), `btn-copy-link`; `duel-notice` (the waiting texts); `countdown` (text `3`, `2`, `1`, then `Fight!` for 0.8 s; hidden otherwise); `fight-clock` (`m:ss`); `ping` (for example `34 ms`); `btn-leave`.
+- arena: `screen-duel` (with `data-phase` `waiting`, `countdown`, `fight` or `result`); `hud-you-name`, `hud-you-health`, `hud-you-wins`, `hud-foe-name`, `hud-foe-health`, `hud-foe-wins` (health and wins are bare integers; the opponent's three read `–` while the seat is empty); `hud-you-armor`, `hud-foe-armor` (the armor points left, a bare integer, in a chip that shows only while that fighter has armor: its health block, the `.health` element, carries `data-armor` `on` or `none`); `invite-panel`, `invite-link` (its text is the link), `btn-copy-link`; `duel-notice` (the waiting texts); `countdown` (text `3`, `2`, `1`, then `Fight!` for 0.8 s; hidden otherwise); `fight-clock` (`m:ss`); `ping` (for example `34 ms`); `btn-leave`.
 - result: `result-panel`; `result-title` with `data-value` `victory`, `defeat` or `draw`; `result-reason` with `data-value` `ko`, `ringout`, `draw`, `time` or `forfeit`; `next-class-knight`, `next-class-barbarian` (each with `aria-pressed`); `btn-rematch`; `rematch-status` (for example "Biscuit wants a rematch"); `btn-find-new` (Quick Match only); `btn-back-to-menu`.
 - errors: `online-error` with `data-code`.
 
@@ -990,7 +1017,8 @@ The game must look cute and beautiful: rounded shapes, warm colours, soft outlin
 | Barbarian | leather `#7A4B2A`, horn and bone `#F1E3C6`, pelt `#C9A27A` / `#8F6B4A`, war paint teal `#3FA7A0`, mace iron `#7C8794` |
 | Arena | grass `#8CCB5E` / `#A6DB74` / `#6FB04A`, wood `#B7814A` / `#8C5A2F`, water `#5EC2D6` / `#8FDCE8`, sand `#E9D29A`, meadow (bank and page background, fixed) `#7FBF5A` |
 | UI (fixed) | panel cream `#FFF6E3`, ink brown `#5A3A22`, accent orange `#F08A3C`, good green `#6CC24A`, warn `#F2B33D`, bad `#E5533D` |
-| Damage numbers (fixed) | 15 `#FF6B4A`, 10 `#FFB23E`, 5 `#FFE27A` |
+| Damage numbers (fixed) | the largest hit of the config (15) `#FF6B4A`; the smallest, when the config has three or more different hits, `#FFE27A`; any other (10) `#FFB23E`; a hit that armor took whole `#EEF3F7` |
+| Armor (bars and chips) | steel `#C9D3DC`, its shine `#EEF3F7`, the used-up part of the bar `#66717E` |
 | Flash (fixed) | `#FFF6E0` |
 
 - **Font:** Fredoka (embedded), weights 500 to 700, for UI text and damage numbers. Stack: `"Fredoka", ui-rounded, "Arial Rounded MT Bold", system-ui, sans-serif`.
@@ -1023,7 +1051,7 @@ The face stays visible under both headpieces (open-faced helmet, cap above the e
 
 ### 7.4 Dummy
 
-A stationary wooden stick figure: a post planted in the ground, a crossbar for arms, a round head with a simple painted face. It must not look like an animal. With armor 5 it visibly wears armor props (for example a pot-lid shield on the crossbar and a small pot helmet), so the armor setting can be read in the arena.
+A stationary wooden stick figure: a post planted in the ground, a crossbar for arms, a round head with a simple painted face. It must not look like an animal. While it has armor left it visibly wears armor props (a pot-lid shield on the crossbar and a small pot helmet), so its armor can be read in the arena. When the armor is used up the props are gone, and they are back when the armor is (a reset, or the toggle).
 
 ### 7.5 Animation
 
@@ -1058,8 +1086,9 @@ A stationary wooden stick figure: a post planted in the ground, a crossbar for a
 - **Splash:** where a fighter lands in the water, which is the middle of the water ring on the line of its fall (the place its plunge ends, 2.12; the `splash` event itself carries the place where it crossed the shore): a crown of droplets and two or three rings that spread on the water for about 0.7 s. It is drawn over the water and under the fighters, and it must read at game size: this is the moment a fight is won.
 - **In the water:** a fighter in the water keeps its name tag and shows no world health bar, no pips and no meter. The swing arc and other ground effects never show on the water.
 - **World health bars:** above each fighter and above the dummy. Fill colour good above 50%, warn above 25%, bad below.
-- **Top bars:** at the top of the screen, the local player on the left and the opponent or dummy on the right, each with a name and a numeric health value. The dummy's bar also shows its armor. In an arena each bar also shows the class and the fights won.
-- **Name tag:** every fighter that has a name carries it as a small rounded plate just above its world health bar: the game font at weight 600, about 13 wu tall letters at scale 1, readable at game size. The opponent's plate is the panel colour with ink text; the local player's plate uses the accent colour, so a mirror match is never confusing. The tag follows the fighter and is drawn above every fighter. Near the top of the arena the tag and the bar slide down together so the tag stays on the stage. A floating damage number starts above the tag, not on it. In Training the tag appears only if the player entered a name.
+- **Armor:** while a fighter or the dummy has armor left, a steel bar sits directly on top of its world health bar, joined to it: as wide as the health bar, a little thinner, bright steel for the armor that is left and dark for the part that is used up. At 0 armor it is not drawn. In the top bars the same thing is a steel strip lying on the top edge of the health bar, with a chip beside the word Health that shows the points; both show only while armor is left. A hit that the armor takes whole floats its number in the armor colour (7.1); the hit that uses the armor up throws a few steel chips from the target. The Knight's own look does not change when its armor is gone.
+- **Top bars:** at the top of the screen, the local player on the left and the opponent or dummy on the right, each with a name, a numeric health value and, while there is armor left, the armor (above). The dummy's bar also shows its armor as a number under its name, 0 included. In an arena each bar also shows the class and the fights won.
+- **Name tag:** every fighter that has a name carries it as a small rounded plate just above its world health bar (above the armor bar while that shows: the plate then sits 8 wu higher, and settles back in about 0.15 s when the armor is gone): the game font at weight 600, about 13 wu tall letters at scale 1, readable at game size. The opponent's plate is the panel colour with ink text; the local player's plate uses the accent colour, so a mirror match is never confusing. The tag follows the fighter and is drawn above every fighter. Near the top of the arena the tag and the bar slide down together so the tag stays on the stage. A floating damage number starts above the tag, not on it. In Training the tag appears only if the player entered a name.
 - **Player marker (online):** the local player's fighter stands on an accent-orange ring on the ground.
 - **Countdown:** large numerals `3`, `2`, `1` and then `Fight!` in the middle of the arena.
 - **Fight clock:** the time left as `m:ss` in a small pill at the top centre of the stage. It is the one HUD element allowed inside the arena's x range, and it stays above y 48, over the water ring.
@@ -1087,12 +1116,12 @@ Drawn in code (CSS and inline SVG), in the same warm style as the buttons. They 
 - **Class cards.** Under the three locked stats (health, damage, armor) each card has a line that says how the class plays, and five kit tiles. Knight: "Fast sword. Quick roll. Wins by landing more hits and not getting hit." Barbarian: "Heavy mace, swung on the run. Every third hit in a row is a big one. Knocks you far." (the words "swung on the run" appear for a class whose `swing.moveFactor` is 1, and only then). The tiles show, from `CONFIG`: **Swing** (one every `swing.cooldown` s, as "0.45 s"), **Reach** (`swing.reach`, as a word and the number: "Medium 86" when the two classes are equal, otherwise "Long" for the larger and "Short" for the smaller), **Knockback** (`knockback.distance`, shown as a word and the number: the larger of the two classes reads "Far", the smaller "Short"), **Roll** (`roll.time`, as "0.25 s": the shorter reads "Quick", the longer "Slow") and **Third hit** ("× 3" for a combo with `damageFactor` 3 and `hits` 3; a dash for a kit without one). The cards must not suggest that one class is the stronger: same layout, same number of tiles, neutral wording. Test ids, per class: `class-style-<id>`, `class-swing-<id>`, `class-reach-<id>`, `class-knockback-<id>`, `class-roll-<id>`, `class-combo-<id>`; the roll preview chip is `preview-roll-<id>` in the pattern of the existing chips.
 - The player's fighter spawns at `training.playerSpawn` facing the dummy.
 - The dummy follows 2.9.
-- **Side panel:** Last hit, Total damage, Hit count, and the dummy armor toggle (0 or 5). Before the first hit, Last hit shows a dash.
-- **Top bars:** the player's health (always full in Training: nothing attacks the player) and the dummy's health and armor.
+- **Side panel:** Last hit, Total damage, Hit count, and the dummy armor toggle (0 or 25). The pressed toggle is the setting, not what is left; pressing it again mends the armor (2.9). Before the first hit, Last hit shows a dash.
+- **Top bars:** the player's health and armor (always full in Training: nothing attacks the player) and the dummy's health and the armor it has left.
 - Buttons: Change class (back to class select), Menu (back to title). Esc acts as Change class.
 - A controls hint is always visible in keys mode (touch mode hides it, 6.4).
 - The class select has a name field. A player who entered a name sees it on the top bar and as a name tag above their capybara (7.7); otherwise the top bar says `You` and there is no tag.
-- Every damage number of the game is visible here: Knight against armor 0 shows 10, Knight against armor 5 shows 5, Barbarian against armor 0 shows 15, Barbarian against armor 5 shows 10, and the Barbarian's third hit in a row shows 45 against armor 0 and 40 against armor 5.
+- Every damage number of the game is visible here: a Knight's hit shows 10, a Barbarian's 15, and the Barbarian's third hit in a row 45, whatever armor the dummy has. With the armor at 25 the first hits take the armor down before the health moves: 25, 15, 5, 0 under a Knight (its third hit also takes 5 health) and 25, 10, 0 under a Barbarian (its second also takes 5 health).
 - The player can roll here as in a fight. Nothing hits the player, so the player cannot fall into the water in Training; walking and rolling stop at the shore.
 
 ### 8.2 PvAI Arena
@@ -1109,7 +1138,7 @@ Two ways into an online fight. Both end in the same arena and the same fight.
 2. The client opens a new arena on the game server and enters it. The player's capybara stands at the left spawn. An invite panel shows the arena's link (`https://capyduel.com/r/CODE`), a **Copy link** button and "Waiting for your friend…".
 3. The friend opens the link. The page goes straight to the class select with an invitation banner that names the host ("Hazel invites you to a duel"). The friend picks a class, enters a name and presses **Enter arena**. If the arena is full or no longer exists, the banner says so and the Start button becomes **Open arena** (a new arena of the friend's own).
 4. When both players are in the arena and both are ready (see the ready rule), the fight starts: a 3 s countdown, then "Fight!".
-5. When the fight ends, a result panel shows Victory, Defeat or Draw, how it ended ("Knockout", "Knocked into the water", "Time is up", "Your opponent left"; for a draw "Both fell at once" or "Equal health when time ran out"), the score between the two players, a class picker for the next fight, **Rematch** and **Back to Menu**. The next fight starts when both have pressed Rematch.
+5. When the fight ends, a result panel shows Victory, Defeat or Draw, how it ended ("Knockout", "Knocked into the water", "Time is up", "Your opponent left"; for a draw "Both fell at once" or "Level when time ran out"), the score between the two players, a class picker for the next fight, **Rematch** and **Back to Menu**. The next fight starts when both have pressed Rematch. A top bar names the class its player has picked; the health in it stays that of the finished fight until the next one starts, and the armor of the finished fight is shown only while the picked class is the one that fought.
 6. If a player leaves, the one who stays keeps the arena and its link: the invite panel comes back ("Your friend left. The link still works.") and a new guest can join.
 
 **Quick Match**
@@ -1124,7 +1153,7 @@ Two ways into an online fight. Both end in the same arena and the same fight.
 - The server is authoritative for positions, hits, health and the result. Clients send input frames only.
 - **Two ways to win.** Bring the opponent's health to 0 (reason `ko`), or knock them into the water (reason `ringout`, 2.12). Both at once is a draw.
 - A disconnect or a Leave during the countdown or the fight is a forfeit: the other player wins.
-- **Time limit.** `duel.timeLimit` seconds after "Fight!" the fighter with more health wins (reason `time`); equal health is a draw.
+- **Time limit.** `duel.timeLimit` seconds after "Fight!" the fighter with the larger share of its health and armor left wins (reason `time`); equal shares are a draw (9.3).
 - **Ready rule.** A player is ready for the first fight against a new opponent as soon as both are in the arena *and the player can see it* (the page is visible, and a phone is not showing the prompt to turn it sideways); for every later fight against the same opponent, when they press Rematch. A host who is in another tab sending the link is therefore not thrown into a countdown: the fight starts when they come back, and the guest sees "Waiting for Hazel to come back…" until then. The same holds for a phone that came back from the messages app still upright: the countdown waits until it is turned. A fight that is already running does not wait for anybody.
 - **Leave.** The Leave button (and Esc) asks once more during the countdown and the fight ("Leave and forfeit?"); otherwise it leaves at once. Leaving returns to the title.
 - **Names.** Guest display names only: no accounts, and the server stores nothing (no database, no cookie, no file). A player who entered no name is called `Capy-` and four digits. Every fighter carries its name as a tag (7.7).
@@ -1149,7 +1178,7 @@ owner chose Cloudflare and asked for link play.
 | `GET /api/room/new` (WebSocket) | The Worker draws `net.arenaCandidates` random arena codes (`makeCode`), finds the object among them that answers soonest (9.8), and hands the socket to that code's `Room` as the opening connection. A code in use is passed over; if none of them can be used it draws single codes instead (up to 5 times) |
 | `GET /api/room/<CODE>` (WebSocket) | Hands the socket to that code's `Room`. The code is normalised first (`normalizeCode`); a text that is no code is treated like an arena that does not exist |
 | `GET /api/queue` (WebSocket) | Hands the socket to the `Lobby` with the player's region and a ticket, and beside that finds a spot for an arena near the player, which it sends to the lobby under that ticket (9.8) |
-| `GET /api/health` | `200`, JSON `{ "ok": true, "v": 2, "cv": 4, "region": "wnam" }` (`v` = protocol version, `cv` = `CONFIG.version`, `region` = the caller's region as the server sees it, or `null`: 9.8) |
+| `GET /api/health` | `200`, JSON `{ "ok": true, "v": 2, "cv": 5, "region": "wnam" }` (`v` = protocol version, `cv` = `CONFIG.version`, `region` = the caller's region as the server sees it, or `null`: 9.8) |
 | `GET /r/<anything>` | The game page: the same document as `/`, marked `noindex` (9.7) |
 | anything else | The pages and files of 9.7, or `404` |
 
@@ -1176,7 +1205,7 @@ An arena has a code, a kind (`friend` or `quick`), two seats (0 = the left spawn
 - **Inputs.** From `start` on, each client sends one input frame per client tick, numbered from 1 within the fight (9.4 `in`), `net.inputBatch` frames to a message: with 1, every frame leaves at once. (With more, a message also leaves at once when attack or roll changes.) The server keeps a queue per player of at most `net.inputQueueMax` frames (frames beyond that are dropped on arrival, oldest first) and consumes one per tick. If more than `net.inputQueueTarget` frames remain after consuming, it discards the oldest until that many remain; when a discarded frame had attack set, the next consumed frame is applied with `attack = true`, and likewise for roll, so a tap is not lost. (One corner is accepted: a roll needs a new press, so if the frame consumed just before the discarded ones already had roll set, the carried bit is not seen as a new press. It takes a release and a new press inside the discarded frames, a few hundredths of a second, to get there.) When the queue is empty the server repeats the last consumed frame for at most `net.repeatMax` ticks, then passes no frame (the missing-frame rule of 6.2). Before the first frame it passes no frame.
 - **Presses go first** (`net.pressAhead`). The spare frame in the queue is there for movement, which has to be applied frame by frame; a press does not need it. So when the server consumes a frame, and attack is set neither in it nor in what was applied on the tick before (a repeated frame counts as applied; no frame counts as nothing set), and a later frame in the queue has attack set, the press is brought forward: the consumed frame and every queued frame before the first one with attack set get `attack = true` and that frame's `aim`. The swing then begins on the first tick after the press arrived, in the direction the player was aiming when pressing, and the simulation sees one press, held from that tick on just as the frames say. Roll is handled the same way, after attack (if both are brought forward on one tick, the roll's aim stands). A release is never passed over: when attack was set on the tick before, the consumed frame is applied as it is, and a press behind it waits its turn. This runs after the carried bits of discarded frames are put in, and before the surplus is discarded. With `pressAhead` off, nothing is brought forward. The client does not predict it (below).
 - **Snapshots.** After every tick (every `tickRate / net.snapshotRate` ticks, which is 1), and always after the tick on which the fight ends, the server sends each player a `snap`: the two complete fighter records, the countdown, the time left, the events since the previous snapshot, and for the receiver the highest input number it has consumed or discarded (`ack`) and how many of the receiver's frames are still queued (`q`). It also carries the frame the server applied to each fighter on that tick (`in`).
-- **Time limit.** The server counts `ticks(duel.timeLimit)` ticks from the tick of the `fight` event. When they are used up and no result is set, it sets `state.result` itself: `{ winnerId, reason: 'time' }` for the fighter with more health, or `{ winnerId: null, reason: 'draw' }`.
+- **Time limit.** The server counts `ticks(duel.timeLimit)` ticks from the tick of the `fight` event. When they are used up and no result is set, it sets `state.result` itself with `timeResult` (6.2): each fighter's share is `(health + armor) / (maxHealth + maxArmor)`, what it has left of what it started with; `{ winnerId, reason: 'time' }` for the fighter with the larger share, or `{ winnerId: null, reason: 'draw' }` when the shares are equal. The two are compared by cross-multiplying, so equal shares are exactly equal. Health alone would leave the Knight's first 25 points of damage out of the count, and health plus armor in points would put a Knight 25 ahead before the first blow: two fighters that nobody has touched draw, and a Knight that lost 15 armor to a Barbarian it never hit loses.
 - **Forfeit.** From `start` until the fight has ended, a closed socket, a `leave`, or `net.timeout` seconds without any message from a seated player ends the fight: `state.result = { winnerId: the other seat, reason: 'forfeit' }`. If both go at once the fight just ends.
 - **End.** On the tick that sets `state.result` (by the simulation, the time limit or a forfeit) the server adds 1 to the winner's `wins`, sends the final `snap`, then `end`, stops stepping and sets the phase to `open`. The first cause is final.
 
@@ -1192,7 +1221,7 @@ An arena has a code, a kind (`friend` or `quick`), two seats (0 = the left spawn
 - **Rolls and swings of one's own.** The client's own roll is predicted like its walking: it starts on the tick the press is read. The server may have begun it a tick or two sooner ("Presses go first" above), which the client cannot know when the key goes down: the first snapshot after the press then puts the roll or the windup that much further along, and the correction offset blends the step in position away. The opponent's roll comes with a snapshot (its `roll` record) and then runs forward predicted; the opponent's held roll bit starts nothing new while its last frame is repeated, because a roll needs a press.
 - **The opponent's swing.** A swing of the opponent is first seen when it is already a few ticks old. The client does not jump the pose into the middle of the windup: it starts the windup pose at 0 and plays it faster, so that pose and truth meet when the windup ends. From the hit window on, the pose is the true one.
 - **After `end`:** the client stops sending frames, sets the predicted state's `result` from `end`, and keeps calling `predictStep` with no frames, so the flash, the hit reaction and the defeat animation play out. The result panel shows `duel.resultDelay` after `end` (at once for a forfeit).
-- **Hidden page.** `requestAnimationFrame` stops while the page is hidden. On hiding during a fight the client sends one frame with no movement and attack released, so its fighter stands still; when the page is visible again it drops its pending frames and rebuilds from the next snapshot. Pings come from a timer, not from the frame loop.
+- **Hidden page.** `requestAnimationFrame` stops while the page is hidden. On hiding during a fight the client sends one frame with no movement and attack released, so its fighter stands still; when the page is visible again it drops its pending frames and rebuilds from the next snapshot. While the page is hidden the client starts no effects (numbers, sparks, splashes): they age in the frame loop, so the hits of that time would otherwise all float at once on the return. Health and armor are right from the next snapshot. Pings come from a timer, not from the frame loop.
 
 ```js
 // src/net/predictor.js
@@ -1422,7 +1451,7 @@ E2e runs keep the page visible. The viewport is 1280 × 720, except in two check
 | # | Test |
 |---|---|
 | S1 | `SPEC.md` covers rules, constants, state machines, file layout, network protocol, and acceptance tests per phase |
-| S2 | The class table and the four damage values match the brief, with the two rows swapped as section 2.3 records; the powered values follow the owner's rule of 15 Dec 2026 |
+| S2 | The class table matches the brief, with the two rows swapped as section 2.3 records and the armor as the owner set it on 16 Dec 2026; the damage values and the armor rule are those of 2.4; the powered values follow the owner's rule of 15 Dec 2026 |
 | S3 | An independent review finds no contradiction between sections and no rule an implementer would have to guess |
 
 ### 10.2 Phase 2: Demo
@@ -1430,19 +1459,19 @@ E2e runs keep the page visible. The viewport is 1280 × 720, except in two check
 **Test ids.** The UI provides these `data-testid` values:
 
 - screens: `screen-title`, `screen-class-select`, `screen-training`. Exactly one of them lacks the `hidden` attribute at any time.
-- title: `btn-mode-training` (one `btn-mode-<id>` per listed mode).
-- class select: `card-knight`, `card-barbarian` (each with `aria-pressed="true|false"` for the selection), `btn-start`, `btn-back`. Inside each card: `class-name`, `class-weapon`, `class-health`, `class-damage`, `class-armor` (the text is the bare value, for example `Knight Capybara`, `Sword`, `100`, `10`, `5`), and the kit elements `class-style`, `class-swing`, `class-knockback`, `class-roll`, `class-combo` (8.1), and the animation chips `preview-idle`, `preview-walk`, `preview-swing`, `preview-hit`, `preview-defeat`, `preview-roll` (the active chip has `aria-pressed="true"`). These ids are unique only inside their card.
-- training: `stat-last-hit`, `stat-total-damage`, `stat-hit-count`, `hud-player-health`, `hud-dummy-health`, `hud-dummy-armor` (the text of each is the bare integer; labels and maximum values sit in sibling elements; `stat-last-hit` is `–`, U+2013, before the first hit), `hud-player-name`, `hud-dummy-name`, `toggle-armor-0`, `toggle-armor-5` (each with `aria-pressed`), `btn-change-class`, `btn-menu`, `controls-hint`.
+- title: `btn-mode-training` (one `btn-mode-<id>` per listed mode), `link-how-to` (the link to the guide, in the top-left corner).
+- class select: `card-knight`, `card-barbarian` (each with `aria-pressed="true|false"` for the selection), `btn-start`, `btn-back`. Inside each card: `class-name`, `class-weapon`, `class-health`, `class-damage`, `class-armor` (the text is the bare value, for example `Knight Capybara`, `Sword`, `100`, `10`, `25`), and the kit elements `class-style`, `class-swing`, `class-knockback`, `class-roll`, `class-combo` (8.1), and the animation chips `preview-idle`, `preview-walk`, `preview-swing`, `preview-hit`, `preview-defeat`, `preview-roll` (the active chip has `aria-pressed="true"`). These ids are unique only inside their card.
+- training: `stat-last-hit`, `stat-total-damage`, `stat-hit-count`, `hud-player-health`, `hud-dummy-health`, `hud-dummy-armor` (the armor the dummy has left), `hud-player-armor` (the player's armor, in a chip that shows only while there is armor: the `.health` block carries `data-armor` `on` or `none`) (the text of each is the bare integer; labels and maximum values sit in sibling elements; `stat-last-hit` is `–`, U+2013, before the first hit), `hud-player-name`, `hud-dummy-name`, `toggle-armor-0`, `toggle-armor-25` (one per armor option, each with `aria-pressed`: the pressed one is the setting), `btn-change-class`, `btn-menu`, `controls-hint`.
 - the game canvas: `game-canvas`.
 
 | # | Kind | Test |
 |---|---|---|
 | D1 | e2e | `capy-duel-demo.html` is one file. Opened by its `file://` URL with the browser offline, and played through the title, the class select and Training, the only request during the whole run is the document itself (`data:` URLs aside); there is no failed request, no console message of type error and no page error |
 | D2 | e2e | Title → Training Arena → class select → arena works with the mouse. Change class, Menu, Back and Esc navigate as in 4.1. The title lists exactly the modes built so far (Training Arena, Play a Friend, Quick Match) |
-| D3 | e2e | The class cards show name, weapon, Health 100, Base damage 10 (Knight) or 15 (Barbarian), Armor 5 (Knight) or 0 (Barbarian), exactly as in 2.3, and the kit of 8.1: the style line, and five tiles whose numbers equal the config's (swing interval, reach, knockback, roll time, the combo factor for the Barbarian and a dash for the Knight); the Barbarian's style line says "swung on the run" and the Knight's does not. Clicking a card selects it; the selection survives Change class |
+| D3 | e2e | The class cards show name, weapon, Health 100, Base damage 10 (Knight) or 15 (Barbarian), Armor 25 (Knight) or 0 (Barbarian), exactly as in 2.3, and the kit of 8.1: the style line, and five tiles whose numbers equal the config's (swing interval, reach, knockback, roll time, the combo factor for the Barbarian and a dash for the Knight); the Barbarian's style line says "swung on the run" and the Knight's does not. Clicking a card selects it; the selection survives Change class |
 | D4 | e2e | W, A, S, D and the arrow keys move the fighter: `hypot(vx, vy)` is 210 ± 0.01 in each of the 8 directions. Held toward the water for 3 s, the fighter ends on the hold line, `hypot(x, y)` within 1e-6 of the hold line (184), and never beyond it. Its distance to the dummy is never below `48 − 1e-6` |
 | D5 | e2e | After a mouse move the fighter's `aim` is within 0.02 rad of the angle from the fighter to the mouse (except during windup and active). A quick left click starts one swing; so does a tap of Space. With either held for 3 s, consecutive `swing` events are exactly the class's swing length apart (27 ticks for the Knight, 45 for the Barbarian, read from the config). A swing aimed away from the dummy produces no `hit`. No swing hits twice: there is at most one `hit` between two consecutive `swing` events, and `hitCount` never exceeds `swing.count` |
-| D6 | e2e | Damage: Knight vs armor 0 = 10, Knight vs armor 5 = 5, Barbarian vs armor 0 = 15, Barbarian vs armor 5 = 10, and the Barbarian's third hit in a row 45 (armor 0) and 40 (armor 5), read from `stat-last-hit` and from the `hit` events |
+| D6 | e2e | Damage and armor: a Knight's hit is 10 and a Barbarian's 15, with the third in a row 45, on the dummy with armor 0 and with armor 25, read from `stat-last-hit` and from the `hit` events. With armor 25 the dummy's armor reads 25, 15, 5, 0 under a Knight and 25, 10, 0 under a Barbarian (`hud-dummy-armor`, the state and `targetArmor`), its health starts to fall on the hit that uses the armor up (95), and `absorbed` is the part the armor took |
 | D7 | e2e + look | Within 2 frames of each `hit` event `fx().numbers` holds an entry with the hit's damage near the dummy; the dummy's `flashLeft` is 7 after the hit tick and `lastHitTick` is the hit tick. The screenshot taken just after a hit shows the number, the flash and the wobble |
 | D8 | e2e | Side panel: Last hit, Total damage and Hit count match the events after a scripted sequence of hits across both armor settings and across a dummy reset |
 | D9 | e2e | The dummy starts at 100, breaks at 0, takes no hit while broken, and is back at 100 exactly 72 ticks after it broke. Its position never changes |
@@ -1450,7 +1479,7 @@ E2e runs keep the page visible. The viewport is 1280 × 720, except in two check
 | D11 | look | Both classes read as capybaras (7.2) and carry every element of 7.3. The dummy is a wooden stick figure (7.4). The arena shows the island with a shore that reads at a glance, the water ring and the bank, and no fence (7.6). No animal other than a capybara appears on any screen |
 | D12 | look | Idle, walk, swing, hit reaction, defeat, roll and the fall into the water are animated for both classes, and the Barbarian's mace shows its charge (class select previews, pose sheets and frames of the running game) |
 | D13 | e2e | Performance in Chrome at 1280 × 720, device pixel ratio 2, over 600 frames of scripted play (moving and holding attack on the dummy): `workMsAvg ≤ 5` and `workMsP95 ≤ 10`, at least 55 frames per second and `frameMsP95 ≤ 25` (the work time is only the script side of a frame; the frame rate is what a player sees) |
-| D14a | unit | Unit tests exist and pass for each rule: the four damage values (dummy and fighter pairs); the arc and reach limits; the first hit `W` ticks after the swing start and swing starts `L` ticks apart when held, for each class; the press buffer limit (8 ticks early works, 9 does not); aim lock; knockback total and curve; simultaneous hits and a draw; dummy break and reset 72 ticks apart; the shore hold and body limits; input sanitising; determinism; plain JSON state. The rules of phase 6 have their own list (10.7) |
+| D14a | unit | Unit tests exist and pass for each rule: the damage values and the armor pool (dummy and fighter pairs; the armor has its own list, 10.10); the arc and reach limits; the first hit `W` ticks after the swing start and swing starts `L` ticks apart when held, for each class; the press buffer limit (8 ticks early works, 9 does not); aim lock; knockback total and curve; simultaneous hits and a draw; dummy break and reset 72 ticks apart; the shore hold and body limits; input sanitising; determinism; plain JSON state. The rules of phase 6 have their own list (10.7) |
 | D14b | unit | For every tunable number used in phase 2, a test runs the simulation with a modified copy of the config and sees the behaviour follow it |
 | D14c | e2e | A second bundle built with `tests/fixtures/alt-config.js` (different class stats, kit numbers, dummy health and armor options) shows the altered values on the class cards, in the damage, the swing spacing and the roll, and in the dummy's health: nothing in the client is a hard-coded copy |
 | D15 | static | In the built file no `src`, `href`, `url()` or `@import` points at anything but a `data:` URI, and its two inline scripts (the first one, with the old-browser check and the icon links of 6.5, and the game) contain no `fetch(`, `XMLHttpRequest`, `EventSource`, `sendBeacon` or `import(`, and exactly one `new WebSocket(` (the online modes' connection, 9.1). The only other addresses are the canonical link, the two icon links and the manifest link of 6.5 (none is requested by a page on a disk), the link-preview addresses in `<meta>` tags, the JSON-LD block (data, not a script) and the SVG namespace string |
@@ -1476,16 +1505,16 @@ Server tests (`npm run test:server`) drive `server/room.js` and `server/lobby.js
 | N1 | server | Arena: the opening connection gets `room` with two empty seats; `join` seats it in seat 0; a second connection sees that player in `room` before joining and gets seat 1; a third `join` gets `error full`; when the last connection closes, `room.closed` is true |
 | N2 | server | Start rule: no fight starts until both seats are taken and both are ready; then `start`, the snapshot of tick 0, 180 ticks of countdown and `fight`. The flags are cleared by `start`. `class` changes the class of the next fight only, and is ignored during a fight |
 | N3 | server | Authority: a client sending `mx = my = 1000`, extra fields, 240 frames per second and the roll bit on every frame for 2 s never moves more per tick than the rules allow (walking, or the largest step of its roll; knockback aside), its `swing` events are at least its class's swing length apart and its `roll` events at least `rollTicks + ticks(roll cooldown)` apart |
-| N4 | server | Full fights between two scripted clients, one per pairing, end with the right winner and show only the damage of 2.4 (Knight → Barbarian 10, Barbarian → Knight 10 and powered 40, Knight → Knight 5, Barbarian → Barbarian 15 and powered 45), with at least one powered hit in every fight that has a Barbarian attacker. Per pairing one fight ends by `ko` (the attacker's blows push the victim across the island, not into the water), and at least one fight ends by `ringout`. The final `hit` or `splash`, and `defeat`, arrive before `end`. `wins` counts up, and a rematch starts only when both are ready again |
+| N4 | server | Full fights between two scripted clients, one per pairing, end with the right winner and show only the damage of 2.4 (a Knight's hit 10, a Barbarian's 15 and powered 45, on either class), a Knight's armor going down before its health, with at least one powered hit in every fight that has a Barbarian attacker. Per pairing one fight ends by `ko` (the attacker's blows push the victim across the island, not into the water), and at least one fight ends by `ringout`. The final `hit` or `splash`, and `defeat`, arrive before `end`. `wins` counts up, and a rematch starts only when both are ready again |
 | N5 | server | Forfeit: a close, a `leave`, and `net.timeout` of silence, each during the countdown and during the fight, give the other player `end` with `forfeit`; the seat is free again and the arena stays open for the one who stayed. Outside a fight a silent connection is closed only after `net.idleTimeout` |
-| N6 | server | Time limit: two idle players get `end` with `draw` exactly `ticks(duel.timeLimit)` ticks after `fight`; with unequal health the healthier one wins with reason `time` |
+| N6 | server | Time limit: two idle players get `end` with `draw` exactly `ticks(duel.timeLimit)` ticks after `fight`, a Knight against a Barbarian included; otherwise the fighter with the larger share of its health and armor left wins with reason `time` (a Knight that lost only armor loses to an untouched Barbarian) |
 | N7 | server | Malformed, oversized and unknown messages and a flood beyond `net.rateBurst` close only the offending connection, with the right `error`. A wrong `v` or `cv` gets `badVersion` (the page of protocol 1 among them), and a packed frame of four numbers gets `badMessage`. Names are cleaned, and an empty one becomes `Capy-` and four digits |
 | N8 | server | Queue: two queued clients get `matched` with the same code, in order of arrival; a third waits; a client that closes while waiting is never matched; a wait of `net.queueTimeout` ends with `error noMatch` |
 | N9 | server | Input queue: frames that arrive in bursts are each applied at most once and in order; a tap of attack inside a discarded frame still starts a swing, and a tap of roll a roll; with no frames for more than `net.repeatMax` ticks the fighter stands still |
 | N10 | unit | Protocol helpers: `makeCode`, `normalizeCode`, `cleanName`, `parseInvite`, frame packing |
 | N11 | unit | Prediction without a browser: two predictors against `server/room.js` through a simulated network with 0, 60 and 150 ms of delay each way and 20 ms of jitter, scripted play (both walk to the centre, trade blows and roll) through a whole fight. After `fight`, the prediction error is at most 30 wu in at least 95% of the snapshots that count (9.3); the predicted state never shows a health, a defeat, a fall into the water or a result the server did not send |
 | N12 | e2e | Local server (`npx wrangler dev`), two browser pages, real mouse and keyboard. Page A enters a name, opens an arena and reads the invite link. Page B opens the link, sees A's name in the banner, picks the other class, enters a name and enters the arena. Both pages show both name tags. The countdown runs and `Fight!` shows. Scripted play ends in a knockout (the script keeps the attacker between its opponent and the nearest shore, so that its blows push the opponent across the island). Both pages show the result with the same winner (Victory on one, Defeat on the other), and every floating number is a damage value of 2.4. Rematch on both starts a new countdown; a class picked on the result panel is the class of the next fight. Closing page B during a fight gives page A a win by forfeit and the invite panel again |
-| N13 | e2e | Damage online: fights of Knight against Barbarian, Knight against Knight and Barbarian against Barbarian show 10 and 10, 5, and 15 in the server's `hit` events and as floating numbers, and a Barbarian's third hit in a row shows 40 on a Knight and 45 on a Barbarian |
+| N13 | e2e | Damage online: fights of Knight against Barbarian, Knight against Knight and Barbarian against Barbarian show 10 for a Knight's hit and 15 for a Barbarian's in the server's `hit` events and as floating numbers, and a Barbarian's third hit in a row shows 45 on either class |
 | N14 | e2e | Quick Match: two pages press Find match and meet in the same arena and fight; a lone page can cancel the queue |
 | N15 | e2e | The page opened from a file and pointed at the local server with `?server=` can open an arena and can join one |
 | N16 | e2e | With 100 ms of test delay each way on both pages (`lag`), the fight of N12 completes and the prediction error is at most 30 wu in at least 95% of the snapshots that count (9.3) after `fight` on each page |
@@ -1499,7 +1528,7 @@ Server tests (`npm run test:server`) drive `server/room.js` and `server/lobby.js
 
 ### 10.5 Look review
 
-**Inputs.** Pose sheets from `node tools/sheet.mjs all`: for each class the idle and walk frames, ten swing frames with the true hit arc drawn as a guide, the hit, flash and defeat frames, twelve aim directions, the roll in eight steps and in other directions, the plunge and the float, the charge, and two size sheets (scales 3.2, 1 and 0.5; the new poses at game size); the dummy in all states for armor 0 and 5; the arena empty, with the training set-up, with fighters on the hold line, at the shore line and floating in the water. Screenshots from the e2e run at 1280 × 720: the title, the class select (each animation chip), Training at rest, just after a hit, and with the dummy broken. Contract numbers, close-ups, a game-size sheet, the end of the windup at every aim and every tick of the defeat from `node tools/art-check.mjs`. Frame strips of the built game from `node tools/frames.mjs` (the browser clock is stepped one display frame at a time): idle, walk, a swing in four directions, the break and reset of the dummy, and the hit and defeat previews of the class cards, for both classes.
+**Inputs.** Pose sheets from `node tools/sheet.mjs all`: for each class the idle and walk frames, ten swing frames with the true hit arc drawn as a guide, the hit, flash and defeat frames, twelve aim directions, the roll in eight steps and in other directions, the plunge and the float, the charge, and two size sheets (scales 3.2, 1 and 0.5; the new poses at game size); the dummy in all states with and without its armor props; the arena empty, with the training set-up, with fighters on the hold line, at the shore line and floating in the water. Screenshots from the e2e run at 1280 × 720: the title, the class select (each animation chip), Training at rest, just after a hit, and with the dummy broken. Contract numbers, close-ups, a game-size sheet, the end of the windup at every aim and every tick of the defeat from `node tools/art-check.mjs`. Frame strips of the built game from `node tools/frames.mjs` (the browser clock is stepped one display frame at a time): idle, walk, a swing in four directions, the break and reset of the dummy, and the hit and defeat previews of the class cards, for both classes.
 
 **Reviewers.** At least one reviewer that did not write the art.
 
@@ -1546,7 +1575,7 @@ Unit and server tests read every kit number from `CONFIG` (the numbers are tuned
 | # | Kind | Test |
 |---|---|---|
 | K1 | unit | Swing timing per class: `windupTicks`, `activeTicks` and `swingTicks` equal `swingTiming`; with attack held, swing starts are exactly `L` ticks apart and the first hit lands `W` ticks after the swing start; the worked example of 2.10 for both classes |
-| K2 | unit | Combo (2.13): the Barbarian's hits are 15, 15, 45 on the armor 0 dummy and 10, 10, 40 on armor 5 and on a Knight; `hit.power` and `hit.streak` follow; a miss resets the streak; being hit, rolling and waiting do not; the Knight's streak stays 0; a modified combo in the config is followed |
+| K2 | unit | Combo (2.13): the Barbarian's hits are 15, 15, 45 on the dummy with armor 0, on the dummy with armor 25 and on a Knight; `hit.power` and `hit.streak` follow; a miss resets the streak; being hit, rolling and waiting do not; the Knight's streak stays 0; a modified combo in the config is followed |
 | K3 | unit | Knockback by kit (2.7): distance, ticks and curve for each attacker and for a powered hit; the target's own input moves nothing while it lasts; the target can still swing; a new hit replaces it |
 | K4 | unit | The shore hold (2.5): walking ends exactly on the hold line in 16 directions; a fighter between the hold line and the shore line can walk in and not out; body pushes and rolls are held |
 | K5 | unit | Falling in (2.12): the tick, the events and their order, `ringout`, health unchanged, the plunge and where it ends; no fall inside the island; the draws; no fall after a result |
@@ -1560,7 +1589,7 @@ Unit and server tests read every kit number from `CONFIG` (the numbers are tuned
 | K13 | unit | Reach and arc by kit (`28-kit-reach`): each class hits by its own reach and arc when the two differ; a kit without them is refused |
 | K14 | unit | Swing movement by kit (`29-kit-move`): each class walks at its own factor through windup and hit window and at full speed in recover; a target that walks straight away from a swing begun at the edge of reach is hit by a class with factor 1 and missed by one with factor 0.5; a second roll starts exactly `rollTicks + ticks(roll.cooldown)` ticks after the first; a factor outside 0 to 1 is refused; the predictor reproduces a Barbarian that swings while walking with no correction |
 | K20 | e2e | Training, keyboard and mouse, both classes: one press of Shift rolls once toward the mouse, `roll.distance` in `rollTicks` ticks; the right mouse button does the same; holding either does not roll again; a roll toward the water ends on the hold line; a roll into the dummy stops at it; the roll meter empties and refills; Shift never scrolls or selects anything |
-| K21 | e2e | Training, Barbarian: next to the dummy the floating numbers and `stat-last-hit` read 15, 15, 45 at armor 0 and 10, 10, 40 at armor 5; the third number is shown as a powered hit (`fx().numbers[].power`, the stage shake); a swing in the air between two hits resets the count; the dummy breaks with the fifth hit. Knight: ten hits of 10, none powered |
+| K21 | e2e | Training, Barbarian: next to the dummy the floating numbers and `stat-last-hit` read 15, 15, 45 at armor 0 and at armor 25; the third number is shown as a powered hit (`fx().numbers[].power`, the stage shake); a swing in the air between two hits resets the count; the dummy with armor 0 breaks with the fifth hit and the one with armor 25 with the sixth. Knight: ten hits of 10, none powered (thirteen against armor 25) |
 | K22 | e2e | Online, two pages: a fighter standing at the shore is knocked into the water. Both pages show the splash, the loser floating in the middle of the water ring with its health above 0, and the result with `result-reason` `ringout` (Victory on one page, Defeat on the other) |
 | K23 | e2e | Online, two pages: a hit pushes a standing opponent by the attacker's knockback distance (Knight, Barbarian and the powered hit), and the opponent's held move key does nothing until the push is over |
 | K24 | e2e | Online, two pages: a roll aimed at the opponent passes through and ends on the other side; the opponent is not moved by it; a hit on the rolling fighter still lands |
@@ -1595,7 +1624,21 @@ Unit and server tests read every kit number from `CONFIG` (the numbers are tuned
 | L10 | server | The nearest of several (`tests/server/arenas.test.js`), with a fake object binding and a clock the test moves: the object with the quickest second request is opened and the earlier-drawn wins a tie; the first request's time does not count; a candidate that answers `409` or anything but `204`, throws or is late is left out; the choice does not wait for the deadline when all are done; the next best is tried when the chosen one is taken; a candidate that answers within `net.probeNear` ends the choice at once, among those done by then, and one just above it does not; with nothing left, and with one candidate, the old path runs unchanged. `findSpot` gives the nearest code and opens nothing, or `null`, and never rejects. The queue path tries the spot first, with the region as hint, and goes on to new objects when the spot fails |
 | L11 | server | Spots in the queue (`tests/server/lobby.test.js`): a spot arrives under the connection's ticket before the player queues, while waiting or while held, and is ignored for an unknown ticket, a player who has left, a text that is no code and a second time; the longer-waiting player's spot for two players of one region, the other's when that one has none yet, none for two regions; a player returned to the line keeps theirs; two players of one region who arrive together wait for a spot or for `net.spotWait`, whichever comes first, and nobody else waits (no ticket, an older connection, a spot already there, two regions, `spotWait` 0) |
 | L12 | live | `tools/net-probe.mjs` against the live site, before and after (a report, with no pass mark): the ping of new friend arenas and of Quick Match arenas, each over four connections, and in a scripted fight how long a press waits for its answer beyond the ping |
-| L8 | live | After deployment: a browser gets the game page as Brotli (`Content-Encoding: br`, under 110,000 bytes), a client that names no encoding gets it plain, one that names gzip gets gzip, and each decodes to the built page; `/api/health` reports `cv` 4 and the caller's region; the live playtests N18, N18-quick and N18-file pass, Quick Match included |
+| L8 | live | After deployment: a browser gets the game page as Brotli (`Content-Encoding: br`, under 110,000 bytes), a client that names no encoding gets it plain, one that names gzip gets gzip, and each decodes to the built page; `/api/health` reports the current `cv` (5 since phase 9) and the caller's region; the live playtests N18, N18-quick and N18-file pass, Quick Match included |
+
+### 10.10 Phase 9: armor
+
+| # | Kind | Test |
+|---|---|---|
+| AR1 | unit | The armor rule of 2.4, point by point (`tests/unit/32-armor.test.js`): `computeDamage` and `splitDamage` over a grid of values; every pairing hit by hit until the knockout (`damage`, `absorbed`, `targetArmor`, `targetHealth`, the records); a powered hit that goes from armor into health; the attacker's own armor untouched; over random play armor never rises, is never negative and never above `maxArmor`; the dummy's two options, the toggle as a refill, the reset, the statistics and the break tick of each class against each option; a ring-out with armor left; a changed config is followed; `predictStep` never changes armor |
+| AR2 | unit, server | The time limit (9.3): the three examples of the rule, the same result with the seats swapped, equal shares of different totals as an exact draw, and through `server/room.js` at the limit |
+| AR3 | e2e | Training: D6, and what is shown: the armor bar above the dummy and the strip and number in the top bars follow the state; they are gone at 0; the toggle and T give the armor back whole and change neither health nor statistics; the reset brings it back; a Barbarian's bar never shows armor |
+| AR4 | e2e | Online, two pages: a Knight's armor reads 25, 10, 0 under a Barbarian's first two hits on both pages (`hud-you-armor` on one, `hud-foe-armor` on the other), its health starts to fall with the second, the armor stays gone for the rest of the fight and is 25 again in the rematch; only the damage values of 2.4 are shown |
+| AR5 | look | Screenshots at game size: a Knight with full, part and no armor, in Training and online from both pages, a Knight against a Knight, the dummy with and without its props, the hit that breaks the armor. The armor bar reads at a glance as a second bar on the health bar, and no number, tag or bar overlaps another |
+| AR6 | balance | The crowd (seeds 1, 2 and 3) and the pool under the new rule, against the marks of B2 and B3; the result is in 2.14 |
+| AR7 | e2e | The title's `link-how-to` is in the top-left corner of the stage, covers no other control, leads to the guide, and can be tapped in the touch layout |
+| AR8 | unit | What the review of the change found (`tests/unit/33-armor-review-fixes.test.js`): a player who picks another class on the result screen is not shown with the armor of the finished fight, and is again when the first class is picked back (8.3); a config given to the online controller is the one its waiting bars and idle fighters use; a hidden page starts no effects and the first visible snapshot starts its own (9.3); the dummy wears its props at every armor value above 0 under the default and the alternate config (7.4) |
+| AR9 | e2e | Online, two pages: a Knight and a Barbarian that never touch each other draw when the time is up, with the text "Level when time ran out" |
 
 ## 11. Verification and reporting
 
@@ -1603,7 +1646,7 @@ Before a phase is reported as done:
 
 1. Build the deliverable and run every automated test of the phase.
 2. Play every mode of the phase in a real browser, with real keyboard and mouse events.
-3. Confirm the damage values of 2.4 (5, 10, 15, and the powered 40 and 45) by hitting the dummy (Training) and the other player (online, all four pairings).
+3. Confirm the damage values of 2.4 (10, 15 and the powered 45) and the armor pool (25 points that hits use up before health, and that do not come back) by hitting the dummy (Training) and the other player (online, all four pairings).
 3a. Phase 6: run the three measures of 2.14 (crowd, pool, search) under the final numbers and put their tables in the report, with every miss of a target stated.
 4. Run the look review of 10.5.
 5. Report what was tested, what could not be tested, and any open questions.
@@ -1619,7 +1662,7 @@ Before a phase is reported as done:
 | 1 | The 0.6 s cooldown runs from one swing start to the next | The brief's "cooldown of about 0.6 seconds" read as the time between swings |
 | 2 | Windup 0.15 s, hit window 0.10 s, reach 86 wu, move speed 210 wu/s, half speed during windup and the hit window | Starting values for "tune these in playtest" |
 | 3 | Holding attack repeats, and an early press is remembered for 0.15 s | Swinging feels responsive |
-| 4 | A hit's damage is the rule value even when the target has less health left | Keeps the four damage values visible on every hit, including the one that breaks the dummy |
+| 4 | A hit's damage is the rule value even when the target has less health left | Keeps the damage values visible on every hit, including the one that breaks the dummy |
 | 5 | No stun and no swing interrupt on hit | The brief asks only for a number, a flash and a small knockback |
 | 6 | Aim is locked during windup and the hit window | Makes a swing a commitment and makes the bot's telegraph fair |
 | 7 | Two fighters who defeat each other on the same tick draw | Hits within a tick are simultaneous, so neither is favoured |
@@ -1636,7 +1679,7 @@ Before a phase is reported as done:
 | 18 | The game server is a Cloudflare Worker with one Durable Object per arena | The owner named Cloudflare and the domain is there. A Durable Object gives each arena one authoritative simulation in memory, with nothing to keep running between fights |
 | 19 | Two online modes: friend arenas by invite link, and a Quick Match queue | The owner asked for link play; the brief asked for random matchmaking |
 | 20 | The client predicts the whole fight forward from each snapshot (its own inputs, the opponent's last input held for at most 12 ticks) instead of drawing the opponent in the past | What a player sees when swinging is then what the server will test, so hits land as seen. Corrections are blended over 0.1 s |
-| 21 | An online fight is decided on health after 120 s | Without a limit two idle players would hold an arena open. One number in the config. The owner confirmed it on 14 Dec 2026 |
+| 21 | An online fight is decided after 120 s on what each fighter has left (on health alone until 16 Dec 2026; see decision 59) | Without a limit two idle players would hold an arena open. One number in the config. The owner confirmed it on 14 Dec 2026 |
 | 22 | The first fight in an arena waits until both pages are visible | The host is usually in another tab or app sending the link when the guest arrives |
 | 23 | Names are optional and show as a tag above the fighter | The owner asked for name tags on 14 Dec 2026 |
 | 24 | Online PvP is built before the PvAI Arena | The owner's direction on 14 Dec 2026. The owner then dropped the PvAI Arena the same day |
@@ -1650,7 +1693,7 @@ Before a phase is reported as done:
 | 31 | The water is a ring-out: a fighter knocked into it loses the fight, whatever its health | The owner asked on 15 Dec 2026 for the fence to go so that fighters "can knock each other into the water". Losing there is what makes the shore matter; a mere swim back would make knockback a nuisance |
 | 32 | Only a blow puts a fighter in the water: walking, rolling and body pushes stop at the shore | Nobody should lose a fight to a slip of the hand; the water is something an opponent does to you |
 | 33 | A blow's push cannot be walked against, and no roll can start during it; the pushed fighter can still aim and swing | A push that is cancelled by holding a key would mean no knockback at all. Trading blows at the shore stays possible |
-| 34 | The Barbarian's third hit in a row deals 3 × its base damage before armor: 45 on a Barbarian, 40 on a Knight | The owner's rule ("45 instead of 15") with the damage formula kept: armor is taken off once, after the factor |
+| 34 | The Barbarian's third hit in a row deals 3 × its base damage: 45 | The owner's rule ("45 instead of 15"). While armor was taken off every hit (until 16 Dec 2026) it was taken off once, after the factor: 40 on a Knight |
 | 35 | The count is of swings that hit: a swing that hits nothing resets it; being hit, rolling or waiting does not | "Three hits in a row." The Knight's answer is to make a swing miss, which is what its quick roll is for |
 | 36 | The powered hit also pushes 1.5 times as far | The big hit should feel big, and near the shore it is a second way to win |
 | 37 | The roll goes along the aim (the mouse), covers the same distance for both classes, gives no protection, and passes through the other fighter | The owner's rule: Shift, "in whatever direction they're aiming towards", "they can still be hit". Passing through lets a cornered fighter get away from the shore, which the ring-out rule needs |
@@ -1674,6 +1717,14 @@ Before a phase is reported as done:
 | 55 | A new friend arena opens in the nearest of 4 objects, measured from the data center the host's connection arrived at | Cloudflare creates each new object in one of several data centers; from one desk the ping of an arena was 20 to 70 ms by that alone, for as long as the arena lived. Two cheap requests to each of 4 objects find a near one almost every time |
 | 56 | A Quick Match arena for two players of one region opens in a spot found the same way for the player who waited longer, beside that player's connection to the queue | A region hint alone leaves the place within the region to chance: of 7 such arenas, four were 45 to 56 ms from the measuring desk and three 13 to 16 ms. The spot is measured at the player's own data center, at no cost to the page, with no extra step at match time and without making a player wait for it (the search takes a third of a second; the first version ran it before the connection and was replaced within the hour). Only two players who arrive in the same half second wait for it, once, because the near arena lasts the whole fight; the hint still goes with every reservation |
 
+| 57 | Armor is a pool of points on top of health: 25 for the Knight; hits use it up first; it does not come back; damage dealt is not made smaller by it | The owner's rule of 16 Dec 2026: armor as an additional stat of 25 on top of the health bar, gone for good once it is used up, with the damage each class deals left as it was (10 and 15) |
+| 58 | A hit that is larger than the armor left goes through to health with the rest | Every point of a hit lands somewhere, so damage dealt stays what the rule says. The other reading (the last point of armor swallows a whole hit) would make that point worth up to 45 health |
+| 59 | The time limit is decided on the share of health and armor each fighter has left | On health alone the first 25 points of damage on a Knight would not count; on health plus armor in points a Knight would start 25 ahead and win every fight in which nothing happens. By the share, two untouched fighters draw and every point of damage counts for whoever dealt it |
+| 60 | The dummy's armor toggle is 0 or 25 points, and choosing a value gives the dummy that armor whole | The brief's toggle, kept so that the player can see both cases, under the new rule; pressing the toggle again is how to see the armor once more without breaking the dummy first |
+| 61 | Armor is shown as a steel bar of its own on top of the health bar, in the arena and in the top bars, and is not drawn at 0; the Knight's own look stays as it is | The owner's words ("on top of the health bar"; "once it is gone, the armor disappears"). The helmet and tabard are the Knight's look, not a counter |
+| 62 | Config version 5: a page from before the armor change is told to reload | An old page would show bars without the armor and the old rule line |
+| 63 | The "How to play" link sits in the top-left corner of the title screen | The owner asked for it on 16 Dec 2026 |
+
 **Notes carried to phase 3 and phase 4** (found by the phase 2 reviews; none can be reached in phase 2):
 
 - `createTraining()` and `createTraining(null)` (no options object at all) throw a `TypeError` while `createDuel()` throws a `RangeError`; name one error for both when the 6.2 contract is next opened.
@@ -1683,9 +1734,10 @@ Before a phase is reported as done:
 
 **Open questions for the owner:**
 
-0. **Phase 6 calls** (decisions 31 to 45): the water as an instant loss, 40 against the Knight's armor, the miss rule of the combo, the roll passing through the opponent, the right mouse button, the roll button on phones, the Barbarian swinging on the run, the pause between rolls (3 s and 2.5 s), the Barbarian's push of 55 wu and the small island were decided without asking; each is one rule or one number to change.
+0. **Phase 6 calls** (decisions 31 to 45): the water as an instant loss, the miss rule of the combo, the roll passing through the opponent, the right mouse button, the roll button on phones, the Barbarian swinging on the run, the pause between rolls (3 s and 2.5 s), the Barbarian's push of 55 wu and the small island were decided without asking; each is one rule or one number to change.
 1. **Sound:** should the game get sound effects?
 2. **Cloudflare plan (answered on 15 Dec 2026):** the owner moved the account to the Workers Paid plan (5 USD a month, then by use: about 40 USD a month for 1,000 players a day who play ten one-minute fights each) and set spending limits (9.10). The Free plan's ceiling of about 4.5 hours of fighting a day is gone. Open: a load test, which the Free plan ruled out, has not been run.
 3. **Search engines (phase 7):** the site now says what it is in every place a search engine or an answer engine reads. The steps that get it indexed sooner are in the owner's accounts and were not taken: verifying capyduel.com in Google Search Console and in Bing Webmaster Tools, submitting `https://capyduel.com/sitemap.xml` there, and linking to the game from the owner's other pages. First place for "capyduel" is likely once the site is indexed; first place for "capybara fight" cannot be promised by anything on the site itself.
 4. **Page views and the plan:** since phase 7 every page view passes through the Worker (for the headers and redirects of 9.7) and counts as a Worker request, about three requests a visit (the Paid plan includes 10 million a month). A flood of requests from one address would be billed and, at the account's spending limit for Workers, would stop the site until the next billing period, because the Worker's own limits (9.7) act after a request is counted. A rate limiting rule of the Cloudflare zone (every plan includes one) stops such a flood before the Worker; it is a setting in the owner's account and was not made.
 5. **Embedding:** should other sites (games portals) be allowed to show the game in a frame? Today none can (decision 47).
+6. **Armor calls (decisions 58 to 61):** that a hit larger than the armor left goes through to health with the rest, that the time limit counts armor by share, that the dummy's toggle became 0 or 25 and mends the armor when pressed again, and that the Knight's look does not change when its armor is gone were decided without asking; each is one rule to change. The "How to play" link was put in the top-left corner of the title screen, the one screen that has it; it could be shown on other screens too.

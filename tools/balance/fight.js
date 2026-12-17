@@ -1,12 +1,10 @@
 import { CONFIG } from '../../src/config.js';
-import { createDuel, step, neutralInput, ticks } from '../../src/core/sim.js';
+import { createDuel, step, neutralInput, ticks, timeResult } from '../../src/core/sim.js';
 import { magnitude } from '../../src/core/math.js';
 import { baseline, mix, observe, player, skills } from './player.js';
 
-export function timeResult([a, b]) {
-  if (a.health === b.health) return { winnerId: null, reason: 'draw' };
-  return { winnerId: a.health > b.health ? 0 : 1, reason: 'time' };
-}
+// The game's own rule for a fight that ran out of time (SPEC 9.3).
+export { timeResult };
 
 export function counters() {
   return { swings: 0, hits: 0, damage: 0, powered: 0, poweredFights: 0, rolls: 0,
@@ -37,7 +35,7 @@ function record(events, stats, rolling, bots, fighters, config, log) {
         a.poweredFights = 1;
       }
       if (rolling[e.targetId]) stats[e.targetId].interrupted++;
-      line?.(`hits ${e.targetId} for ${e.damage} (×${e.power}, ${e.targetHealth} HP left), knockback ${kit.knockback.distance * (powered ? kit.combo.knockbackFactor : 1)} wu at ${e.angle.toFixed(2)} rad`);
+      line?.(`hits ${e.targetId} for ${e.damage} (×${e.power}, ${e.targetHealth} HP and ${e.targetArmor} armor left), knockback ${kit.knockback.distance * (powered ? kit.combo.knockbackFactor : 1)} wu at ${e.angle.toFixed(2)} rad`);
     } else if (e.type === 'defeat') line?.(f.inWater ? 'falls into water' : 'knocked out');
   }
 }

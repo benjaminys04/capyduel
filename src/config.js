@@ -1,6 +1,7 @@
 // The single gameplay config object (SPEC.md section 3).
 // Every gameplay number lives here. Health, base damage and armor are LOCKED: do not change them without the
 // owner's approval. The numbers under `kits` are how the two classes differ; they are tuned together (SPEC 2.14).
+// Armor is a pool of points in front of health (SPEC 2.4): a hit takes armor first, and armor never comes back.
 
 function deepFreeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -11,7 +12,7 @@ function deepFreeze(value) {
 }
 
 export const CONFIG = deepFreeze({
-  version: 4,
+  version: 5,
   tickRate: 60, // simulation ticks per second
 
   arena: {
@@ -20,8 +21,9 @@ export const CONFIG = deepFreeze({
   },
 
   classes: {
-    // LOCKED (swapped on the owner's word, 14 Dec 2026: the Knight has the armor, the Barbarian the damage)
-    knight: { id: 'knight', name: 'Knight Capybara', weapon: 'Sword', maxHealth: 100, baseDamage: 10, armor: 5 },
+    // LOCKED (swapped on the owner's word, 14 Dec 2026: the Knight has the armor, the Barbarian the damage;
+    // on 16 Dec 2026 the owner made the armor 25 points on top of the health instead of 5 off every hit)
+    knight: { id: 'knight', name: 'Knight Capybara', weapon: 'Sword', maxHealth: 100, baseDamage: 10, armor: 25 },
     barbarian: { id: 'barbarian', name: 'Barbarian Capybara', weapon: 'Mace', maxHealth: 100, baseDamage: 15, armor: 0 },
   },
 
@@ -69,7 +71,7 @@ export const CONFIG = deepFreeze({
 
   training: {
     playerSpawn: { x: -130, y: 0, aim: 0 },
-    dummy: { x: 0, y: 0, radius: 22, maxHealth: 100, armorOptions: [0, 5], defaultArmor: 0, resetDelay: 1.2 },
+    dummy: { x: 0, y: 0, radius: 22, maxHealth: 100, armorOptions: [0, 25], defaultArmor: 0, resetDelay: 1.2 },
   },
 
   duel: {
@@ -80,7 +82,7 @@ export const CONFIG = deepFreeze({
     ],
     countdown: 3.0, // s before "Fight!"
     resultDelay: 1.5, // s the client waits between the result and the result panel
-    timeLimit: 120, // s of fighting before an online fight is decided on health
+    timeLimit: 120, // s of fighting before an online fight is decided on what each fighter has left
   },
 
   net: {
