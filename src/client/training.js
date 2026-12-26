@@ -1,6 +1,7 @@
 import { CONFIG } from '../config.js';
 import { createTraining, setDummyArmor, step } from '../core/sim.js';
 import { createAnimation } from './anim.js';
+import { createDpsMeter, formatDps } from './dps.js';
 import { createEffects } from './fx.js';
 
 export function startTraining(classId, input, debug, name) {
@@ -9,11 +10,14 @@ export function startTraining(classId, input, debug, name) {
   const { dummy, stats } = state;
   const animation = createAnimation(state, { name });
   const effects = createEffects();
+  const dps = createDpsMeter(classId);
   let lastPower = 1;
 
   function advance() {
     const frame = input.frame(player.x, player.y, player.aim, dummy);
+    const broken = dummy.broken;
     const events = step(state, { 0: frame });
+    dps.advance(events, broken);
     animation.advance();
     for (const event of events) if (event.type === 'hit') lastPower = event.power;
     effects.advance(events, state.fighters, dummy);
@@ -36,6 +40,7 @@ export function startTraining(classId, input, debug, name) {
       dummyName: 'Training Dummy', dummyHealth: dummy.health, dummyMaxHealth: dummy.maxHealth,
       dummyArmor: dummy.armor, dummyMaxArmor: dummy.maxArmor, dummyBroken: dummy.broken,
       lastHit: stats.lastHit, lastPower, totalDamage: stats.totalDamage, hitCount: stats.hitCount,
+      dps: formatDps(dps.value()),
     };
   }
 

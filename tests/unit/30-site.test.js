@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { buildPage, findExternalReferences, ROOT } from '../../tools/build.mjs';
+import { iconLinks, logoBackground } from '../../tools/site.mjs';
 import { CONFIG } from '../../src/config.js';
 import { CONFIG as ALT } from '../fixtures/alt-config.js';
 
@@ -138,8 +140,60 @@ test('robots, build date, canonical sitemap entries and answer-engine links', as
   }
 });
 
-test('real icons match the embedded SVG, PNG dimensions and manifest', async () => {
-  assert.equal(await read('favicon.svg'), decodeURIComponent(html.match(/data:image\/svg\+xml,([^"]+)"/)[1]));
+// The size of a PNG and the colour of one of its pixels, as [r, g, b, a].
+async function picture(png, x = 0, y = 0) {
+  assert.equal(png.toString('ascii', 1, 4), 'PNG');
+  const image = await loadImage(png);
+  const canvas = createCanvas(image.width, image.height);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(image, 0, 0);
+  return { size: `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, pixel: [...ctx.getImageData(x, y, 1, 1).data] };
+}
+
+test('the logo is one small plain SVG, and the page carries it only for the file it is opened from', async () => {
+  const source = await readFile(path.join(ROOT, 'src/client/logo.svg'), 'utf8');
+  const svg = await read('favicon.svg');
+  assert.equal(svg, source.replace(/>\s+</g, '><').trim());
+  assert.ok(Buffer.byteLength(source) <= 4500, 'the logo is embedded in the page: 4,500 bytes at most');
+  assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 (\d+) \1">/);
+  assert.doesNotMatch(svg, /<(?:script|style|image|text|use|foreignObject|filter|mask|clipPath|animate|set)\b|\bstyle=|\bhref=|\bon\w+=|['&]|<!--/);
+  assert.ok(svg.includes(`fill="${logoBackground}"`), 'the home-screen icon is filled with the badge colour');
+  const carried = html.match(/<template id="offline-icon"><link rel="icon" href="data:image\/svg\+xml,([^"]+)"><\/template>/);
+  assert.equal(decodeURIComponent(carried[1]), svg.replaceAll('"', "'"));
+  // Outside that template every icon is a file a crawler can fetch: no data: icon among the page's tags.
+  for (const page of [html, guide]) {
+    const links = page.replace(/<template\b[\s\S]*?<\/template>/g, '').match(/<link rel="[^"]*icon"[^>]*>/g);
+    assert.deepEqual(links, iconLinks);
+  }
+  assert.doesNotMatch(guide, /offline-icon/);
+  assert.match(html, /querySelectorAll\('link\[rel~="icon"\], link\[rel="apple-touch-icon"\]'\)/);
+});
+
+test('favicon.ico holds the logo at 16, 32 and 48 px; the PNG icons have their sizes and corners', async () => {
+  const file = await read('favicon.ico', null);
+  assert.deepEqual([file.readUInt16LE(0), file.readUInt16LE(2), file.readUInt16LE(4)], [0, 1, 3]);
+  let end = 6 + 16 * 3;
+  for (const [i, size] of [16, 32, 48].entries()) {
+    const at = 6 + 16 * i;
+    assert.deepEqual([file.readUInt8(at), file.readUInt8(at + 1), file.readUInt16LE(at + 4), file.readUInt16LE(at + 6)], [size, size, 1, 32]);
+    const [length, offset] = [file.readUInt32LE(at + 8), file.readUInt32LE(at + 12)];
+    assert.equal(offset, end);
+    end += length;
+    const { size: found, pixel } = await picture(file.subarray(offset, offset + length));
+    assert.equal(found, `${size}x${size}`);
+    assert.equal(pixel[3], 0, 'outside the round badge the icon is transparent');
+  }
+  assert.equal(end, file.length);
+  const small = await picture(await read('favicon-96x96.png', null));
+  assert.deepEqual([small.size, small.pixel[3]], ['96x96', 0]);
+  assert.notEqual((await picture(await read('favicon-96x96.png', null), 48, 48)).pixel[3], 0, 'the logo is drawn');
+  // A phone's home screen paints transparent corners black: that icon is filled to its edges with the badge colour.
+  const phone = await picture(await read('apple-touch-icon.png', null));
+  const rgb = [1, 3, 5].map(i => parseInt(logoBackground.slice(i, i + 2), 16));
+  assert.deepEqual([phone.size, phone.pixel], ['180x180', [...rgb, 255]]);
+});
+
+test('real icons match the PNG dimensions and manifest', async () => {
   const manifest = JSON.parse(await read('site.webmanifest'));
   assert.equal(manifest.name, 'Capy Duel');
   assert.equal(manifest.short_name, 'Capy Duel');
@@ -154,7 +208,10 @@ test('real icons match the embedded SVG, PNG dimensions and manifest', async () 
     assert.equal(png.toString('ascii', 1, 4), 'PNG');
     assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, sizes);
   }
-  for (const url of ['/favicon.svg', '/apple-touch-icon.png', '/site.webmanifest']) assert.ok(html.includes(`href="${url}"`));
+  for (const url of ['/favicon.svg', '/favicon.ico', '/favicon-96x96.png', '/apple-touch-icon.png', '/site.webmanifest']) {
+    assert.ok(html.includes(`href="${url}"`));
+    await read(url.slice(1), null); // the file exists
+  }
 });
 
 test('CSP hashes cover every final script and style byte on both pages', async () => {

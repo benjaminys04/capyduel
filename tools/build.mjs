@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
-import { gameHead, siteFiles, title as gameTitle } from './site.mjs';
+import { gameHead, iconLinks, logo, offlineIcon, siteFiles, title as gameTitle } from './site.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FONT_FILE = 'node_modules/@fontsource-variable/fredoka/files/fredoka-latin-wght-normal.woff2';
@@ -49,11 +49,10 @@ function compressPages(files) {
   }
 }
 
-// Only the canonical and the three site icons/manifest links may accompany the embedded assets.
+// Only the canonical link, the site's icon links and the manifest link may accompany the embedded assets.
 const siteLinks = new Set([
   '<link rel="canonical" href="https://capyduel.com/">',
-  '<link rel="icon" type="image/svg+xml" href="/favicon.svg">',
-  '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
+  ...iconLinks,
   '<link rel="manifest" href="/site.webmanifest">',
 ]);
 export function findExternalReferences(html) {
@@ -133,6 +132,7 @@ export async function buildPage({
 
   let html = tpl;
   html = replaceOnce(html, '<!--%HEAD%-->', gameHead(title));
+  html = replaceOnce(html, '<!--%ICON%-->', offlineIcon(await logo()));
   html = replaceOnce(html, '<!--%NOTICE%-->', `<!-- ${FONT_NOTICE} -->`);
   html = replaceOnce(html, '/*%FONT%*/', fontFace);
   html = replaceOnce(html, '/*%CSS%*/', cssText);

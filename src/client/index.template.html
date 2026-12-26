@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <!--%NOTICE%-->
 <!--%HEAD%-->
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cellipse cx='16' cy='17' rx='13' ry='11' fill='%23B98455' stroke='%236B4226' stroke-width='2'/%3E%3Cellipse cx='9' cy='7.5' rx='3' ry='2.6' fill='%238A5A36'/%3E%3Cellipse cx='23' cy='7.5' rx='3' ry='2.6' fill='%238A5A36'/%3E%3Cellipse cx='16' cy='21' rx='5' ry='3.2' fill='%235B3A29'/%3E%3Cpath d='M8 14.5h4M20 14.5h4' stroke='%232E1E16' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
+<!--%ICON%-->
 <style>
 /*%FONT%*/
 html, body {
@@ -36,10 +36,11 @@ html[data-input="touch"] body { position: relative; }
 <noscript>Capy Duel is a free 1v1 capybara fight game in your browser. Enable JavaScript to duel a friend or find a match. <a href="/about">How to play</a></noscript>
 <div id="old-browser" data-testid="old-browser" hidden>Capy Duel needs a newer browser. Please update this one, or open capyduel.com on another phone or computer.</div>
 <script>
-// Keep the same HTML on disk. Only the hosted page has sibling icons and a manifest.
+// Keep the same HTML on disk. Only the hosted page has sibling icons and a manifest; a page opened from a file
+// shows the icon it carries.
 if (location.protocol === 'file:') {
-  document.querySelector('link[href="/favicon.svg"]').remove();
-  document.querySelector('link[rel="apple-touch-icon"]').remove();
+  for (const link of document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"]')) link.remove();
+  document.head.appendChild(document.getElementById('offline-icon').content);
 } else {
   // WebKit tries to load a static manifest even before the first script on a file URL.
   document.head.appendChild(document.getElementById('hosted-manifest').content);

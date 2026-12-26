@@ -157,7 +157,6 @@ function buildTitle(call) {
       el('p', { class: 'tagline' }, el('span', { text: 'A free 1v1 capybara fight in your browser' })),
       modeList,
     ]),
-    el('a', { class: 'how-to', testid: 'link-how-to', href: location.protocol === 'file:' ? 'https://capyduel.com/about' : '/about', text: 'How to play' }),
   ]);
   return { node, setModes, previews: fighters.map((fighter) => fighter.preview) };
 }
@@ -397,6 +396,7 @@ function buildTraining(call) {
   const lastHit = el('span', { class: 'last-hit-value', testid: 'stat-last-hit', 'data-tier': 'none', text: DASH });
   const totalDamage = el('span', { class: 'tile-value', testid: 'stat-total-damage', text: '0' });
   const hitCount = el('span', { class: 'tile-value', testid: 'stat-hit-count', text: '0' });
+  const dps = el('span', { class: 'tile-value', testid: 'stat-dps', text: '0' });
   const playerBar = el('div', { class: 'panel topbar' }, [
     el('div', { class: 'topbar-head' }, [el('span', { class: 'badge' }, [icon('sword'), icon('mace')]), el('div', { class: 'topbar-names' }, [playerName, className])]),
     player.node,
@@ -414,7 +414,7 @@ function buildTraining(call) {
     toggles[armor] = button({ class: 'btn toggle-option', testid: `toggle-armor-${armor}`, 'aria-pressed': 'false', 'aria-label': `Dummy armor ${armor}` }, [icon('shield'), String(armor)], () => call('onDummyArmor', armor));
     toggleRow.append(toggles[armor]);
   }
-  const tile = (label, value) => el('div', { class: 'tile' }, [value, el('span', { class: 'tile-label', text: label })]);
+  const tile = (label, value, wide) => el('div', { class: wide ? 'tile tile-wide' : 'tile' }, [value, el('span', { class: 'tile-label', text: label })]);
   const node = el('section', { class: 'screen', testid: 'screen-training', hidden: '' }, [
     el('div', { class: 'hud-column hud-left' }, [
       playerBar,
@@ -428,7 +428,7 @@ function buildTraining(call) {
       dummyBar,
       el('div', { class: 'panel side' }, [
         el('div', { class: 'last-hit' }, [el('span', { class: 'last-hit-label', text: 'Last hit' }), lastHit, el('span', { class: 'last-hit-empty', text: 'No hits yet' })]),
-        el('div', { class: 'tiles' }, [tile('Total damage', totalDamage), tile('Hit count', hitCount)]),
+        el('div', { class: 'tiles' }, [tile('Damage per second', dps, true), tile('Total damage', totalDamage), tile('Hit count', hitCount)]),
         el('div', { class: 'armor-head' }, [el('span', { class: 'panel-title', text: 'Dummy armor' }), el('span', { class: 'armor-key' }, ['Press', key('T')])]),
         toggleRow,
       ]),
@@ -478,6 +478,7 @@ function buildTraining(call) {
       lastHit.setAttribute('data-tier', none ? 'none' : view.lastPower > 1 ? 'big' : hitTier(view.lastHit));
     }
     if (changed(view, 'totalDamage')) totalDamage.textContent = view.totalDamage;
+    if (changed(view, 'dps')) dps.textContent = view.dps;
     if (changed(view, 'hitCount')) {
       hitCount.textContent = view.hitCount;
       if (view.hitCount > hitsBefore) pop(lastHit);

@@ -146,7 +146,7 @@ class Player {
     await this.page.waitForFunction((n) => window.__capy.screen() === n, name, { timeout }).catch(() => {});
     const now = await this.screen();
     expect(now === name, `${this.label}: expected screen "${name}", the hook says "${now}"`);
-    await checkGuide(this.page, name === 'title');
+    await checkGuide(this.page);
     const visible = await this.visibleScreens();
     expect(visible.length === 1 && visible[0] === testid, `${this.label}: expected exactly ${testid} visible, got [${visible.join(', ')}]`);
   }
@@ -538,7 +538,7 @@ async function checkNumbers(p, rec, label, allowed) {
 async function meet(browserA, browserB, { nameA = 'Hazel', nameB = 'Biscuit', classA = 'knight', classB = 'barbarian', urlA, joinUrl, note, track = () => {} } = {}) {
   const a = await Player.open(browserA, 'A', urlA);
   track(a);
-  await checkGuide(a.page, true);
+  await checkGuide(a.page);
   await a.pickAndStart({ mode: 'friend', classId: classA, name: nameA, label: 'Open arena' });
   await a.expectScreen('duel', 'screen-duel');
   await a.waitPhase('waiting');
@@ -674,7 +674,7 @@ await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names
       const res = await get(`${base}/${file}`);
       expect(res.status === 200 && res.text.includes(needle), `${base}/${file} answered ${res.status} without "${needle}"`);
     }
-    for (const file of ['favicon.svg', 'apple-touch-icon.png', 'og.jpg', 'site.webmanifest']) {
+    for (const file of ['favicon.svg', 'favicon.ico', 'favicon-96x96.png', 'apple-touch-icon.png', 'og.jpg', 'site.webmanifest']) {
       const res = await context.request.get(`${base}/${file}`);
       expect(res.status() === 200, `${base}/${file} answered ${res.status()}`);
     }

@@ -8,7 +8,7 @@ A 1v1 melee duel between two capybaras on a small island, in the browser. Knock 
 
 - **Play a Friend.** Open an arena, send your friend the link, and duel. Your friend picks a class and a name and lands in your arena. Rematch as often as you like; the arena keeps the score.
 - **Quick Match.** Get paired with the next player who is waiting.
-- **Training Arena.** Practice on a wooden dummy and watch your damage numbers. Works offline.
+- **Training Arena.** Practice on a wooden dummy and watch your damage numbers and your damage per second. Works offline.
 
 **On a computer:** move with `W` `A` `S` `D` or the arrow keys, aim with the mouse, swing with a left click or `Space`, roll toward the pointer with `Shift` or a right click.
 

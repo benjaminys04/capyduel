@@ -169,7 +169,7 @@ for (const path of ['/', '/r/ABCDE', '/about']) {
 }
 
 test('icons, preview and manifest cache for a day, crawler resources for an hour', async () => {
-  const day = ['favicon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'og.jpg', 'site.webmanifest'];
+  const day = ['favicon.svg', 'favicon.ico', 'favicon-96x96.png', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'og.jpg', 'site.webmanifest'];
   const hour = ['robots.txt', 'sitemap.xml', 'llms.txt'];
   for (const asset of [...day, ...hour]) {
     for (const method of ['GET', 'HEAD']) {

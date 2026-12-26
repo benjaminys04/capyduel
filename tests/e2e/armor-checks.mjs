@@ -1,5 +1,5 @@
 // Checks that the three playtests share (SPEC 10.10): what a hit must do under the armor rule of SPEC 2.4, what the
-// armor chips and strips must show in every frame, and where the "How to play" link must be.
+// armor chips and strips must show in every frame, and that the game shows no "How to play" link.
 import assert from 'node:assert/strict';
 import { CONFIG } from '../../src/config.js';
 import { FIGHTER_METRICS } from '../../src/render/capybara.js';
@@ -19,44 +19,41 @@ export function checkHit(hit, expected, label) {
   }
 }
 
-export async function checkGuide(page, title, touch = false) {
-  const link = page.getByTestId('link-how-to');
-  assert.equal(await link.count(), 1);
-  assert.equal(await link.isVisible(), title, 'How to play must be visible only on the title');
-  if (!title) return;
-  assert.equal(await link.textContent(), 'How to play');
-  const href = page.url().startsWith('file:') ? 'https://capyduel.com/about' : '/about';
-  assert.equal(await link.getAttribute('href'), href);
-  const bounds = await link.evaluate(async node => {
-    await document.fonts.ready;
-    const stage = document.getElementById('stage').getBoundingClientRect();
-    const box = node.getBoundingClientRect();
-    const others = document.querySelectorAll('[data-testid^="btn-mode-"], .wordmark, .title-fighter canvas');
-    const overlaps = [...others].filter(el => {
-      const r = el.getBoundingClientRect();
-      return box.right > r.left && box.left < r.right && box.bottom > r.top && box.top < r.bottom;
-    });
-    return {
-      left: (box.left - stage.left) * 1280 / stage.width, top: (box.top - stage.top) * 720 / stage.height,
-      right: (box.right - stage.left) * 1280 / stage.width, bottom: (box.bottom - stage.top) * 720 / stage.height,
-      count: others.length, overlaps: overlaps.map(el => el.className),
-    };
-  });
-  assert.equal(bounds.count, 6);
-  assert.deepEqual(bounds.overlaps, []);
-  assert.ok(bounds.left >= 0 && bounds.top >= 0 && bounds.right <= 260 && bounds.bottom <= 80, JSON.stringify(bounds));
-  // Inspect the actual default action, then cancel navigation (including from file:).
-  await page.evaluate(() => {
-    window.__guide = null;
-    window.addEventListener('click', e => {
-      const anchor = e.target.closest('a');
-      window.__guide = !e.defaultPrevented && anchor?.dataset.testid === 'link-how-to' && anchor.getAttribute('href');
-      e.preventDefault();
-    }, { once: true });
-  });
-  if (touch) await link.tap();
-  else await link.click();
-  assert.equal(await page.evaluate(() => window.__guide), href);
+// Damage per second as SPEC 8.1 states it, worked out from the event log alone (nothing shared with the client's
+// meter): the damage of the current string of hits on the dummy over its time. A hit adds the ticks since the hit
+// before it; the first hit of a string, and the first after the dummy stood up again, add one swing instead; a
+// string ends when the dummy has stood unhit for more than the gap.
+export function dpsOf(events, classId, config = CONFIG) {
+  const tk = seconds => Math.max(1, Math.round(seconds * config.tickRate));
+  const swing = tk(config.kits[classId].swing.cooldown);
+  const gap = tk(config.training.dps.gap);
+  let damage = 0, span = 0, shown = '0';
+  let since = null; // the tick from which the dummy has stood unhit
+  let rose = false; // it lay broken since the last hit
+  for (const event of events) {
+    if (event.type === 'dummyReset') {
+      since = event.tick;
+      rose = true;
+    }
+    if (event.type !== 'hit' || event.targetId !== 'dummy') continue;
+    const fresh = since === null || event.tick - since > gap;
+    if (fresh) damage = span = 0;
+    span += fresh || rose ? swing : event.tick - since;
+    damage += event.damage;
+    since = event.tick;
+    rose = false;
+    shown = (damage * config.tickRate / span).toFixed(1);
+  }
+  return shown;
+}
+
+// No screen of the game carries a link to the guide (SPEC 8.1): the guide is at /about only.
+export async function checkGuide(page) {
+  const found = await page.evaluate(() => ({
+    links: document.querySelectorAll('a[href$="/about"], [data-testid="link-how-to"]').length,
+    words: /how to play/i.test(document.body.innerText),
+  }));
+  assert.deepEqual(found, { links: 0, words: false }, 'the game must not show a "How to play" link');
 }
 
 // In the page, read the chips and the strip in the same render as state and FX.

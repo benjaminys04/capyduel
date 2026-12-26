@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildPage, findExternalReferences, ROOT } from '../../tools/build.mjs';
-import { afterHit, damageOf, checkGuide, checkHit, checkTraining } from './armor-checks.mjs';
+import { afterHit, damageOf, checkGuide, checkHit, checkTraining, dpsOf } from './armor-checks.mjs';
 import { CONFIG } from '../../src/config.js';
 import { CONFIG as ALT } from '../fixtures/alt-config.js';
 
@@ -112,7 +112,7 @@ class Game {
     await this.page.waitForFunction((n) => window.__capy.screen() === n, name, { timeout: 5000 }).catch(() => {});
     const now = await this.screen();
     expect(now === name, `expected screen "${name}", the hook says "${now}"`);
-    if (name !== 'title') await checkGuide(this.page, false);
+    await checkGuide(this.page);
     const visible = await this.visibleScreens();
     expect(visible.length === 1 && visible[0] === testid, `expected exactly ${testid} visible, got [${visible.join(', ')}]`);
   }
@@ -359,7 +359,6 @@ chrome = await chromium.launch({ channel: 'chrome', headless: true });
 await test('D2', 'Navigation with the mouse and Esc', async ({ open }) => {
   const g = await open();
   await g.expectScreen('title', 'screen-title');
-  await checkGuide(g.page, true);
   expect(await g.page.evaluate(() => window.__capy.version === '5'), 'expected version 5');
   const modes = await g.page.locator('[data-testid^="btn-mode-"]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-testid')));
   expect(modes.join(',') === 'btn-mode-training,btn-mode-friend,btn-mode-quick', `the title must list Training Arena, Play a Friend and Quick Match, got [${modes.join(', ')}]`);
@@ -611,6 +610,8 @@ async function playTrainingSeries(g, note) {
         expect(await g.text('stat-last-hit') === String(want.damage) && await g.text('stat-total-damage') === String(total)
           && await g.text('stat-hit-count') === String(i + 1) && await g.loc('stat-last-hit').getAttribute('data-power') === String(want.power),
           label + ': panel does not show damage, power, total and count');
+        const [dps, wantDps] = [await g.text('stat-dps'), dpsOf(await g.events(), cls, config)];
+        expect(dps === wantDps && /^\d+\.\d$/.test(dps), `${label}: the panel shows ${dps} damage per second, the event log gives ${wantDps}`);
         const broken = i + 1 === hits.length;
         expect(state.dummy.broken === broken && state.dummy.breakCount === Number(broken), label + ': wrong break count');
         await hud(want.targetArmor, want.targetHealth);
@@ -669,6 +670,7 @@ await test('D8', 'Side panel statistics match the events across both armor setti
   const g = await open();
   await g.toTraining('barbarian');
   expect((await g.text('stat-last-hit')) === '–' && (await g.text('stat-total-damage')) === '0' && (await g.text('stat-hit-count')) === '0', 'fresh statistics must read dash, 0, 0');
+  expect((await g.text('stat-dps')) === '0', 'damage per second must read 0 before the first hit');
   await g.walkTo(STRIKE_X, 0);
   for (let i = 0; i < 3; i += 1) await g.strikeDummy();
   await setArmor(g, high);
@@ -685,7 +687,9 @@ await test('D8', 'Side panel statistics match the events across both armor setti
   const last = hits[hits.length - 1].damage;
   await g.page.waitForTimeout(100);
   const shown = { last: await g.text('stat-last-hit'), total: await g.text('stat-total-damage'), count: await g.text('stat-hit-count') };
-  note(`events: ${hits.length} hits, total ${total}, last ${last}; panel: ${JSON.stringify(shown)}`);
+  const dps = { shown: await g.text('stat-dps'), want: dpsOf(await g.events(), 'barbarian') };
+  expect(dps.shown === dps.want && Number(dps.shown) > 0, `damage per second: the panel shows ${dps.shown}, the event log gives ${dps.want}`);
+  note(`events: ${hits.length} hits, total ${total}, last ${last}; panel: ${JSON.stringify(shown)}; damage per second ${dps.shown}`);
   expect(shown.last === String(last) && shown.total === String(total) && shown.count === String(hits.length), `panel ${JSON.stringify(shown)} does not match the events (last ${last}, total ${total}, count ${hits.length})`);
   const s = await g.state();
   expect(s.stats.totalDamage === total && s.stats.hitCount === hits.length && s.stats.lastHit === last, 'state.stats does not match the events');

@@ -2,7 +2,7 @@ import { CONFIG } from '../src/config.js';
 import { PATHS, PROTOCOL_VERSION } from '../src/net/protocol.js';
 import { regionOf } from './region.js';
 
-const day = new Set(['/og.jpg', '/favicon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/site.webmanifest']);
+const day = new Set(['/og.jpg', '/favicon.svg', '/favicon.ico', '/favicon-96x96.png', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/site.webmanifest']);
 const hour = new Set(['/robots.txt', '/sitemap.xml', '/llms.txt']);
 const aliases = { '/index.html': '/', '/about/': '/about', '/about.html': '/about' };
 const missing = `<!doctype html><html lang="en"><head><meta charset="utf-8">

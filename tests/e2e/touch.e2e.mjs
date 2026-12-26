@@ -18,7 +18,7 @@ import { chromium, webkit } from 'playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { afterHit, checkDuel, checkGuide, checkHit, checkTraining, damageOf, duelShots, watchDuel } from './armor-checks.mjs';
+import { afterHit, checkDuel, checkGuide, checkHit, checkTraining, damageOf, dpsOf, duelShots, watchDuel } from './armor-checks.mjs';
 import { CONFIG } from '../../src/config.js';
 import { TOUCH } from '../../src/client/touch.js';
 
@@ -248,7 +248,7 @@ class Device {
     await this.page.waitForFunction((n) => window.__capy.screen() === n, name, { timeout }).catch(() => {});
     await this.frames(2); // the touch layer follows the screen within one rendered frame
     const now = await this.screen();
-    if (name !== 'title') await checkGuide(this.page, false);
+    await checkGuide(this.page);
     expect(now === name, `${this.label}: expected screen "${name}", the hook says "${now}"`);
   }
   async waitPhase(phase, timeout = 15000) {
@@ -368,6 +368,8 @@ class Device {
         hints: ['controls-hint', 'duel-controls'].filter((id) => shown(q(id))),
         pressT: shown(document.querySelector('#ui .armor-key')),
         sideBottom: shown(side) ? stageY(side) : null,
+        // the damage per second tile, the Last hit box and the panel that holds them (SPEC 8.1)
+        dps: [document.querySelector('#ui .tile-wide'), document.querySelector('#ui .last-hit'), side].map((el) => (shown(el) ? rect(el) : null)),
         heights: Object.fromEntries(['btn-change-class', 'btn-menu', 'btn-leave', lowToggle, highToggle].map((id) => [id, shown(q(id)) ? q(id).offsetHeight : null])),
         fonts: Object.fromEntries(['btn-change-class', 'btn-menu', 'btn-leave'].map((id) => [id, shown(q(id)) ? parseFloat(getComputedStyle(q(id)).fontSize) : null])),
         scroll: [window.scrollX, window.scrollY],
@@ -650,7 +652,7 @@ await test('M2', 'Title to Training by taps; stick, swing and roll sit clear of 
   const [p] = track(await Device.open(chrome, 'phone'));
   expect((await p.mode()) === 'touch', `a phone starts in input mode "${await p.mode()}"`);
   await p.shot('armor-title');
-  await checkGuide(p.page, true, true);
+  await checkGuide(p.page);
   const menu = await p.touch();
   checkRollButton(await p.geometry(), false, false, 'title');
   expect(menu.visible === false && [menu.stick.x, menu.stick.y, menu.stick.knobX, menu.stick.knobY, menu.swing.x, menu.swing.y].every((v) => v === null), `on the title the hook says ${JSON.stringify(menu)}`);
@@ -681,6 +683,12 @@ await test('M2', 'Title to Training by taps; stick, swing and roll sit clear of 
     expect(g.fonts['btn-change-class'] >= 18 && g.fonts['btn-menu'] >= 18, `${label}: arena button text is ${g.fonts['btn-change-class']} and ${g.fonts['btn-menu']} px (18 or more wanted)`);
     expect(g.heights[lowToggle] >= 56 && g.heights[highToggle] >= 56, `${label}: the armor toggles are ${g.heights[lowToggle]} px tall (56 or more wanted)`);
     expect(g.sideBottom <= 408.5, `${label}: the Training side panel ends at stage y ${g.sideBottom.toFixed(1)} (408 or less wanted)`);
+    const [tile, lastHit, panel] = g.dps;
+    expect(tile && lastHit && panel, `${label}: the damage per second tile, the Last hit box or the side panel is not shown`);
+    expect(Math.abs(tile.y - lastHit.y) < 1 && Math.abs(tile.h - lastHit.h) < 1 && tile.x >= lastHit.x + lastHit.w,
+      `${label}: the damage per second tile must stand beside the Last hit box, same top and height: ${JSON.stringify({ tile, lastHit })}`);
+    expect(tile.x + tile.w <= panel.x + panel.w + 0.5 && tile.y >= panel.y && Math.abs(tile.w - lastHit.w) < 2,
+      `${label}: the damage per second tile must lie inside the side panel, as wide as the Last hit box: ${JSON.stringify({ tile, lastHit, panel })}`);
   };
   // Compare the same layout with the dummy strip on and off. Check the controls and
   // panel bounds in both states, including with a notch and home bar.
@@ -1027,6 +1035,8 @@ await test('M4', 'The swing: one tap one swing toward the dummy, held swings rep
         const shownTotal = await p.text('stat-total-damage');
         expect(last === String(want) && shownPower === String(power) && count === String(i) && shownTotal === String(total),
           `${label}: panel shows ${last} at power ${shownPower}, ${count} hits for ${shownTotal}, expected ${want} at power ${power}, ${i} for ${total}`);
+        const [dps, wantDps] = [await p.text('stat-dps'), dpsOf(await p.events(), classId)];
+        expect(dps === wantDps && /^\d+\.\d$/.test(dps), `${label}: the panel shows ${dps} damage per second, the event log gives ${wantDps}`);
         expect((await p.state()).dummy.broken === (hp === 0), label + ': incorrect break');
         await p.page.waitForFunction(t => window.__capy.state().tick >= t, swings[0].tick + kit.length + 1);
         expect((await swingsOf(p)).length === swingsThen + 1 && (await hitsOf(p)).length === i, label + ': repeated tap');
@@ -1688,7 +1698,7 @@ async function meet(a, openB, { nameA, classA }) {
 if (!offline) {
   await test('M7', `Two phones duel on ${base}: arena by taps, the host walks over with the stick and wins by tapping, rematch by taps`, async ({ note, track }) => {
     const [a] = track(await Device.open(chrome, 'A', `${base}/`));
-    await checkGuide(a.page, true, true);
+    await checkGuide(a.page);
     const { b, link } = await meet(a, async (url) => track(await Device.open(chrome, 'B', url, { wait: 'classSelect' }))[0], { nameA: 'Hazel', classA: 'knight' });
     // The host comes back from the messages app with the phone still upright: no countdown behind the rotate prompt.
     await a.resize(402, 874);

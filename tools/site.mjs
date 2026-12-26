@@ -1,5 +1,6 @@
 // The guide, structured data and text brief share the same facts.
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 
 const home = 'https://capyduel.com/';
@@ -13,6 +14,18 @@ const guideTitle = 'How to Play Capy Duel, the Capybara Fight Game';
 const guideDescription = 'Learn the controls on a phone or computer, compare the Knight and Barbarian, and see how to invite a friend, land a combo or win at the water’s edge.';
 const theme = '#7FBF5A';
 const iconSizes = [192, 512];
+const icoSizes = [16, 32, 48]; // favicon.ico: what a crawler or an old browser asks for when it reads no tags
+const logoFile = new URL('../src/client/logo.svg', import.meta.url);
+// The fill of the logo's round badge. A phone's home screen paints an icon's transparent corners black, so the
+// home-screen icon gets a square of this colour behind the badge.
+export const logoBackground = '#8fdce8';
+// The four icon tags of a hosted page (SPEC 6.5). Every one names a file a crawler can fetch.
+export const iconLinks = [
+  '<link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png">',
+  '<link rel="icon" type="image/svg+xml" href="/favicon.svg">',
+  '<link rel="shortcut icon" href="/favicon.ico">',
+  '<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">',
+];
 
 const faq = [
   ['What is Capy Duel?', 'Capy Duel is a free 1v1 capybara fight game in your browser. Two players duel on a small island. You can also practice alone against a wooden dummy.'],
@@ -36,8 +49,7 @@ function metadata(pageTitle, summary, url, entities) {
 <meta name="apple-mobile-web-app-title" content="${name}">
 <meta name="theme-color" content="${theme}">
 <link rel="canonical" href="${url}">
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+${iconLinks.join('\n')}
 ${url === home ? `<template id="hosted-manifest">${manifest}</template>` : manifest}
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${name}">
@@ -148,7 +160,7 @@ ${guideHead()}
 <p class="lead">Pick a Knight or a Barbarian for a free 1v1 capybara fight on a small island. Knock your opponent out or send them into the water: near the shore, one hit can end the duel.</p>
 <h2>Choose a mode</h2>
 <ul>
-<li><strong>Training Arena</strong> lets you swing at a wooden dummy. Give it armor and watch your hits use the armor up before they reach its health. Practice how close you need to get before you swing.</li>
+<li><strong>Training Arena</strong> lets you swing at a wooden dummy. Give it armor and watch your hits use the armor up before they reach its health. The side panel shows your last hit, your damage per second, your total damage and your hit count. Practice how close you need to get before you swing.</li>
 <li><strong>Play a Friend</strong> opens an arena for two. Pick a class, press Open arena, then Copy link. Send the link to your friend so they can enter.</li>
 <li><strong>Quick Match</strong> pairs you with the next waiting player. Choose your class and press Find match.</li>
 </ul>
@@ -209,17 +221,53 @@ function hashes(html) {
   return result;
 }
 
-async function icons(svg) {
-  const files = { 'favicon.svg': svg };
-  for (const size of [180, ...iconSizes]) {
-    const canvas = createCanvas(size, size);
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#fff6e3';
+// The logo (src/client/logo.svg) on one line: the page embeds it and every icon file is drawn from it.
+export async function logo() {
+  return (await readFile(logoFile, 'utf8')).replace(/>\s+</g, '><').trim();
+}
+
+// The icon of a page opened from a file. It waits in a template: a hosted page never shows it, and a crawler that
+// reads the page's tags finds only icons it can fetch.
+export function offlineIcon(svg) {
+  const data = svg.replaceAll('%', '%25').replaceAll('"', "'").replaceAll('#', '%23').replaceAll('<', '%3C').replaceAll('>', '%3E');
+  return `<template id="offline-icon"><link rel="icon" href="data:image/svg+xml,${data}"></template>`;
+}
+
+async function drawLogo(svg, size, background) {
+  const canvas = createCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  if (background) {
+    ctx.fillStyle = background;
     ctx.fillRect(0, 0, size, size);
-    const drawing = svg.replace('<svg ', `<svg width="${size}" height="${size}" `);
-    ctx.drawImage(await loadImage(Buffer.from(drawing)), 0, 0);
-    files[size === 180 ? 'apple-touch-icon.png' : `icon-${size}.png`] = canvas.toBuffer('image/png');
   }
+  ctx.drawImage(await loadImage(Buffer.from(svg.replace('<svg ', `<svg width="${size}" height="${size}" `))), 0, 0);
+  return canvas.toBuffer('image/png');
+}
+
+// An .ico file that holds PNG pictures: a 6-byte header, one 16-byte entry per picture, then the pictures.
+function ico(pictures) {
+  const head = Buffer.alloc(6 + 16 * pictures.length);
+  head.writeUInt16LE(1, 2);
+  head.writeUInt16LE(pictures.length, 4);
+  let offset = head.length;
+  pictures.forEach(({ size, png }, i) => {
+    const at = 6 + 16 * i;
+    head.writeUInt8(size, at);
+    head.writeUInt8(size, at + 1);
+    head.writeUInt16LE(1, at + 4);
+    head.writeUInt16LE(32, at + 6);
+    head.writeUInt32LE(png.length, at + 8);
+    head.writeUInt32LE(offset, at + 12);
+    offset += png.length;
+  });
+  return Buffer.concat([head, ...pictures.map(picture => picture.png)]);
+}
+
+async function icons(svg) {
+  const files = { 'favicon.svg': svg, 'favicon-96x96.png': await drawLogo(svg, 96) };
+  files['favicon.ico'] = ico(await Promise.all(icoSizes.map(async size => ({ size, png: await drawLogo(svg, size) }))));
+  files['apple-touch-icon.png'] = await drawLogo(svg, 180, logoBackground);
+  for (const size of iconSizes) files[`icon-${size}.png`] = await drawLogo(svg, size);
   files['site.webmanifest'] = JSON.stringify({
     name, short_name: name, start_url: '/', display: 'fullscreen', orientation: 'landscape',
     theme_color: theme, background_color: theme,
@@ -231,9 +279,8 @@ async function icons(svg) {
 export async function siteFiles(config, html, css) {
   const page = guide(config, css);
   const date = new Date().toISOString().slice(0, 10);
-  const svg = decodeURIComponent(html.match(/href="data:image\/svg\+xml,([^"]+)"/)[1]);
   return {
-    ...await icons(svg),
+    ...await icons(await logo()),
     'about.html': page,
     'robots.txt': `User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${home}sitemap.xml\n`,
     'llms.txt': brief(config),

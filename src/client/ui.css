@@ -186,15 +186,6 @@
 #ui .tagline::before { left: -20px; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 11px 50%); }
 #ui .tagline::after { right: -20px; clip-path: polygon(0 0, 100% 0, calc(100% - 11px) 50%, 100% 100%, 0 100%); }
 
-/* the link to the guide: a small plate in the top-left corner of the screen */
-#ui .how-to {
-  position: absolute; left: 14px; top: 12px; padding: 9px 18px 10px; pointer-events: auto;
-  border: 3px solid var(--capy-line-lo); border-radius: 22px 14px 14px 14px; background: var(--capy-panel);
-  box-shadow: 0 4px 0 var(--capy-line-lo);
-  color: var(--capy-ink-deep); font-size: 20px; font-weight: 600; line-height: 1; text-underline-offset: 3px;
-}
-#ui .how-to:hover, #ui .how-to:focus-visible { border-color: var(--capy-accent); background: var(--capy-panel-hi); }
-
 #ui .modes { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 17px; width: 410px; }
 #ui .mode { justify-content: flex-start; gap: 16px; height: 108px; padding: 10px 18px; border-radius: 24px; text-align: left; }
 #ui .mode-icon { flex: none; width: 64px; height: 64px; padding: 8px; border: 3px solid var(--capy-accent-lo); border-radius: 20px; background: var(--capy-panel); }
@@ -470,10 +461,13 @@
 }
 #ui .last-hit-empty { position: absolute; left: 0; bottom: 16px; width: 100%; font-size: 16px; line-height: 20px; color: var(--capy-line); }
 #ui .last-hit-value:not([data-tier="none"]) + .last-hit-empty { display: none; }
-#ui .tiles { display: flex; gap: 8px; margin-top: 8px; }
+#ui .tiles { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 #ui .tile { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 6px 4px 7px; border-radius: 14px; background: var(--capy-panel-lo); }
 #ui .tile-value { font-size: 26px; font-weight: 700; line-height: 30px; }
 #ui .tile-label { font-size: 15px; line-height: 18px; color: var(--capy-ink-soft); }
+/* damage per second: one tile across the panel, the name on the left and the number on the right */
+#ui .tile-wide { flex: 1 0 100%; flex-direction: row-reverse; justify-content: space-between; padding: 6px 12px 7px; }
+#ui .tile-wide .tile-value { font-variant-numeric: tabular-nums; }
 #ui .armor-head { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; padding-top: 12px; border-top: 2px dashed var(--capy-line); }
 #ui .armor-key { display: flex; align-items: center; gap: 6px; font-size: 16px; color: var(--capy-ink-soft); }
 #ui .toggle { display: flex; gap: 8px; margin-top: 8px; padding-bottom: 5px; }
@@ -630,6 +624,15 @@ html[data-input="touch"] #ui .last-hit-value[data-tier="none"] { margin-top: 8px
 html[data-input="touch"] #ui .last-hit-empty { bottom: 10px; }
 html[data-input="touch"] #ui .tiles { margin-top: 5px; }
 html[data-input="touch"] #ui .tile { padding: 2px 4px; }
+/* The touch panel may not grow (the thumbs need the corner under it): damage per second stands beside the last hit. */
+html[data-input="touch"] #ui .side { display: grid; grid-template-columns: 1fr 1fr; column-gap: 6px; }
+html[data-input="touch"] #ui .tiles { display: contents; }
+html[data-input="touch"] #ui .tile { margin-top: 5px; }
+html[data-input="touch"] #ui .tile-wide { grid-area: 1 / 2; flex-direction: column; justify-content: center; margin-top: 0; padding: 2px 4px; text-align: center; }
+html[data-input="touch"] #ui .tile-wide .tile-value { font-size: 34px; line-height: 36px; }
+html[data-input="touch"] #ui .tile-wide .tile-label { text-wrap: balance; }
+html[data-input="touch"] #ui .last-hit { grid-area: 1 / 1; }
+html[data-input="touch"] #ui .armor-head, html[data-input="touch"] #ui .toggle { grid-column: 1 / -1; }
 html[data-input="touch"] #ui .tile-value { font-size: 23px; line-height: 24px; }
 html[data-input="touch"] #ui .armor-head { margin-top: 5px; padding-top: 0; border-top: 0; }
 html[data-input="touch"] #ui .toggle { margin-top: 4px; }

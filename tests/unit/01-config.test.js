@@ -37,6 +37,7 @@ const SPEC_CONFIG = {
   training: {
     playerSpawn: { x: -130, y: 0, aim: 0 },
     dummy: { x: 0, y: 0, radius: 22, maxHealth: 100, armorOptions: [0, 25], defaultArmor: 0, resetDelay: 1.2 },
+    dps: { gap: 3.0 },
   },
   duel: {
     spawns: [

@@ -72,6 +72,7 @@ export const CONFIG = deepFreeze({
   training: {
     playerSpawn: { x: -130, y: 0, aim: 0 },
     dummy: { x: 0, y: 0, radius: 22, maxHealth: 100, armorOptions: [0, 25], defaultArmor: 0, resetDelay: 1.2 },
+    dps: { gap: 3.0 }, // s the dummy stands without being hit before a string of hits ends (the damage per second reading)
   },
 
   duel: {
