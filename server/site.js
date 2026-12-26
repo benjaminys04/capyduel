@@ -5,6 +5,9 @@ import { regionOf } from './region.js';
 const day = new Set(['/og.jpg', '/favicon.svg', '/favicon.ico', '/favicon-96x96.png', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/site.webmanifest']);
 const hour = new Set(['/robots.txt', '/sitemap.xml', '/llms.txt']);
 const aliases = { '/index.html': '/', '/about/': '/about', '/about.html': '/about' };
+// A search engine's proof that the owner controls the site. It names both the address and the text,
+// and it checks them again from time to time, so the answer stays for as long as the site is listed.
+const proofs = { '/google31e2bfc716e8017b.html': 'google-site-verification: google31e2bfc716e8017b.html' };
 const missing = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>Page not found | Capy Duel</title></head>
@@ -104,6 +107,10 @@ async function page(request, env, url, hashes) {
       response.headers.set('Cache-Control', day.has(path) ? 'public, max-age=86400' : 'public, max-age=3600');
       return response;
     }
+  } else if (Object.hasOwn(proofs, path)) {
+    return new Response(proofs[path], { headers: {
+      'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Security-Policy': policy(),
+    } });
   }
   return new Response(missing, { status: 404, headers: {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache, no-transform',

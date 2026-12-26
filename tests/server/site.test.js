@@ -182,6 +182,22 @@ test('icons, preview and manifest cache for a day, crawler resources for an hour
   }
 });
 
+test('the ownership proof for a search engine is answered at its exact address, without a file', async () => {
+  const path = '/google31e2bfc716e8017b.html';
+  const env = { ASSETS: { fetch: () => assert.fail('the proof is not a file') } };
+  for (const method of ['GET', 'HEAD']) {
+    const response = await check(root + path, 200, { method }, env);
+    assert.equal(response.headers.get('Content-Type'), 'text/html; charset=utf-8');
+    assert.equal(response.headers.get('Content-Security-Policy'), base);
+    assert.equal(response.headers.get('Cache-Control'), 'no-cache');
+    assert.equal(response.headers.get('X-Robots-Tag'), null);
+    if (method === 'GET') assert.equal(await response.text(), 'google-site-verification: google31e2bfc716e8017b.html');
+  }
+  assert.equal((await check('https://www.capyduel.com' + path, 301)).headers.get('Location'), root + path);
+  for (const other of ['/google31e2bfc716e8017b', '/google31e2bfc716e8017c.html']) await check(root + other, 404);
+  await check(root + path, 405, { method: 'POST' });
+});
+
 test('unknown paths and missing assets get a real noindex 404 with a link home', async () => {
   for (const path of ['/missing', '/api/other', '/site.json', ...variants.keys(), '/about']) {
     const env = path === '/about' ? { ASSETS: { fetch: () => new Response(null, { status: 404 }) } } : { ASSETS };
