@@ -257,14 +257,16 @@ test('invite watches until Enter, reconnects a dropped watcher and can replace a
   assert.equal(sockets[3].path, PATHS.newRoom);
 });
 
-test('Quick Match times out, retries, ignores the old close and joins the matched arena', () => {
+// The wait for a live player and the computer that steps in after it have their own file: 41-computer-match.
+test('Quick Match searches again, ignores the old close and joins the matched arena', () => {
   const { game, page, sockets } = setup();
   game.start('quick', profile);
   sockets[0].open();
-  assert.deepEqual(sockets[0].sent, [{ t: 'queue', ...versions }]);
-  sockets[0].receive({ t: 'error', code: 'noMatch' });
-  assert.ok(game.view().retry);
+  const { wait, ...first } = sockets[0].sent[0];
+  assert.deepEqual(first, { t: 'queue', ...versions });
+  assert.ok(wait >= CONFIG.computer.wait.min && wait <= CONFIG.computer.wait.max);
   game.queue();
+  assert.equal(sockets[0].status, 'closed');
   sockets[1].open();
   sockets[1].receive({ t: 'matched', code: room.code });
   sockets[1].drop();
@@ -273,6 +275,10 @@ test('Quick Match times out, retries, ignores the old close and joins the matche
   sockets[2].open();
   sockets[2].receive({ ...room, kind: 'quick', you: null, seats: [null, null] });
   assert.deepEqual(sockets[2].sent, [{ t: 'join', ...versions, ...profile }]);
+  // The other player sits down and the fight begins: from here on it is a live arena, and losing it is an error.
+  sockets[2].receive({ ...room, kind: 'quick' });
+  sockets[2].receive({ ...room, kind: 'quick', phase: 'fight', round: 1 });
+  sockets[2].receive(start);
   sockets[2].drop();
   assert.equal(game.view().error.message, 'Connection lost.');
 });

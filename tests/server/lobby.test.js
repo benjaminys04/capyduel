@@ -605,3 +605,208 @@ test('unregistered sockets still time out and duplicate queues while waiting are
   h.advance(ticks(CONFIG.net.idleTimeout));
   checkError(h, 0, 'badMessage');
 });
+
+test('N8 a six-second wait expires exactly six seconds after queue entry despite pings', () => {
+  const h = pendingRooms();
+  h.connect(0);
+  h.tickAt(500);
+  h.message(0, { ...queue, wait: 6 });
+  h.advance(ticks(6) - 1, i => {
+    if (i % CONFIG.tickRate === 0) h.ping(0);
+  });
+  assert.equal(h.last(0).t, 'pong');
+  assert.deepEqual(h.closed, []);
+  h.advance();
+  checkError(h, 0, 'noMatch');
+});
+
+test('N8 a requested wait longer than queueTimeout ends at the queue limit', () => {
+  const h = pendingRooms();
+  h.connect(0);
+  h.message(0, { ...queue, wait: CONFIG.net.queueTimeout + 10 });
+  const limit = CONFIG.net.queueTimeout * 1000;
+  h.tickAt(limit - 1);
+  assert.deepEqual(h.all(0), [{ t: 'queued' }]);
+  h.tickAt(limit);
+  checkError(h, 0, 'noMatch');
+});
+
+test('N8 a zero wait acknowledges the queue and expires on the next tick', () => {
+  const h = pendingRooms();
+  h.connect(0);
+  h.message(0, { ...queue, wait: 0 });
+  assert.deepEqual(h.all(0), [{ t: 'queued' }]);
+  assert.deepEqual(h.closed, []);
+  h.advance();
+  checkError(h, 0, 'noMatch');
+});
+
+test('N8 overlapping waits match both players without a later timeout', async () => {
+  const h = host({ openRoom: async () => 'ABC23' });
+  h.connect(0);
+  h.message(0, { ...queue, wait: 6 });
+  h.tickAt(5999);
+  h.connect(1);
+  await h.message(1, { ...queue, wait: 5 });
+  h.tickAt(11000);
+  for (const id of [0, 1]) {
+    assert.deepEqual(h.all(id), [{ t: 'queued' }, { t: 'matched', code: 'ABC23' }]);
+  }
+  assert.deepEqual(h.closed, [0, 1].map(id => ({ id, code: CLOSE.done, reason: 'matched' })));
+});
+
+test('N8 a player joining after the first timeout waits alone for their own deadline', () => {
+  const h = pendingRooms();
+  h.connect(0);
+  h.message(0, { ...queue, wait: 5 });
+  h.tickAt(5000);
+  // checkError disconnects the player, which would hide a stale queue entry here.
+  assert.equal(h.last(0).code, 'noMatch');
+  assert.deepEqual(h.closed, [{ id: 0, code: CLOSE.error, reason: 'noMatch' }]);
+  h.tickAt(5100);
+  h.connect(1);
+  h.message(1, { ...queue, wait: 6 });
+  h.tickAt(11099);
+  assert.deepEqual(h.rooms, []);
+  assert.deepEqual(h.all(1), [{ t: 'queued' }]);
+  h.tickAt(11100);
+  checkError(h, 1, 'noMatch');
+});
+
+test('N8 players waiting in different regions keep independent fractional waits', () => {
+  const h = pendingRooms();
+  const wait = CONFIG.net.regionWait / 2;
+  h.connect(0, 'wnam');
+  h.connect(1, 'weur');
+  h.message(0, { ...queue, wait });
+  h.message(1, { ...queue, wait: wait / 2 });
+  h.tickAt(wait * 1000 / 2);
+  checkError(h, 1, 'noMatch');
+  assert.deepEqual(h.all(0), [{ t: 'queued' }]);
+  h.tickAt(wait * 1000);
+  checkError(h, 0, 'noMatch');
+  assert.deepEqual(h.rooms, []);
+});
+
+test('N8 both players still get matched when their waits expire during a reservation', async () => {
+  const h = pendingRooms();
+  h.connect(0);
+  h.connect(1);
+  h.message(0, { ...queue, wait: 5 });
+  const pending = h.message(1, { ...queue, wait: 6 });
+  assert.equal(h.rooms.length, 1);
+  h.tickAt(6001);
+  assert.deepEqual(h.closed, []);
+  h.rooms[0].resolve('ABC23');
+  await pending;
+  for (const id of [0, 1]) {
+    assert.deepEqual(h.all(id), [{ t: 'queued' }, { t: 'matched', code: 'ABC23' }]);
+  }
+});
+
+test('N8 a survivor returns with the original deadline; if it passed during the reservation, the survivor is told at once', async () => {
+  for (const returnedAt of [4500, 5500]) {
+    const h = pendingRooms();
+    h.connect(0);
+    h.message(0, { ...queue, wait: 5 });
+    h.tickAt(1000);
+    h.connect(1);
+    const pending = h.message(1, { ...queue, wait: 8 });
+    h.disconnect(1);
+    h.tickAt(returnedAt);
+    assert.deepEqual(h.closed, []);
+    h.rooms[0].resolve('ABC23');
+    await pending;
+    assert.deepEqual(h.all(1), [{ t: 'queued' }]);
+    if (returnedAt < 5000) {
+      h.tickAt(4999);
+      assert.deepEqual(h.all(0), [{ t: 'queued' }]);
+      h.tickAt(5000);
+    }
+    checkError(h, 0, 'noMatch');
+  }
+});
+
+// The queue looks at its line four times a second. In the quarter second between the end of a player's wait and
+// that look the player is still in line, and somebody who arrives then is their opponent: a live player comes first.
+test('N8 a player who arrives after the end of a wait, before the queue has dismissed that player, is still matched with them', async () => {
+  const h = host({ openRoom: async () => 'ABC23' });
+  h.connect(0);
+  h.message(0, { ...queue, wait: 5 });
+  h.tickAt(4900);
+  assert.deepEqual(h.all(0), [{ t: 'queued' }]);
+  h.connect(1);
+  // The arrival at 5.05 s comes before the queue's next look.
+  await h.game.message(1, JSON.stringify({ ...queue, wait: 6 }), 5050);
+  for (const id of [0, 1]) {
+    assert.deepEqual(h.all(id), [{ t: 'queued' }, { t: 'matched', code: 'ABC23' }]);
+  }
+  h.tickAt(5250);
+  assert.deepEqual(h.closed, [0, 1].map(id => ({ id, code: CLOSE.done, reason: 'matched' })));
+});
+
+// The first pairing fell through late. A second pairing would be announced when the page may already have stopped
+// waiting (its grace is counted from the end of the wait), so the survivor is dismissed and the third player waits on.
+test('N8 a survivor whose wait ran out during the reservation is not paired again: the next player in line waits on', async () => {
+  const h = pendingRooms();
+  h.connect(0);
+  h.message(0, { ...queue, wait: 5 });
+  h.tickAt(1000);
+  h.connect(1);
+  const first = h.message(1, { ...queue, wait: 8 });
+  assert.equal(h.rooms.length, 1);
+  h.tickAt(2000);
+  h.disconnect(1);
+  h.tickAt(5000); // the wait of player 0 ends while the arena is still being opened
+  assert.deepEqual(h.closed, []);
+  h.tickAt(5100);
+  h.connect(2);
+  h.message(2, { ...queue, wait: 7 });
+  assert.equal(h.rooms.length, 1, 'player 0 is not in line while the first arena is being opened');
+  h.rooms[0].resolve('ABC23');
+  await first;
+  assert.equal(h.rooms.length, 1, 'no second arena is opened for a player whose wait is over');
+  assert.equal(h.last(0).code, 'noMatch');
+  assert.deepEqual(h.closed, [{ id: 0, code: CLOSE.error, reason: 'noMatch' }]);
+  assert.deepEqual(h.all(2), [{ t: 'queued' }]);
+  h.tickAt(12099);
+  assert.deepEqual(h.all(2), [{ t: 'queued' }]);
+  h.tickAt(12100);
+  checkError(h, 2, 'noMatch');
+});
+
+// The same, in time: a survivor whose wait still runs is paired with the next player at once.
+test('N8 a survivor whose wait still runs is paired with the next player in line', async () => {
+  const h = pendingRooms();
+  h.connect(0);
+  h.message(0, { ...queue, wait: 5 });
+  h.tickAt(1000);
+  h.connect(1);
+  const first = h.message(1, { ...queue, wait: 8 });
+  h.tickAt(2000);
+  h.disconnect(1);
+  h.connect(2);
+  h.message(2, { ...queue, wait: 7 });
+  h.tickAt(3000);
+  h.rooms[0].resolve('ABC23');
+  await setImmediate();
+  assert.equal(h.rooms.length, 2, 'the survivor and the next player get a new arena');
+  h.rooms[1].resolve('DEF45');
+  await first;
+  for (const id of [0, 2]) assert.deepEqual(h.last(id), { t: 'matched', code: 'DEF45' });
+});
+
+test('N8 negative, string, null and non-finite waits are badMessage on the wire', () => {
+  // host.message uses JSON.stringify, so NaN reaches the lobby as null.
+  for (const wait of [-1, '5', null, NaN]) {
+    const h = pendingRooms();
+    h.connect(0);
+    h.message(0, { ...queue, wait });
+    checkError(h, 0, 'badMessage');
+  }
+  // A valid JSON number can also overflow to Infinity when parsed.
+  const h = pendingRooms();
+  h.connect(0);
+  h.raw(0, `{"t":"queue","v":${versions.v},"cv":${versions.cv},"wait":1e999}`);
+  checkError(h, 0, 'badMessage');
+});

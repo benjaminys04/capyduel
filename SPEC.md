@@ -22,6 +22,7 @@ This file is the design of the game: the rules, the constants, the module contra
 | 8 Latency | Less delay between a press and the server's answer (9.9), arenas near their players (9.8), the pages sent compressed (9.7), and what many players cost (9.10) | Done on 15 Dec 2026 |
 | 9 Armor | Armor is a pool of points on top of health that hits use up first (2.4), with a bar of its own (7.7); the guide link sits in the top-left corner (the link was taken out again on 25 Dec 2026, decision 64) | Done on 17 Dec 2026 |
 | 10 Readout and logo | The game without its "How to play" link; damage per second in the Training Arena (8.1); a logo, and the icon files a search engine reads (6.5) | Done on 25 Dec 2026 |
+| 11 Computer and arenas | Quick Match no longer waits without end: if no live player joins within 5 to 10 s, a computer opponent steps in (8.4); four arenas to pick from, each player's own choice for their own screen (7.9); menus that move (7.10) | Built and tested on 26 Dec 2026. Not on capyduel.com yet: the owner asked for it to be held until the report has been read |
 
 **What the owner asked for on 14 Dec 2026** (after approving the demo): swap the two classes' damage and armor (2.3);
 build online PvP into the next version of the same file, played by sending a friend a link; let players enter a name that
@@ -41,6 +42,8 @@ section 9 are the confirmed design for that.
 **Also on 25 Dec 2026** the owner asked for two more things (phase 10). The Training Arena shows damage per second, not only total damage, "because damage per second is significantly more informative" (8.1, decisions 65 and 66). And the site gets a logo, because a Google search showed none beside capyduel.com: "the capybara holding two weapons in his hands, a very cute little cartoonish animated image" (6.5, decision 67).
 
 **On 26 Dec 2026** the owner registered capyduel.com in Google Search Console, to ask Google to read the home page again so that the logo shows beside the result. Google proves ownership by one line of text at an address it names, and the site answers that address (9.7, decision 68).
+
+**Also on 26 Dec 2026** the owner asked for phase 11, in three parts. *Quick Match:* "instead of waiting indefinitely for an opponent, if no one joins within 5 to 10 seconds, start a fight against a high-quality computer opponent. It should move and attack, with a randomly selected knight or barbarian, not a real human or a stationary dummy. Preserve live matchmaking when a human joins in time." The opponent "should pursue or reposition, attack at appropriate range, react to the player and use the existing movement, roll, combat and cooldown rules", and be "varied and fair rather than a stationary or repetitive target". A live player always comes first, and the Training Arena stays as it is: "Training Arena is already perfect; leave it as it is" (8.3, 8.4, decisions 69 to 75). *Arenas:* "an arena selection too, so it's extra special", four of them, named by the owner: Open Field Arena, Golden Gate Bridge Arena (San Francisco), Shahzadeh Mahan Garden Arena (Kerman, Iran) and Xi'an Walled City Arena (Xi'an, China). The choice is each player's own: "the multiplayer does not have an effect, but you can still toggle the arena to your own personal liking" (7.9, decisions 76 to 80). *And* "a quick website refresh so that the game looks more lively" (7.10, decision 81). This takes back "no PvAI Arena" of 14 Dec 2026 for one case only, the empty queue of Quick Match: there is still no mode for playing the computer by choice.
 
 ---
 
@@ -424,6 +427,67 @@ export const CONFIG = deepFreeze({
     timeLimit: 120, // s of fighting before an online fight is decided on what each fighter has left
   },
 
+  computer: {
+    // The computer opponent that Quick Match brings in when no player turns up (SPEC 8.4). Times in s, distances in wu.
+    wait: { min: 5, max: 8 }, // a search lasts this long, drawn evenly between the two, before the computer steps in
+    grace: 2, // s the page gives the server to answer once that wait is over: no search lasts longer than max + grace
+    name: 'Computer',
+    // How well it plays, from the easiest level to the hardest. reaction: how late it sees the other fighter;
+    // distance, aim and timing: the size of its errors in judging how far the other is, where it is and how far along
+    // its swing is (wu, rad, s); lapse: the share of its decisions that are slips; rhythm: how often it reads the beat
+    // of a fighter that swings without a pause, and steps in between two swings
+    levels: [
+      { reaction: 0.45, distance: 22, aim: 0.3, timing: 0.12, lapse: 0.18, rhythm: 0 },
+      { reaction: 0.4, distance: 16, aim: 0.26, timing: 0.08, lapse: 0.14, rhythm: 0.25 },
+      { reaction: 0.25, distance: 9, aim: 0.12, timing: 0.05, lapse: 0.06, rhythm: 0.6 },
+      { reaction: 0.21, distance: 6, aim: 0.08, timing: 0.035, lapse: 0.04, rhythm: 0.85 },
+      { reaction: 0.18, distance: 4, aim: 0.05, timing: 0.02, lapse: 0.02, rhythm: 1 },
+    ],
+    level: { start: 2, min: 1, max: 5 }, // one level up after the player wins a fight against it, one down after a loss
+    // How long it keeps one plan, shortest and longest
+    plans: { press: [0.6, 1.5], spar: [0.7, 1.9], reset: [0.35, 0.8], rest: [0.12, 0.35] },
+    approach: {
+      swordLead: 35, maceLead: 34, // wu beyond reach at which to commit against a closing target
+      rush: 0.85, // chance to roll in on a passive opponent
+      pressure: 0.55, // fraction of recent observations spent swinging
+      patience: 0.55, // below this rhythm, allow extra room for mistakes
+      confidence: 0.6, // beginner's fraction of normal lead on a moving fighter
+      caution: 30, // wu of extra clearance a beginner wants before attacking
+      chaseLead: 24, // shorter lead against fighters moving away
+      recoil: 0.7, // fraction of the remaining push to allow for when attacking
+      flank: 0.9, // rad off the line to end a long roll outside the guard
+      evade: 0.17, // s before the expected hit to roll
+      turnPause: 0.35, // s between reversals
+    },
+    // Spacing in body radii, except close (fraction of spare reach).
+    spacing: {
+      edge: 0.5, close: 0.25, far: 2, dry: 1.5, punish: 2, opening: 1, retreat: 1, rest: 1,
+      sparScale: 2, sparOffset: 1.2, hoverScale: 0.6, hoverOffset: 0.2,
+      eager: 0.5, careful: 0.9, charged: 0.25, stop: 0.3, start: 0.7,
+    },
+    decisions: {
+      minTicks: 2, perReaction: 3, recent: 0.2, freeze: 0.25, blindSwing: 0.2,
+      minPlanFactor: 0.75, planSpread: 0.5, switchSide: 0.35, clockPower: 4, defendLead: 0.3,
+      minPress: 0.05, maxPress: 0.95,
+    },
+    footwork: {
+      drift: 0.3, press: 0.35, circle: 0.45, deadZone: 0.3,
+      minClosing: 1, minEscape: 0.5, // wu/tick
+      follow: 4, enter: 8, // wu inside reach
+      entrySlack: 1, hitBuffer: 3, // ticks
+    },
+    memory: 0.7, // how much of its misjudgement of distance and aim carries over from one decision to the next
+    rollPause: 0.6, // s between one thought of rolling and the next
+    // Its habits. Each fight draws every habit between the two ends, so no two computers play quite alike.
+    habits: {
+      press: [0.3, 0.7], stay: [0, 1], range: [0.2, 0.9], eager: [0.3, 0.8], lead: [0.4, 0.9],
+      bait: [0.2, 0.8], respect: [0.5, 0.95], punish: [0.6, 0.95], flinch: [0.15, 0.6], guard: [0.5, 0.85],
+      turn: [0.35, 1], push: [0.6, 0.95], commit: [0.4, 0.8], fight: [0.3, 0.8], away: [0.1, 0.3],
+      through: [0.5, 0.95], close: [0.1, 0.5], side: [0.1, 0.4], health: [0.2, 0.6], clock: [0.4, 0.9],
+      rest: [0.03, 0.12], read: [0.5, 1],
+    },
+  },
+
   net: {
     // online play (SPEC section 9)
     host: 'capyduel.com', // the game server a page opened from a file talks to; also the host of invite links
@@ -509,9 +573,21 @@ Life is `alive` → `defeated` (one way, until a new state is created), by a kno
 standing ──(health = 0)──▶ broken ──(resetDelay elapsed)──▶ standing (health = max)
 ```
 
-### 4.5 Bot
+### 4.5 The computer opponent (phase 11)
 
-Removed with the PvAI Arena (phase 3, dropped by the owner). The number is kept so that later section numbers do not move.
+The PvAI Arena and its bot were removed in phase 3. Since phase 11 there is a computer opponent again, for Quick Match only (8.4). What it means to do is one of four plans, kept for a moment each:
+
+```
+press: go in and hit      spar: keep its distance and pick its moments      reset: back off      rest: a short pause
+
+any plan ──(its time is up)──▶ press | spar, or now and then rest (only when nothing threatens)
+any plan ──(newly hit, not cornered, and it flinches)──▶ reset
+spar | reset | rest ──(a swing that missed, an opponent at the water's edge, its own charged hit,
+                       being cornered, or pressure it decides to answer)──▶ press
+rest ──(danger)──▶ press | spar
+```
+
+A plan lasts between the two times that `computer.plans` names for it, stretched by the opponent's habit of staying with a plan. Under the plan, once per tick, its feet and hands follow what it sees (8.4).
 
 ### 4.6 Online (phase 4)
 
@@ -521,6 +597,9 @@ Client:          offline ─▶ connecting ─▶ in an arena: waiting ─▶ fi
 Arena (server):  open (no fight running; waits for two ready players) ─▶ fight ─▶ open ─▶ …
                  open or fight ──(last connection gone, or idle too long)──▶ closed
 Fight (server):  countdown ─▶ live ─▶ ended (ko | ringout | draw | time | forfeit)
+Quick Match:     queue ──(`matched` within the player's wait)──▶ in an arena (as above)
+                 queue ──(nobody within the wait: `noMatch`, or the queue cannot be reached)──▶ computer fight (8.4):
+                          countdown ─▶ fighting ─▶ result ─▶ computer fight (Rematch) | queue (Find new opponent) | title
 ```
 
 ---
@@ -548,11 +627,16 @@ capyduel/
     net/
       protocol.js                codes, names, paths, frame packing (server and client)
       predictor.js               client-side prediction and correction, no DOM (9.3)
+    bot/
+      bot.js                     the computer opponent of Quick Match: what it sees, decides and presses; no DOM (8.4)
     render/                      pure drawing: (ctx, data) in, pixels out, no DOM
       style.js, capybara.js, knight.js, barbarian.js, dummy.js, arena.js
+      scenes.js                  the four arenas: names, places and the art of each (7.9)
+      scenes/                    bridge.js, garden.js, walls.js: the art of one arena each (arena.js is the Open Field)
     client/
       index.template.html        page shell (6.5)
       ui.css                     all UI styles
+      lively.css                 the motion of the menus (7.10)
       about.css                  the styles of the guide page (9.7)
       screens.js                 DOM screens: title, class select, Training HUD, queue, arena HUD
       main.js                    boot, screen flow, key shortcuts, fixed-step loop
@@ -564,7 +648,8 @@ capyduel/
       dps.js                     the damage per second reading of the Training Arena (8.1)
       logo.svg                   the logo: the source of every icon (6.5)
       net.js                     the WebSocket connection: addresses, messages, ping
-      online.js                  arena controller for the online modes
+      online.js                  arena controller for the online modes, and the search of Quick Match
+      solo.js                    the fight against the computer: the same simulation, run in this browser (8.4)
       anim.js                    simulation state → poses (keeps per-entity memory)
       renderer.js                layers, caching, draw order, world health bars, name tags
       fx.js                      damage numbers, swing arcs, sparks, splashes, roll dust, streak pips, the roll meter
@@ -578,7 +663,7 @@ capyduel/
     site.js                      every request: redirects, pages, headers, limits (9.7), no platform API
     worker.js                    Cloudflare Worker and the two Durable Object classes
   tests/
-    unit/*.test.js               node --test: simulation rules, protocol, predictor
+    unit/*.test.js               node --test: simulation rules, protocol, predictor, the search and the computer opponent
     server/*.test.js             node --test: arena and queue rules with fake sockets
     e2e/demo.e2e.mjs             Playwright playtest of the built file (Training)
     e2e/online.e2e.mjs           Playwright: two pages against a local or the live server
@@ -592,12 +677,15 @@ capyduel/
     balance.mjs                  simulated fights between scripted players: the balance check of 2.14
     balance/                     its parts: the scripted player, the search, the crowd and pool measures, the reports,
                                  and champions.json, the best scripts found so far
+    botlab.mjs                   simulated fights of the computer opponent: against fixed habits, the scripted
+                                 players of the balance check, and itself (8.4)
+    scene.mjs                    preview pictures and the checks of one arena (7.9)
     sheet.mjs, frames.mjs, art-check.mjs, art-cost.mjs      art review tools
 ```
 
 ### 5.1 Game loop
 
-`requestAnimationFrame` drives a fixed-timestep accumulator with `dt = 1 / CONFIG.tickRate`: `acc += min(frameTime, 0.1 s)`; while `acc ≥ dt` step the simulation, at most 5 steps per frame (if more are due, the remainder is dropped: `acc = dt / 4`); render once per frame, interpolating entity positions between the previous and current tick by `alpha = acc / dt` (always below 1). `acc` starts at `dt / 4`, and returns to it on every screen change: a quarter tick away from the step boundary, so a display that runs at the tick rate or at twice the tick rate gets an even cadence (one tick per frame at 60 Hz, one every second frame at 120 Hz) instead of timestamp rounding deciding between 0, 1 and 2 ticks. The loop pauses while the page is hidden and restarts its clock when the page is shown again. The next frame is requested before the frame's work runs, so an error thrown in one frame cannot stop the loop.
+`requestAnimationFrame` drives a fixed-timestep accumulator with `dt = 1 / CONFIG.tickRate`: `acc += min(frameTime, 0.1 s)`; while `acc ≥ dt` step the simulation, at most 5 steps per frame (if more are due, the remainder is dropped: `acc = dt / 4`); render once per frame, interpolating entity positions between the previous and current tick by `alpha = acc / dt` (never below 0 and always below 1). A step that changes the screen ends the frame's stepping (the computer's fight begins inside a step of the queue screen, and the steps still due belonged to the screen that is gone). `acc` starts at `dt / 4`, and returns to it on every screen change: a quarter tick away from the step boundary, so a display that runs at the tick rate or at twice the tick rate gets an even cadence (one tick per frame at 60 Hz, one every second frame at 120 Hz) instead of timestamp rounding deciding between 0, 1 and 2 ticks. The loop pauses while the page is hidden and restarts its clock when the page is shown again. The next frame is requested before the frame's work runs, so an error thrown in one frame cannot stop the loop.
 
 ### 5.2 Stage scaling
 
@@ -793,11 +881,27 @@ drawArenaShore(ctx, arena)           // static: details that overlap the water's
 
 `arena` is `CONFIG.arena` = `{ grassRadius, waterWidth }`: the island is the disc of radius `grassRadius`, and the water ring runs from there to `grassRadius + waterWidth`. `view` is `{ left, top, right, bottom }` in world coordinates. There is no fence and no `drawFence`. Two things the rules need from the picture (7.6): the shore line must be a clean circle that reads at a glance, and the circle of radius `grassRadius + waterWidth / 2`, where a fighter that fell in floats, must be free of anything that would hide or clutter it.
 
+**Scenes** (`scenes.js` and `scenes/`, phase 11). The arena is drawn in one of four scenes (7.9). A scene is a module with the three functions of `arena.js`, a colour and one more layer:
+
+```js
+EDGE                                  // '#rrggbb': what the scene fades to at the rim of the stage; the page around the stage takes this colour
+drawArenaBase(ctx, arena, view)       // as above: the surroundings filling `view`, the water bed, the island
+drawArenaWater(ctx, arena, time)      // as above
+drawArenaShore(ctx, arena)            // as above
+drawArenaLife(ctx, arena, time, view) // animated: what moves in the surroundings (traffic, boats, fog, fountains, lanterns);
+                                      //   never inside the water ring or on the island; must be cheap (it runs every frame)
+```
+
+A scene module imports nothing and uses no DOM, no clock and no random source: the same `time` gives the same picture. `scenes.js` lists the four: `SCENES` (each `{ id, name, place, edge, base, water, shore, life }`; the Open Field is the first, its art is `arena.js`, its `life` is null and its `edge` is the meadow colour of the palette), `DEFAULT_SCENE`, `sceneOf(id)` (an unknown or missing id gives the first), and `drawScenePicture(ctx, scene, width, height, arena, view, time)`, the small picture of a scene that the menus show. The island and the water ring are the same in every scene: `arena` is all a scene is told about them.
+
+The renderer holds one scene at a time. `renderer.setScene(id)` switches (it repaints the two cached layers and returns the scene), and `renderer.scene` reads it.
+
 **Draw order of a frame** (`renderer.js`):
 
-1. the base layer (cached `drawArenaBase`),
+1. the base layer (cached `drawArenaBase` of the scene),
 2. `drawArenaWater` (live),
 3. the shore layer (a separate cached `drawArenaShore`),
+3a. in a scene that has a life layer: `drawArenaLife` (live), then four strips, `EDGE_FADE` (24) wu wide, along the rim of the stage that fade to the scene's `edge` colour, so that the picture meets the page around it without a seam. The Open Field has neither: a frame of it is what it was before phase 11,
 4. the ground pass: all shadows, then swing arcs,
 5. entities (fighters and the dummy) sorted by interpolated ground y (ties: lower fighter id first, the dummy last), each drawn with `shadow: false`; a fighter in the water is drawn in this pass like any other,
 6. world health bars, with the streak pips and the roll meter (7.7),
@@ -941,8 +1045,10 @@ window.__capy = {
                          //   stage px (0 when still), the streak pips drawn in the last frame (one entry per fighter that has
                          //   pips) and the roll meter drawn in the last frame (value 0 … 1, 1 = ready)
   toWorld(clientX, clientY), toClient(x, y),
-  perf(),                // { frames, fps, frameMsAvg, frameMsP95, workMsAvg, workMsP95 } since the last perfReset();
-                         //   frames counts every frame, the other values cover at most the last 36,000 frames
+  perf(),                // { frames, fps, frameMsAvg, frameMsP95, workMsAvg, workMsP95, blendMin, blendMax } since the last
+                         //   perfReset(); frames counts every frame, the timing values cover at most the last 36,000 frames;
+                         //   blendMin and blendMax are the smallest and largest `alpha` (5.1) a game frame was drawn with (null
+                         //   when none was): they must stay inside 0 ≤ alpha < 1
   perfReset(),
 }
 ```
@@ -953,6 +1059,9 @@ window.__capy = {
 
 - `net.js` owns the one `new WebSocket(` of the page: the addresses of 9.1, sending and parsing messages, the ping timer (`net.pingInterval`, from `setInterval`, not from the frame loop), the round-trip time (the median of the last 5 pongs), and a test delay (`lag`, below). It knows nothing about screens.
 - `online.js` is the arena controller: it owns a `net.js` connection and a predictor (9.3), turns `room`, `start`, `snap` and `end` into what is drawn, and gives `main.js` the same shape as the Training controller (`advance()`, `sample(time, alpha)`, `effects`, `view()`), so the frame loop treats both alike.
+- **The search of Quick Match** (phase 11, 8.4). `online.js` draws the search's wait from `computer.wait`, sends it with `queue` (9.4) and counts it on the page's own clock from the moment the search began. While the search runs, an `error noMatch` or a lost connection is not an error: it is the queue's "nobody came", and it is remembered until the wait is over. The fight against the computer starts when the wait is over and the queue has said so, or when `computer.grace` more has passed in silence; never while the page is hidden or the rotate prompt shows; and `matched` before that moment gives the live match. Once the computer fight has begun the queue's socket is closed and nothing it still delivers is acted on. Leaving the search (Cancel, Esc, any way to the menu) ends the wait with it.
+- **The fight against the computer** is `solo.js`: `createSolo({ input, debug, show, config, random, now, blocked })` gives `start(player)`, `close()`, `advance()`, `view()`, `inspect()`, `leave()`, `rematch()`, `pick(classId)`, `sample(time, alpha)`, `active`, `level`, `playing`, `state` and `effects`. It steps the simulation of 6.2 with the player's input frame for fighter 0 and the computer's (`createOpponent` of `src/bot/bot.js`) for fighter 1, applies the time limit as the server does (9.3), and gives `view()` in the shape of an online fight plus `computer: true`, so the arena screen shows it without a branch of its own. While it is active, `online.js` hands every call to it. It uses the page's random source for three things only: the computer's class, the seed of each fight, and a guest name for a player who entered none.
+- **Arena memory** (7.9). The chosen arena is kept in `localStorage` (`capyduel.arena`), read at boot (an unknown value gives the Open Field) and written when it changes. `main.js` dresses the stage for every screen: the chosen arena everywhere except the Training Arena, which is always the Open Field. With the arena it sets the page colour around the stage and the browser's `theme-color` to the scene's edge colour. The choice is never part of a message to the server.
 - **Name and class memory.** The name field and the chosen class are kept in `localStorage` (`capyduel.name`, `capyduel.class`), read at boot and written when they change. Storage that throws (private windows, some file pages) is ignored. The name is cleaned with `cleanName` as it is typed (the field never holds a character the server would drop) and limited to `net.maxNameLength`.
 - **Typing a name must not play the game:** while the name field has the focus, key presses go to the field only (W, A, S, D, T, Space and the arrows type or move the caret, Esc leaves the field).
 - **While waiting in an arena** the client draws the seated players from the `room` message: each at its spawn, idle, facing the centre, with its name tag. There is no simulation state yet and no movement.
@@ -964,10 +1073,10 @@ window.__capy = {
 
 **Test ids of the online screens** (in addition to 10.2):
 
-- title: `btn-mode-friend`, `btn-mode-quick`.
-- class select: `input-name` (the text field); `invite-banner` (present only for an invited player, with `data-status` `checking`, `open`, `full` or `closed`; its text names the host when the status is `open`).
-- queue: `screen-queue`, `queue-status`, `btn-cancel-queue`, and after a timeout `btn-queue-retry`.
-- arena: `screen-duel` (with `data-phase` `waiting`, `countdown`, `fight` or `result`); `hud-you-name`, `hud-you-health`, `hud-you-wins`, `hud-foe-name`, `hud-foe-health`, `hud-foe-wins` (health and wins are bare integers; the opponent's three read `–` while the seat is empty); `hud-you-armor`, `hud-foe-armor` (the armor points left, a bare integer, in a chip that shows only while that fighter has armor: its health block, the `.health` element, carries `data-armor` `on` or `none`); `invite-panel`, `invite-link` (its text is the link), `btn-copy-link`; `duel-notice` (the waiting texts); `countdown` (text `3`, `2`, `1`, then `Fight!` for 0.8 s; hidden otherwise); `fight-clock` (`m:ss`); `ping` (for example `34 ms`); `btn-leave`.
+- title: `btn-mode-friend`, `btn-mode-quick`; the arena picker (7.9): `arena-picker`, one button per arena `arena-meadow`, `arena-bridge`, `arena-garden`, `arena-walls` (each with `aria-pressed`), `arena-name` and `arena-place` (the chosen arena's name and place).
+- class select: `arena-switch` (a button: it shows the chosen arena and goes to the next one) with `arena-switch-name`; `input-name` (the text field); `invite-banner` (present only for an invited player, with `data-status` `checking`, `open`, `full` or `closed`; its text names the host when the status is `open`).
+- queue: `screen-queue`, `queue-status` ("Looking for another player…"), `queue-hint` (the line that says the computer steps in), `btn-cancel-queue`. (Until phase 11 a timeout showed `btn-queue-retry`; with the computer there is no such timeout, 8.4.)
+- arena: `screen-duel` (with `data-phase` `waiting`, `countdown`, `fight` or `result`, and `data-foe` `player` or `computer`); in a fight against the computer `ping` is hidden; `hud-you-name`, `hud-you-health`, `hud-you-wins`, `hud-foe-name`, `hud-foe-health`, `hud-foe-wins` (health and wins are bare integers; the opponent's three read `–` while the seat is empty); `hud-you-armor`, `hud-foe-armor` (the armor points left, a bare integer, in a chip that shows only while that fighter has armor: its health block, the `.health` element, carries `data-armor` `on` or `none`); `invite-panel`, `invite-link` (its text is the link), `btn-copy-link`; `duel-notice` (the waiting texts); `countdown` (text `3`, `2`, `1`, then `Fight!` for 0.8 s; hidden otherwise); `fight-clock` (`m:ss`); `ping` (for example `34 ms`); `btn-leave`.
 - result: `result-panel`; `result-title` with `data-value` `victory`, `defeat` or `draw`; `result-reason` with `data-value` `ko`, `ringout`, `draw`, `time` or `forfeit`; `next-class-knight`, `next-class-barbarian` (each with `aria-pressed`); `btn-rematch`; `rematch-status` (for example "Biscuit wants a rematch"); `btn-find-new` (Quick Match only); `btn-back-to-menu`.
 - errors: `online-error` with `data-code`.
 
@@ -977,12 +1086,17 @@ Exactly one of `screen-title`, `screen-class-select`, `screen-training`, `screen
 
 ```js
 screen()               // also 'queue' and 'duel'
-state()                // in an online fight: a copy of the predicted state (what is drawn); null while waiting
-events()               // in an online fight: the server's events since `start` (the last 500)
+scene()                // the id of the arena the stage is drawn in now: 'meadow' | 'bridge' | 'garden' | 'walls' (7.9)
+state()                // in an online fight: a copy of the predicted state (what is drawn); null while waiting.
+                       //   In a fight against the computer: a copy of its state (the player is fighter 0)
+events()               // in an online fight: the server's events since `start` (the last 500); against the computer: its events
 net()                  // null when no connection was ever opened, else
                        //   { status: 'connecting' | 'open' | 'closed', code, kind, phase, round, you, seats, link,
                        //     rtt, q, pending, errors: [the predictor's last 600 prediction errors],
-                       //     lastError: null | { code, message } }
+                       //     lastError: null | { code, message },
+                       //     computer: false, wait: null | the seconds this search waits for a live player (8.4) }
+                       //   In a fight against the computer: { status: 'computer', computer: true, level, code: null,
+                       //     kind: 'quick', phase, round, you: 0, seats, link: null, rtt: null, q: 0, pending: 0, errors: [], lastError: null }
 tags()                 // [{ id, text, x, y, local }]: the name tags drawn in the last frame, world coordinates
 lag(ms)                // tests only: delays every message this page sends and receives by ms (0 turns it off)
 touch()                // { mode: 'keys' | 'touch', visible, rotate,
@@ -1080,6 +1194,8 @@ A stationary wooden stick figure: a post planted in the ground, a crossbar for a
 
 ### 7.6 Arena art
 
+This section describes the Open Field, the first of the four arenas (7.9), and the island, shore and water ring that all four share.
+
 - Grass with soft patches, tufts and a few flowers, lighter in the middle. A quiet, low-contrast floor: fighters, the dummy and effects must stand out.
 - **The shore.** No fence. The island ends at a clean circle of radius `grassRadius`: there the grass drops into the water over a narrow lip of earth or sand, drawn just outside the circle, so that everything inside the circle is ground and everything outside is water. The edge must read at a glance as "the ground ends here", all the way round, and nothing on the island's rim may look like a barrier or a hiding place: no posts, no rails, no reeds, bushes or large stones standing on the rim.
 - A water ring with gentle animated ripples and highlights, and a few lily pads, reeds and stones. Reeds and stones belong to the outer bank side of the ring; lily pads float near the outer bank too. The circle in the middle of the ring (radius `grassRadius + waterWidth / 2`), where a fighter that fell in floats, stays clear of them: a floating capybara is never drawn over a pad or behind a reed.
@@ -1117,6 +1233,45 @@ Drawn in code (CSS and inline SVG), in the same warm style as the buttons. They 
 - **Rotate prompt:** the whole window in the meadow colour; in the middle a panel card with a small phone outline that turns from upright to sideways in a slow loop (no loop when the system asks for reduced motion) the line "Turn your phone sideways to play" at 20 px, and under it at 14 px, in a softer ink, "Screen not turning? Switch off rotation lock, or open this page in Safari or Chrome."
 - The touch layer never shows in keys mode, on the menus, or while a result or waiting panel is up (`playing()` is false).
 
+
+### 7.9 Arenas (phase 11)
+
+The duel can be fought in one of four arenas. The island, the shore line and the water ring are the same in all four, to the wu: the same sizes in the same place. What differs is the look: what surrounds the water, the colour of the water, and the floor of the island. The choice is a look and nothing else.
+
+| Id | Name | Place | What surrounds the water |
+|---|---|---|---|
+| `meadow` | Open Field Arena | The open meadow | The arena of phases 2 to 10, unchanged (7.6): a sand bank, bushes, reeds and flowers in a meadow |
+| `bridge` | Golden Gate Bridge Arena | San Francisco | The bay at the foot of the Golden Gate Bridge: the red bridge with its two towers, cables and traffic, a ballpark by the water, the city's skyline with the Bay Bridge behind it, an island with a lighthouse, sailing boats, and banks of fog that drift across. The water ring is a cove of the bay |
+| `garden` | Shahzadeh Mahan Garden Arena | Kerman, Iran | A walled Persian garden after the Shahzadeh Mahan garden: the pavilion with its arches, its open upper floor and its band of turquoise tiles, a channel of fountains that feeds the pool, cypresses and shade trees, potted plants and beds of flowers. The water ring is the garden's round pool |
+| `walls` | Xi'an Walled City Arena | Xi'an, China | The city wall at dusk: the grey brick wall with its battlements, lit along its length, a gate with red doors and lanterns, a tower with tiered roofs, blossom trees, and sky lanterns rising. The water ring is the moat |
+
+Rules for every arena:
+
+- **Each player's own.** A player picks the arena on their own screen and sees every fight in it: Play a Friend, Quick Match and the fight against the computer. The opponent sees the arena they picked themselves. The choice is kept on the device (6.4) and is never sent to the server: the protocol knows no arenas, and the two players of one fight may each be looking at a different one. A first visit shows the Open Field.
+- **Where it is picked.** On the title screen: four small pictures under the mode buttons, the chosen one marked with a check in the corner of its picture (below the line that names the arena, never on it), with its name and place above them. On the class select screen, where an invited friend arrives without passing the title: one button in the top-right corner that shows the current arena's picture and name and goes to the next one. The button is at most 264 px wide and the name takes up to two lines, so the longest name fits beside the heading; an invitation banner ends at 648 px and cuts only the host's name short ("WWWWWWWWWWWW… invites you to a duel"), so the two never meet. Both menus are drawn over the chosen arena, so a choice shows at once.
+- **Keyboard and touch.** The pictures and the button are ordinary buttons: Tab reaches them, Enter and Space press them, and a press from the keyboard keeps the focus where it is, so the next press goes on (a click with the mouse gives the focus up, as every button of the game does, because Space is the swing in a fight; no fight starts with a control still focused). On a phone the pictures are about 53 by 31 CSS px and the button 29 px high, so each has an invisible area around it that also takes the tap: for a picture the name line above it, the strip below it and half of the gap to its neighbours; for the button 42 px of height. No other control's area is taken.
+- **A picture that was lost.** A browser may take a canvas's picture back to save memory and return the canvas empty. The small arena pictures are drawn again when that happens (`contextrestored`).
+- **The Training Arena stays the Open Field**, whatever the choice: the owner asked for Training to be left as it is. The choice is back as soon as the player returns to the menu.
+- **The same fight in every arena.** The island keeps its size and its clean shore circle, the ring stays water, and the circle where a fallen fighter floats stays clear (7.6). The island's floor takes the place's look and stays flat, quiet and light: the meadow's grass, mown turf under the bridge, the garden's lawn, and a round terrace of pale stone at the walls, where a lawn would not belong at dusk. The floor and the water stay apart in colour: at least 0.7 of the distance they have in the Open Field. Fighters, bars, name tags and effects must stand out against every surrounding, and the surroundings stay calm under the HUD regions of 7.7.
+- **Style.** The rules of 7.1 hold: no animal but the capybaras, no people, no lettering, no logos and no names of teams, sponsors or brands. The ballpark is empty, the bridge carries cars, and the garden and the wall are places, not crowds.
+- **Motion.** What moves in the surroundings lives in the scene's life layer, outside the water ring. It is slow, it loops, and the same time gives the same picture.
+- **Cost.** The two functions that run every frame cost at most three times what the Open Field's water costs.
+- **The page around the stage** (the bands of a window that is not 16:9, the browser's theme colour) takes the arena's edge colour, and the picture fades to it at the rim of the stage.
+
+`node tools/scene.mjs <id>` draws an arena's preview pictures and runs its 16 checks: the base fills the whole view and paints the same picture every time; the water leaves the island alone, stays inside the ring, moves, and is the same for the same time; the shore layer stays inside the centre square, leaves the island and its rim alone and keeps the floating circle clear; the life layer stays outside the water ring, draws something, moves, and is the same for the same time; the edge colour is a colour; the floor and the water are far enough apart; the per-frame cost is within its limit.
+
+### 7.10 Menus in motion (phase 11)
+
+The owner asked that the game look more lively. The menus breathe; the fight itself does not change.
+
+- **The arena behind the menus.** The title and the class select are sheets of pale glass over the live arena of the player's choice: its water moves behind them, and in the three new arenas so do the traffic and the fog, the fountains, or the lanterns.
+- **Title.** The letters of the wordmark ride a slow wave (5 px, 3.6 s, one letter after the other, the three layers of a letter as one). Its three sparkles twinkle, each on its own beat. Five small petals and sparkles drift across the board, behind the buttons. The two capybaras do something short every few seconds (a swing, a few steps on the spot, a roll), never both at once and not on a fixed beat: ten actions in a cycle of about 40 s, with pauses of 2.4 to 4.2 s.
+- **Class select.** The two sparkles of the heading twinkle, the rays behind the chosen capybara turn (once a minute), and the Start button has a soft glow that comes and goes.
+- **Answers to the pointer.** On hover the icon of a mode button wiggles once and its arrow nudges forward; the arrows of Start, Back and the arena button nudge too. A button's own box does not move for this.
+- **Arrival.** When either menu appears, its parts settle in over at most 300 ms (5 px, from 65% of their opacity).
+- **The queue.** Three dots take turns while the search runs.
+- **Limits.** Only `transform` and `opacity` are animated. Once the arrival is over no control moves, grows or hides without the pointer. None of it runs in the Training Arena, in a fight, or on a screen that is not shown. With `prefers-reduced-motion: reduce` everything stands still in its resting state: the arena behind the two menus and the queue is drawn at one moment and does not move, the drifting petals are hidden, the two capybaras only breathe, the arena pictures change without a transition and nothing answers the pointer by moving. A fight and the Training Arena are not menus: their water and surroundings move as always, because the water is part of the game. The styles are `src/client/lively.css`; the page's policy allows no `style` attribute (9.7), so the few values set from code go through the CSSOM.
+
 ---
 
 ## 8. Modes
@@ -1145,7 +1300,7 @@ Drawn in code (CSS and inline SVG), in the same warm style as the buttons. They 
 
 ### 8.2 PvAI Arena
 
-Removed: the owner dropped this mode on 14 Dec 2026. The number is kept so that later section numbers do not move.
+Removed: the owner dropped this mode on 14 Dec 2026. The number is kept so that later section numbers do not move. The computer opponent of phase 11 is not this mode and not a mode at all: it belongs to Quick Match (8.4).
 
 ### 8.3 Online PvP (phase 4)
 
@@ -1162,10 +1317,10 @@ Two ways into an online fight. Both end in the same arena and the same fight.
 
 **Quick Match**
 
-1. Title → Quick Match → class select → **Find match** → the queue screen ("Looking for an opponent…", **Cancel**).
-2. The player is paired with the longest-waiting player from the same part of the world, or, after `net.regionWait` without one, with the nearest waiting player anywhere (9.8). Mirror matches are allowed. Both enter a fresh arena, are ready at once, and the countdown starts.
-3. Result panel as above, plus **Find new opponent** (leaves the arena and queues again).
-4. A wait longer than `net.queueTimeout` ends with "Nobody else is looking for a match right now", **Try again** and **Back to Menu**.
+1. Title → Quick Match → class select → **Find match** → the queue screen: "Looking for another player…", "If nobody joins in a few seconds, the computer steps in.", **Cancel**.
+2. A live player comes first. The player is paired with the longest-waiting player from the same part of the world, or, after `net.regionWait` without one, with the nearest waiting player anywhere (9.8). Mirror matches are allowed. Both enter a fresh arena, are ready at once, and the countdown starts.
+3. Result panel as above, plus **Find new opponent** (leaves the arena and searches again).
+4. If no live player joins within the player's wait, a time of 5 to 10 s, the fight is against the computer (8.4). Nobody waits longer than that, and nobody is told any more that nobody is there (until phase 11 a wait of `net.queueTimeout` ended with "Nobody else is looking for a match right now" and **Try again**). **Cancel** and Esc leave the search at any moment, and a search that was left never starts a fight.
 
 **Rules of every online fight**
 
@@ -1176,8 +1331,74 @@ Two ways into an online fight. Both end in the same arena and the same fight.
 - **Ready rule.** A player is ready for the first fight against a new opponent as soon as both are in the arena *and the player can see it* (the page is visible, and a phone is not showing the prompt to turn it sideways); for every later fight against the same opponent, when they press Rematch. A host who is in another tab sending the link is therefore not thrown into a countdown: the fight starts when they come back, and the guest sees "Waiting for Hazel to come back…" until then. The same holds for a phone that came back from the messages app still upright: the countdown waits until it is turned. A fight that is already running does not wait for anybody.
 - **Leave.** The Leave button (and Esc) asks once more during the countdown and the fight ("Leave and forfeit?"); otherwise it leaves at once. Leaving returns to the title.
 - **Names.** Guest display names only: no accounts, and the server stores nothing (no database, no cookie, no file). A player who entered no name is called `Capy-` and four digits. Every fighter carries its name as a tag (7.7).
-- The game never fills a seat with a bot and never presents a local simulation as an online fight.
+- The computer is never passed off as a player (8.4): its name is "Computer" on its bar and on its tag, the queue screen says beforehand that it steps in, and its fight shows no ping. No seat of an online arena is ever filled by it: a fight against the computer has no arena on the server at all.
 - Online fights are for two players; a third visitor to an arena's link is told the arena is full.
+
+
+### 8.4 The computer opponent (phase 11)
+
+Quick Match brings in a computer opponent when no live player joins in time. It exists nowhere else: not in the Training Arena, not in a friend arena, and not as a mode of its own.
+
+**When it comes**
+
+- Every search draws its own wait, evenly between `computer.wait.min` and `computer.wait.max` (5 to 8 s), and tells the queue (9.4). The wait runs from the moment the search starts on the page: a connection that took a moment to open asks the queue for what is left of it.
+- **A live player comes first.** If one is there within the wait, the queue pairs the two (step 2 of 8.3) and both go to a fresh arena. The search is over when the fight with that player *begins* (the arena's `start`, 9.4), and not before: neither the queue's `matched` nor an opponent who has taken the other seat ends it. Until then the player's clock keeps running, so nobody is left in an arena for an opponent who never arrives, who leaves again, or whose page is in another tab (a fight starts only in front of players who can see it, 8.3).
+- If nobody is there, the queue answers `noMatch` at its first look after the wait is over (9.5), and the fight against the computer starts at once.
+- If there is no live opponent to be had for another reason, the computer steps in when the wait is over, not before: the queue cannot be reached, the connection to it is lost, or the arena it named cannot be used (it does not exist, is full, has closed, or the connection to it is lost: `noRoom`, `full`, `idle`, a lost connection). Quick Match therefore works without a server, and the page opened from a file can play it.
+- If nothing has settled it by then (the queue is silent, the arena is still opening, the other player has not sat down or is not looking), the page waits `computer.grace` (2 s) past the wait and then starts the fight itself. If it sits in an arena at that moment it gives the seat up first (`leave`, 9.4), so the seat is free at once; a player who arrives there later, or comes back to the page later, finds no opponent, and their own page does the same when their own time is up. No search lasts longer than `wait.max + grace`, 10 s, counted from the moment the player pressed **Find match**, for a player who is looking at the page.
+- A fight with a live player that begins before the fight against the computer has begun, even inside the grace, wins: the player meets the live player. The same holds once both players have asked for the fight (both are ready): it is starting, and a player who comes back to the page after their own time has run out and finds the opponent still waiting for them gets that fight. An opponent who sits down and leaves again before any fight is reported ("Your opponent left.", with **Find new opponent**), and the computer steps in when the player's time is up. After the first fight has begun the search is long over: an opponent who leaves then is reported as always (8.3), and no computer comes.
+- The fight starts only in front of a player who can see it: not while the page is hidden, and not while a phone asks to be turned sideways. It then starts, with its countdown, as soon as the player is back.
+- The other answers of the queue stay what they were: `badVersion` and `badMessage` ask for a reload, `rateLimited` says so. They do not bring the computer.
+
+**What it is**
+
+- The same duel. The fight runs in the browser on the simulation of section 2, the very code the server runs: the same countdown, movement, swings, rolls, cooldowns, knockback, water, combo, time limit and results. The player is in the left seat, the computer in the right one. No arena is opened on the server and nothing is sent anywhere.
+- A Knight or a Barbarian, drawn at random for every new opponent and kept for the rematches against it.
+- Its name is `computer.name`, "Computer", on its bar and on its tag. Its fight shows no ping.
+- The result panel is the one of an online fight: Victory, Defeat or Draw, how it ended, the score ("You 1 – 0 Computer"), the class picker, **Rematch** (the next fight starts at once: the computer is always ready), **Find new opponent** (a new search, a live player first again) and **Back to Menu**. **Leave** and Esc ask once more during the fight, as online.
+
+**How it plays**
+
+It plays the way a player does: it turns what it sees into the input frames of 2.2 (move, aim, attack, roll), one per tick, and the simulation applies its ordinary rules to them. It has no other way to act. It cannot walk faster, swing sooner, roll during its cooldown or step off the island unharmed, because the simulation lets no input do that.
+
+- **It sees what a player sees, and late.** Of the other fighter it is shown the position and speed, the health and armor, how far along a swing is, whether it rolls, the glow of a combo that is building, and whether it is being pushed: what is on the screen and nothing else (no inputs, no buffered presses, no cooldowns). It is shown this one reaction time late (`reaction`: 0.45 s at the easiest level, 0.18 s at the hardest). How far along a swing is stays visible while the fighter rolls: no swing can begin during a roll, so that number is what anybody who saw the swing begin can count.
+- **It knows nothing sooner than it could have seen it.** Its own fighter it does not read fresh either: a hit moves it and costs it health at once, and reading that would tell it of the other player's swing within a tick. It takes its own fighter as it really stood one reaction time ago and carries it forward with what it has pressed itself since; that is where it believes it stands. So everything it acts on is at least one reaction time old, except its own presses. In two fights that are the same up to a tick and differ only in what the player does from that tick on, the computer's inputs are identical through the whole reaction time that follows.
+- **It draws conclusions, as a player does.** A swing it has seen begin lands at a time anybody can count, with the reach, arc, damage and push of its class. From the moment it sees the swing start it reckons with that hit, if it believes it stands in the arc: it does not wait to see itself pushed. What it then really sees, one reaction time later, replaces the guess.
+- **It misjudges.** Its sense of the distance, of the direction and of how far along a swing is carries an error that drifts (`distance`, `aim`, `timing`), so it is wrong the same way for a moment, as a person is. A share of its decisions are slips (`lapse`): it freezes for a moment, or swings without looking.
+- **It decides a few times a second and acts every tick.** What it means to do is one of four plans (4.5): go in and hit, keep its distance and pick its moments, back off after being hit, pause. Under the plan, every tick, it walks to the distance it wants, circles, keeps away from the shore, and swings when the other fighter will be inside its reach by the time the swing lands.
+- **It reacts.** To a swing on its way it gives one answer per threat: stand and trade blows, step out of reach, roll to the side, or roll away. It punishes a swing that missed, presses a fighter that stands with its back to the water, respects a Barbarian's charged third hit, throws its own charged hit only when it will land, fights its way out when it is cornered, and presses harder when it is behind or the clock runs down. At the higher levels it reads the beat of a fighter that swings without a pause and steps in between two swings (`rhythm`).
+- **It rolls** for four purposes: to close the distance, through the other fighter, to the side of a swing, and away; never when the roll would end at the water's edge.
+- **No two play alike.** Every fight draws a style, 22 habits each between the two ends that `computer.habits` names (how often it presses, how long it stays with a plan, the distance it likes, how eagerly it swings, how much it respects the charged hit, how it likes to roll, and so on), and a seed of its own. It uses no clock and no other random source: the same seed and the same inputs give the same fight, which is what its tests rely on.
+
+**Levels**
+
+| Level | Sees the other | Distance error | Aim error | Timing error | Slips | Reads the beat |
+|---|---|---|---|---|---|---|
+| 1 | 0.45 s late | 22 wu | 0.30 rad | 0.12 s | 22% | never |
+| 2 | 0.40 s | 16 wu | 0.26 rad | 0.07 s | 14% | 25% of its plans |
+| 3 | 0.25 s | 9 wu | 0.12 rad | 0.05 s | 6% | 60% |
+| 4 | 0.21 s | 6 wu | 0.08 rad | 0.035 s | 4% | 85% |
+| 5 | 0.18 s | 4 wu | 0.05 rad | 0.02 s | 2% | always |
+
+The first computer a player meets plays at level `computer.level.start` (2). After a fight the player wins, the next fight is one level harder; after a loss, one level easier; a draw changes nothing (between `level.min` and `level.max`). The level is kept while the page is open, from one opponent to the next. It is not stored and not shown.
+
+**Measured** on 26 Dec 2026 with `node tools/botlab.mjs` (25,600 simulated fights: every level, both classes on both sides, the same seeds throughout). Shares are the fights the computer wins, a draw counting half:
+
+| Level | Stands still, or only runs | Only guards its spot | Walks in and never stops swinging (computer as Knight / as Barbarian) | Novice scripts (K / B) | Expert scripts (K / B) | Swings begun far out of reach | Knocked into the water, of 5,120 fights |
+|---|---|---|---|---|---|---|---|
+| 1 | 100% | 98% | 8% / 23% | 61% / 58% | 35% / 35% | 5.6% | 95 |
+| 2 | 100% | 99% | 34% / 49% | 76% / 67% | 57% / 47% | 4.6% | 42 |
+| 3 | 100% | 100% | 65% / 97% | 88% / 79% | 79% / 59% | 1.6% | 14 |
+| 4 | 100% | 99% | 81% / 98% | 88% / 81% | 80% / 62% | 1.3% | 6 |
+| 5 | 100% | 100% | 93% / 98% | 91% / 82% | 82% / 63% | 1.2% | 5 |
+
+- **The bottom can be beaten by simply attacking, the top cannot.** A fighter that walks in and never stops swinging, the plainest way to play, beats level 1 in 85 fights of 100 and level 2, where every player starts, in 58; it loses 81 of 100 to level 3 and 95 of 100 to level 5.
+- **The ladder is ordered.** No level scores more than 1.3 points below the level under it, in any column and with either class.
+- **Both classes are an opponent.** Against the same scripts the Knight computer and the Barbarian computer are within 9 points of each other against the novices and within 20 against the experts. The Barbarian is the weaker one against good players, as it was before; nothing was taken from the Knight to bring them together.
+- **It comes to fight.** It begins 82 (level 1) to 104 (level 5) swings a minute and stands within its reach and a body of the other fighter for 75 to 83% of a fight. No measured fight ran out of time.
+- **It stays on the island.** Against a fighter that never attacks (one that stands still, one that only runs) it never fell into the water: it does not walk or roll in by itself. Of 31,607 rolls it began, 8 began where the roll's end lay nearer the shore than it means to keep (`spacing.dry`), seven at level 1 and one at level 2: a push it has not yet seen can move it between the press and the roll's start.
+- The rule that it knows nothing sooner than it could have seen it costs it strength, and that is the point of the rule: the version that read its own fighter fresh won 87 of 100 fights at level 5 against the expert scripts as a Knight, against 82 now.
+- The computer against itself (Knight's share against the Barbarian, by level: 31 to 63%) is not a goal: no player ever sees that fight.
 
 ---
 
@@ -1292,7 +1513,7 @@ JSON text frames, one object per frame, with the type in `t`. `PROTOCOL_VERSION`
 A client builds its simulation state from a snapshot as `{ mode: 'duel', tick: k, fighters: f, dummy: null, stats: null, countdownLeft: cd, result: null }`.
 Events ride inside snapshots; WebSocket delivery is ordered and reliable, so each event arrives exactly once.
 
-**Queue socket.** Client → server: `queue` { `v`, `cv` } (first message), `ping` { `c` }. Closing the socket leaves the queue. Server → client: `queued` {}, `matched` { `code` } (the client then connects to that arena, joins and is ready), `pong`, `error` (codes `badMessage`, `badVersion`, `rateLimited`, `noMatch`). After `matched` the server closes the socket with code `CLOSE.done`.
+**Queue socket.** Client → server: `queue` { `v`, `cv`, `wait`? } (first message; `wait` is how many seconds this player waits for a live opponent, a finite number of 0 or more: anything else is `badMessage`. Left out, the queue's own limit holds. The page of phase 11 always sends it, 8.4), `ping` { `c` }. Closing the socket leaves the queue. Server → client: `queued` {}, `matched` { `code` } (the client then connects to that arena, joins and is ready), `pong`, `error` (codes `badMessage`, `badVersion`, `rateLimited`, `noMatch`). After `matched` the server closes the socket with code `CLOSE.done`.
 
 ### 9.5 Server rules
 
@@ -1301,7 +1522,7 @@ Events ride inside snapshots; WebSocket delivery is ordered and reliable, so eac
 - **Rate limit.** A token bucket per connection, refilled at `net.rateLimit` messages per second with capacity `net.rateBurst`. A message that finds the bucket empty gets `error rateLimited` and the connection is closed.
 - **Names.** `cleanName(name)`; an empty result becomes `guestName()`. If both seats would show the same name, the server leaves them as they are (the tags are told apart by the local player's marker).
 - **Silence.** A seated player who sends nothing for `net.timeout` during a fight forfeits and is disconnected with `error idle`. The silence is measured when the server ticks: a message that arrives before the tick that would end the fight counts. Outside a fight any connection that sends nothing for `net.idleTimeout` is closed with `error idle`. (Browsers slow a hidden page's timers down to one wake-up a minute, so the limit outside a fight is long.)
-- **Queue.** Players of one region are paired first, the longest-waiting first; a player waits `net.regionWait` for one before being paired with anybody (9.8). For each pair the lobby reserves a fresh arena of kind `quick`, sends both `matched` with its code and closes both sockets. If one of the two is gone by then, the other goes back to their place in the line. A failed reservation ends with `error noMatch` for both, and so does a wait of `net.queueTimeout`.
+- **Queue.** Players of one region are paired first, the longest-waiting first; a player waits `net.regionWait` for one before being paired with anybody (9.8). For each pair the lobby reserves a fresh arena of kind `quick`, sends both `matched` with its code and closes both sockets. If one of the two is gone by then, the other goes back to their place in the line. A failed reservation ends with `error noMatch` for both, and so does a wait that has run out: each player's own `wait` (9.4), which is at most `net.queueTimeout` and is `net.queueTimeout` for a page that names none. The wait counts from the moment the player queued, and pings do not prolong it. Only a player who is still waiting can run out of time: while an arena is being reserved for a pair, neither of the two is told `noMatch`. One who goes back to the line afterwards is back with the wait they came with; if that wait ran out during the reservation they are told `noMatch` at once and are not paired again (their page has stopped waiting by then, 8.4). The lobby looks at its line every 250 ms, so `noMatch` follows the end of a wait by at most that, and until that look the player is still in the line: somebody who arrives in the quarter second after the end of a wait is still paired with that player, because a live player comes first.
 - **Nothing is stored.** No response sets a cookie; the server writes no file and uses no database; names live only in the memory of the arena they are used in.
 
 ### 9.6 The platform-neutral modules
@@ -1463,6 +1684,7 @@ A phase is done when every test of that phase passes on the build that is delive
 - **server** (phase 4): `npm run test:server` (`node --test "tests/server/*.test.js"`: the arena and queue rules with fake connections and a clock the test advances).
 - **look:** the look review of 10.5.
 - **balance** (phase 6): `node tools/balance.mjs`, with `--crowd`, with `--pool`, and with no flag for a search (simulated fights between scripted players, 2.14 and 10.7).
+- **tool** (phase 11): `node tools/botlab.mjs` (simulated fights of the computer opponent, 8.4) and `node tools/scene.mjs <id>` (the checks of one arena, 7.9).
 
 E2e runs keep the page visible. The viewport is 1280 × 720, except in two checks of D18 that need another window: the letterbox check (a window that is not 16:9) and the pixel-grid check (several window sizes), and in the touch tests of 10.6, which name their own sizes. The touch rules that are defined in milliseconds (the tap guard, the made-up mouse window, the deferred mode switch) are tested in wall-clock time. Every timing assertion in an e2e test is made in simulation ticks read from the hook (`state().tick` and the `tick` of events), never in wall-clock time, except the work-time, frame-rate and frame-time limits of the performance test (D13, repeated in A9), which can only be wall-clock; waits are "until the tick reaches n", with a wall-clock timeout only as a failure guard.
 
@@ -1535,7 +1757,7 @@ Server tests (`npm run test:server`) drive `server/room.js` and `server/lobby.js
 | N11 | unit | Prediction without a browser: two predictors against `server/room.js` through a simulated network with 0, 60 and 150 ms of delay each way and 20 ms of jitter, scripted play (both walk to the centre, trade blows and roll) through a whole fight. After `fight`, the prediction error is at most 30 wu in at least 95% of the snapshots that count (9.3); the predicted state never shows a health, a defeat, a fall into the water or a result the server did not send |
 | N12 | e2e | Local server (`npx wrangler dev`), two browser pages, real mouse and keyboard. Page A enters a name, opens an arena and reads the invite link. Page B opens the link, sees A's name in the banner, picks the other class, enters a name and enters the arena. Both pages show both name tags. The countdown runs and `Fight!` shows. Scripted play ends in a knockout (the script keeps the attacker between its opponent and the nearest shore, so that its blows push the opponent across the island). Both pages show the result with the same winner (Victory on one, Defeat on the other), and every floating number is a damage value of 2.4. Rematch on both starts a new countdown; a class picked on the result panel is the class of the next fight. Closing page B during a fight gives page A a win by forfeit and the invite panel again |
 | N13 | e2e | Damage online: fights of Knight against Barbarian, Knight against Knight and Barbarian against Barbarian show 10 for a Knight's hit and 15 for a Barbarian's in the server's `hit` events and as floating numbers, and a Barbarian's third hit in a row shows 45 on either class |
-| N14 | e2e | Quick Match: two pages press Find match and meet in the same arena and fight; a lone page can cancel the queue |
+| N14 | e2e | Quick Match: two pages press Find match and meet in the same arena and fight, each naming the other as its opponent, and neither is given the computer; a lone page can cancel the queue, whose screen says that the computer steps in if nobody joins |
 | N15 | e2e | The page opened from a file and pointed at the local server with `?server=` can open an arena and can join one |
 | N16 | e2e | With 100 ms of test delay each way on both pages (`lag`), the fight of N12 completes and the prediction error is at most 30 wu in at least 95% of the snapshots that count (9.3) after `fight` on each page |
 | N17 | e2e | Typing a name with W, A, S, D, T and Space in it types those characters and does not move, swing or toggle anything. A hidden host page is not thrown into a countdown: the fight starts only when it is visible again; while it is hidden its title reads `Your friend is here! · Capy Duel`, and afterwards the title of 6.5 again |
@@ -1644,7 +1866,7 @@ Unit and server tests read every kit number from `CONFIG` (the numbers are tuned
 | L10 | server | The nearest of several (`tests/server/arenas.test.js`), with a fake object binding and a clock the test moves: the object with the quickest second request is opened and the earlier-drawn wins a tie; the first request's time does not count; a candidate that answers `409` or anything but `204`, throws or is late is left out; the choice does not wait for the deadline when all are done; the next best is tried when the chosen one is taken; a candidate that answers within `net.probeNear` ends the choice at once, among those done by then, and one just above it does not; with nothing left, and with one candidate, the old path runs unchanged. `findSpot` gives the nearest code and opens nothing, or `null`, and never rejects. The queue path tries the spot first, with the region as hint, and goes on to new objects when the spot fails |
 | L11 | server | Spots in the queue (`tests/server/lobby.test.js`): a spot arrives under the connection's ticket before the player queues, while waiting or while held, and is ignored for an unknown ticket, a player who has left, a text that is no code and a second time; the longer-waiting player's spot for two players of one region, the other's when that one has none yet, none for two regions; a player returned to the line keeps theirs; two players of one region who arrive together wait for a spot or for `net.spotWait`, whichever comes first, and nobody else waits (no ticket, an older connection, a spot already there, two regions, `spotWait` 0) |
 | L12 | live | `tools/net-probe.mjs` against the live site, before and after (a report, with no pass mark): the ping of new friend arenas and of Quick Match arenas, each over four connections, and in a scripted fight how long a press waits for its answer beyond the ping |
-| L8 | live | After deployment: a browser gets the game page as Brotli (`Content-Encoding: br`, under 110,000 bytes), a client that names no encoding gets it plain, one that names gzip gets gzip, and each decodes to the built page; `/api/health` reports the current `cv` (5 since phase 9) and the caller's region; the live playtests N18, N18-quick and N18-file pass, Quick Match included |
+| L8 | live | After deployment: a browser gets the game page as Brotli (`Content-Encoding: br`, under 150,000 bytes; until phase 11 the limit was 110,000, decision 82), a client that names no encoding gets it plain, one that names gzip gets gzip, and each decodes to the built page; `/api/health` reports the current `cv` (5 since phase 9) and the caller's region; the live playtests N18, N18-quick and N18-file pass, Quick Match included |
 
 ### 10.10 Phase 9: armor
 
@@ -1670,6 +1892,29 @@ Unit and server tests read every kit number from `CONFIG` (the numbers are tuned
 | R4 | unit | The logo and the icons (`tests/unit/30-site.test.js`): the logo is one square plain SVG of at most 4,500 bytes; `favicon.svg` is that file; both pages link the four icon files and nothing else as an icon outside the template; `favicon.ico` holds PNG pictures of 16, 32 and 48 px; the PNG icons have their sizes, transparent corners, and the home-screen icon is filled to its corners |
 | R5 | server, live | Every icon file is served with a one-day cache (`tests/server/site.test.js`), and after deployment each answers 200 on capyduel.com (N18) |
 | R6 | look | The logo at 16, 32, 48, 96, 192 and 512 px on white and on dark, and at 28 px cut to a circle beside the site's name, as a search result shows it |
+
+### 10.12 Phase 11: the computer and the arenas
+
+| # | Kind | Test |
+|---|---|---|
+| C1 | unit | The search (`tests/unit/41-computer-match.test.js`): the page tells the queue its wait, drawn between the two ends of `computer.wait`, and a connection that opens late asks for what is left of it; `noMatch` at the end of the wait starts the fight against the computer; an early `noMatch` does not shorten the search; a queue that cannot be reached brings the computer at the end of the wait and not at once; a silent queue brings it once the grace has passed, and the queue's socket is closed; a live match is one whose fight begins: `matched`, a seated opponent and the arena's `start` in time give the live fight and no computer however long it lasts, also inside the grace and in the last moment before the cutoff; `matched` without an opponent who sits ends at wait + grace with `leave`, a closed arena socket and the computer, and so do a player who never got a seat and one whose seated opponent never asks for the fight; once both have asked for it the fight wins although the player's time is up, and if the opponent has gone by then the computer steps in at once; an arena that cannot be used (`noRoom`, `full`, `idle`, a lost connection) brings the computer at the end of the wait, early or late; an opponent who sits and leaves again before any fight is reported ("Your opponent left.") and the computer steps in at the cutoff; one who leaves after a fight has begun brings no computer; nothing the queue or the arena still delivers changes a computer fight that has begun; a search left with Cancel starts no fight afterwards; `badVersion`, `rateLimited` and `badMessage` stay errors; the fight waits for a visible page and an upright phone; a friend arena never brings the computer |
+| C2 | unit | The fight against the computer (same file): the countdown 3, 2, 1, Fight!, and the clock; the computer walks, swings and lands a hit on a player who stands still; the result panel waits its moment and shows outcome, reason and score; the level goes up after a win and down after a loss, stays inside its range, and carries over to the next opponent; Rematch starts at once with the class picked for it, against the same computer; Rematch and a class pick do nothing during a fight; Find new opponent searches again with a new wait and the picked class; the time limit decides as online, on the exact tick and in both directions (the larger share left wins, equal shares draw); the level stops at its lowest however often the player loses; Leave asks once more during a fight; nothing moves while the phone is upright; the same draws give the same fight and another seed another one; a player without a name gets a guest name |
+| C3 | unit | The opponent (`tests/unit/42-computer-opponent.test.js`): it is shown exactly the eleven things a player can see of the other fighter; in two fights whose human inputs differ from tick h on, its inputs are identical through tick h + R (R: its reaction time in ticks) and differ after that, for five kinds of difference (a hit on the computer, a body walked into it, a roll through it, attack held in place of tapped, a roll pressed during the cooldown, which changes only what cannot be seen), with both classes in both seats at levels 1, 2 and 5 (120 pairs of fights); a guard that lets the computer read only the fields it is shown throws on any other field of the player's fighter, is proven on a stand-in that peeks at the roll cooldown, and stays silent through fights with rolls, held attacks, shoves and buffered presses; no swing begins during a roll, and the progress shown during a roll equals the count from the swing's visible start; a roll that was pressed is steered while it waits and begins with room to land, in every roll against the four fixed habits; both classes lose most fights at level 1 to nonstop attacking, beat a fighter that stands still every time, and win more at every level up against nonstop attacking and guarding; the starting level beats the novice scripts and the top level the expert scripts with both classes; it presses nothing during the countdown, after a result and when defeated; the same seed gives the same inputs and the same end state, another seed another fight; a fight replayed from its recorded inputs alone ends in the same state; every frame is well formed; against a fighter that stands still it wins at least 90% of the fights and never walks or rolls into the water; a roll starts only when the cooldown allows; under 10% of its swings start far out of reach; level 5 beats a fighter that never stops swinging more often than level 1 does |
+| C4 | unit | The numbers a player is promised (`42-computer-opponent`, `01-config`): the wait is at least 5 s, the wait and the grace together at most 10 s, five levels whose reaction time never grows, the starting level inside its range, every habit drawn inside its range |
+| C5 | server | The queue's wait (`tests/server/lobby.test.js`): a lone player who asked for 6 s gets `noMatch` at 6 s and not a tick before, and pings do not prolong it; a wait above `net.queueTimeout` is clamped to it; a wait of 0 ends on the next tick; two players whose waits overlap are matched and neither gets `noMatch` later; a player who arrives after another's wait ran out waits alone for their own time; waits in different regions are independent; a reservation that is pending when both waits run out still ends in `matched`; the survivor of a reservation is back in line with its original deadline, is paired with the next player if that deadline still holds, and is told `noMatch` at once and not paired again if it passed during the reservation; a player who arrives in the quarter second after the end of another's wait is still matched with them; a negative, non-numeric, null or infinite `wait` is `badMessage` |
+| C6 | tool | Every arena passes the 16 checks of `node tools/scene.mjs <id>` (7.9) |
+| C7 | tool | The measures of 8.4 with `node tools/botlab.mjs`: against the four fixed habits, against the scripted players of the balance check, and Knight against Barbarian in its own hands |
+| C8 | unit | The size of the page (`tests/unit/31-build-compress.test.js`): two builds are identical, and the game page as Brotli stays under 150,000 bytes |
+| C10 | e2e | Quick Match alone against the local server: the queue screen, then after this player's wait (5 to 10 s) the arena screen with "Computer" on the opponent's bar and tag, no ping, no invite panel and no arena opened on the server; the page sent the queue one message, its wait, and the queue answered `queued` and then `noMatch` before the page's own cutoff; every frame around the start of the fight was drawn between two ticks (`perf().blendMin` and `blendMax`, 6.4); the computer walks over and swings at a player who stands still; a whole fight to its result panel (Rematch, Find new opponent, Back to Menu), with the level following the result; Rematch starts the next fight at once against the same computer; Leave asks once more and then goes to the title |
+| C11 | e2e | A search left with Cancel, and one left with Esc, goes to the title and no fight begins in the 11.5 s after it |
+| C12 | e2e | Arenas, two pages in one friend arena: the host picks the garden on the title, the guest goes round the four with the button on the class select and stops at the walls; in the fight each page is drawn in its own arena, and the fight is one fight (same arena code, the checks of N12); nothing either page sent to the server names an arena, in any frame, the input frames and the pings included, and every frame is of a kind the protocol knows with exactly the fields of 9.4 (over a thousand frames are checked); the Training Arena is drawn as the Open Field, and the choice is back on the menu and after a reload |
+| C13 | e2e | The built file with no server to reach: the search shows no error, ends after this player's wait in a fight against the computer, and the fight is played to its result |
+| C14 | e2e | Human match late in the wait: the first page's search draws the longest wait (8 s); a second page presses Find match 5 s into it; both are in one arena, each names the other, neither is given the computer and no search still runs; after both pages' waits and graces have passed, both pages still show the same arena with both seats taken, a running fight and no result, and each opened the queue once |
+| C17 | e2e | The menus after the review: Tab, Enter and Space on the arena pictures and on the arena button pick and keep the focus, a mouse click gives it up, and a fight begins with nothing focused; the check of the chosen picture is not black and lies below the name line; an arena picture whose canvas was emptied and restored is drawn again; the invitation of a host with the longest name there is (16 letters W) ends before the arena button for all four arena names with only the name cut short, and an ordinary name is shown whole; with reduced motion the arena behind the title and the class select stands still, no hovered control moves, and the Training Arena still moves; without it the arena behind a menu moves |
+| C18 | server | Two whole pages, the real lobby and real arenas over a simulated network with its own delays (`tests/server/quick-match-race.test.js`): two players who search together meet in one arena; a player alone gets the computer and no arena is reserved; a match announced after one page stopped waiting (the arena took 2.09 s to open) leaves nobody alone: the second player sits, leaves at their own wait + grace and gets the computer too, and the arena is empty; an arena that opens inside the grace still gives a live fight; a player who leaves right after `matched` does not strand the other; an opponent who is matched while his page is in another tab keeps nobody waiting (the player gets the computer at their own cutoff, and he gets it when he comes back); a player who comes back in time to an opponent who waits for them gets the live fight although their own time is up; an opponent who sits and leaves again before any fight is reported, and the computer steps in at the cutoff |
+| C19 | e2e | A matched opponent who is not looking, in two real pages against the local server (a page's visibility is simulated; both pages have 100 ms of delay each way, because without delay the server's `start` is back before the page's next frame and a page that gives up too early would not be caught): both searches draw the shortest wait (5 s); the second page presses Find match and is hidden in the same instant; 3 s in, both sit in one arena, the one who looks has asked for the fight and the other has not, no fight has begun, the waiting page names its opponent and the hidden page's tab title calls its player back; the waiting page gives up its seat (one `leave`) and fights the computer 7 s after its own Find match (wait + grace); behind the hidden page nothing begins, however long ago its own search ran out; when it is shown again it gives up its seat and fights the computer within 1.5 s, with the countdown; each page opened the queue once. Then the opposite: the hidden page's search (5 s and its grace) runs out while a second player, whose search lasts 5 s longer, sits and waits for it; shown again 8.5 s after its own Find match it gets the live fight; after both searches have run out both pages still show the same arena with both seats taken, a running fight, no result and no search, and neither has sent `leave` |
+| C16 | e2e, touch | A phone alone in Quick Match against the local server: a tap picks an arena on the title (the pictures are about 53 × 31 CSS px there), also a tap on the name line above a picture, on the strip below it and in the gap beside it, while the Quick Match button above keeps its own bottom edge; the arena button of the class select can be hit over at least 40 CSS px of height; the queue; the computer steps in after this player's wait and the fight is drawn in the picked arena; the touch layer shows; one tap swings once and the stick walks; Leave by taps asks once more and goes to the title |
+| C15 | look | The four arenas in a fight, behind the two menus and as the small pictures of the picker; the queue screen; the fight against the computer (does it look like somebody playing, does anything jitter); the menus in motion and with reduced motion |
 
 ## 11. Verification and reporting
 
@@ -1760,6 +2005,26 @@ Before a phase is reported as done:
 | 66 | In that reading the first hit of a string is charged one swing of the class, the time the dummy lies broken is not counted, and a string ends after 3 s without a hit | Without the first rule a short string reads far too high (three Knight hits would read 33 instead of 22); without the second every broken dummy would drag the number down; the third lets a player start a fresh measurement by waiting |
 | 67 | The site's logo is a capybara holding the sword and the mace in a round badge, and it is served as `favicon.ico`, a 96 px PNG, an SVG and a home-screen icon; the page's own `data:` icon moved into a template | The owner asked for a logo on 25 Dec 2026 because a Google search showed none. Which of the three gaps kept the old icon out of the result cannot be told from outside, so all three are closed |
 | 68 | The proof of ownership for Google Search Console is answered by the Worker at `/google31e2bfc716e8017b.html`, from one line in `server/site.js`, and it is not marked `noindex` | The owner registered the site on 26 Dec 2026. Google names the address and the text and checks them again later, so the answer must stay. A file in `dist/` named `.html` would be one more page for the asset rules to get right; one line in the Worker is served exactly as written. Nothing links to the address, so it needs no index rule, and a rule might get in the way of the check |
+| 69 | In Quick Match a computer opponent steps in when no live player joins within the player's wait. It exists only there | The owner asked for it on 26 Dec 2026. It takes back "no PvAI Arena" (14 Dec 2026) for the empty queue alone |
+| 70 | The wait is drawn for every search between 5 and 8 s, and the page gives the queue 2 s more to answer: no search lasts longer than 10 s | The owner's "5 to 10 seconds" is a range. Drawing inside its lower part leaves the rest of it for the server's answer, so the upper end holds even on a bad connection |
+| 71 | The queue pairs players and says when nobody came (the page tells it the wait, and the lobby answers `noMatch` when it runs out); the page ends its own search, which is over when the fight with the live opponent begins and never later than wait + grace | The first version let the queue's `matched` end the search. The review of phase 11 found the race in it: two players paired in the last instant of one's wait, with an arena that took two seconds to open, and the one whose page had stopped waiting was already fighting the computer while the other sat alone in the arena for up to fifteen minutes. Now each page keeps its own clock until a fight begins and gives its seat up when it stops waiting, and the lobby does not pair a player whose wait ran out during a reservation. A seat taken does not end the search either: a matched player whose page is in another tab sits without asking for the fight, and would otherwise keep the other one waiting for as long as he stays away. The price: two players paired in the last instant of a wait may each get the computer. A page that names no wait (an older copy still open in a tab) keeps the old 180 s, so the protocol version does not change |
+| 72 | The fight against the computer runs in the browser on the shared simulation, and no arena is opened for it | The rules are the same by construction; it costs the server nothing; Quick Match works when the server cannot be reached, also from the file |
+| 73 | The computer is called "Computer", the queue screen announces it, and its fight shows no ping | It must never be taken for a live player: the rule that 8.3 always had, kept in spirit |
+| 74 | Five levels; the first opponent plays at level 2; one level up after the player wins, one down after a loss; kept while the page is open, not stored, not shown | A newcomer can win and a strong player soon meets a strong opponent. Levels 1 and 2 lose most fights to plain nonstop attacking, on purpose; the upper levels do not |
+| 75 | The computer sees only what is on the screen, one reaction time late, its own fighter included, and acts only through input frames | "Fair": it cannot do anything a player cannot, and it can be baited, outrun and hit. The first version read its own fighter fresh and so learned of a hit within a tick, where a player needs a reaction time (review of phase 11). It now works out where it stands from where it stood one reaction time ago and what it has pressed since, and reckons with a swing it saw begin. That cost it strength at first (level 5 lost four fights in ten to nonstop attacking); its decisions were then rewritten for late knowledge, not the rule loosened. The tests of C3 hold it to the rule |
+| 76 | An arena is a look only: chosen on the player's own device, kept there, never sent to the server | The owner: each player sees the arena they picked, and multiplayer is not affected |
+| 77 | The four arenas are the Open Field Arena, the Golden Gate Bridge Arena, the Shahzadeh Mahan Garden Arena and the Xi'an Walled City Arena, in this order; the Open Field is the default | The owner's names and order of 26 Dec 2026. "Walled" is how the owner wrote it first; the later dictation had "Wall" |
+| 78 | The Training Arena is always drawn as the Open Field | The owner: "Training Arena is already perfect; leave it as it is" |
+| 79 | The arena is picked on the title (four pictures) and can be changed on the class select (one button) | An invited friend lands on the class select and never sees the title |
+| 80 | The island and the water ring have the same size and place in every arena; the surroundings, the water's colour and the island's floor carry the place. No animals, people or lettering in them | No arena changes what a player has to read to fight, and 7.1 holds everywhere |
+| 81 | The menus move (7.10): only `transform` and `opacity`, nothing in the Training Arena or in a fight, everything still under reduced motion | The owner asked for a livelier look; the fight itself was not to change |
+| 82 | The game page as Brotli may weigh up to 150,000 bytes (110,000 until phase 11) | Three arenas drawn in code and the computer opponent add about 40,000 bytes. The limit exists to catch a page sent uncompressed or one that grows without anybody noticing, and 150,000 still does |
+| 83 | The queue's "Try again" screen is gone | With the computer nobody is told any more that nobody is there |
+| 84 | A player stays in the queue's line until the look that finds their wait over, up to a quarter second after it, and is paired until then | A live player comes first. The page's grace of 2 s covers the quarter second many times over |
+| 85 | The arena button of the class select shows a picture, the name on up to two lines and an arrow, without a label, and the invitation banner cuts only the host's name | With a label the longest arena name met the heading, and a host name of 14 letters or more met the button (review). The name is what the button is for; the banner must still say who invites |
+| 86 | On a phone the arena pictures and the arena button keep their size and get a larger invisible area for the finger | The title has no room for larger pictures at 874 × 402 without moving the three mode buttons, which were laid out for thumbs in phase 5 |
+| 87 | With reduced motion the arena behind the menus is drawn at one moment; a fight and the Training Arena still move | A player who asked for less motion gets still menus. The water of a fight is part of what the player reads (a fallen fighter floats in it), and the Training Arena was to stay as it is |
+| 88 | A control pressed from the keyboard keeps the focus; one clicked with the mouse gives it up | Every button gave the focus up since phase 2, so that Space, the swing, never presses a button in a fight. That made the arena controls unusable from the keyboard: the focus was gone after one press (review). A fight screen now clears the focus when it opens, which is what the old rule was for |
 
 **Notes carried to phase 3 and phase 4** (found by the phase 2 reviews; none can be reached in phase 2):
 
@@ -1777,3 +2042,4 @@ Before a phase is reported as done:
 4. **Page views and the plan:** since phase 7 every page view passes through the Worker (for the headers and redirects of 9.7) and counts as a Worker request, about three requests a visit (the Paid plan includes 10 million a month). A flood of requests from one address would be billed and, at the account's spending limit for Workers, would stop the site until the next billing period, because the Worker's own limits (9.7) act after a request is counted. A rate limiting rule of the Cloudflare zone (every plan includes one) stops such a flood before the Worker; it is a setting in the owner's account and was not made.
 5. **Embedding:** should other sites (games portals) be allowed to show the game in a frame? Today none can (decision 47).
 6. **Armor calls (decisions 58 to 61):** that a hit larger than the armor left goes through to health with the rest, that the time limit counts armor by share, that the dummy's toggle became 0 or 25 and mends the armor when pressed again, and that the Knight's look does not change when its armor is gone were decided without asking; each is one rule to change. The "How to play" link was put in the top-left corner of the title screen; it was taken out of the game on 25 Dec 2026 (decision 64).
+7. **Phase 11 calls (decisions 70 to 83):** the wait of 5 to 8 s with 2 s of grace; that a lost connection to the queue also brings the computer; the starting level 2 and the ladder; that the two lowest levels lose to plain attacking; the spelling "Xi'an Walled City Arena"; that the Training Arena always shows the Open Field; the button on the class select; the page's weight (about 139,000 bytes compressed, 99,000 before). Phase 11 is built and tested but not deployed: the owner asked to see the report first.

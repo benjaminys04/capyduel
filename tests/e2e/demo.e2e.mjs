@@ -256,6 +256,31 @@ const results = [];
 const allGames = [];
 let chrome = null;
 
+// Chrome draws 30 frames a second, not 60, on a laptop that runs on a low battery, and a check that counts frames
+// or reads every tick cannot pass then. A failed test measures a blank page and says so.
+async function slowFrames() {
+  let context;
+  try {
+    context = await chrome.newContext();
+    const page = await context.newPage();
+    const fps = await page.evaluate(() => new Promise((done) => {
+      let frames = 0;
+      const began = performance.now();
+      const count = (time) => {
+        frames += 1;
+        if (time - began >= 500) done(frames / ((time - began) / 1000));
+        else requestAnimationFrame(count);
+      };
+      requestAnimationFrame(count);
+    }));
+    return fps < 50 ? ` [this browser draws ${Math.round(fps)} frames a second, not 60, as Chrome does on a laptop on a low battery: checks that count frames or read every tick cannot pass, run it again on mains power]` : '';
+  } catch {
+    return '';
+  } finally {
+    await context?.close().catch(() => {});
+  }
+}
+
 async function test(id, title, fn) {
   if (only && !only.has(id)) return;
   const started = Date.now();
@@ -273,6 +298,7 @@ async function test(id, title, fn) {
   } catch (err) {
     entry.status = 'FAIL';
     entry.error = err instanceof Failure ? err.message : err && err.stack ? err.stack.split('\n').slice(0, 4).join(' | ') : String(err);
+    entry.error += await slowFrames();
     for (const game of games) {
       await game.releaseAll().catch(() => {});
       await game.shot(`FAIL-${id}`).catch(() => {});

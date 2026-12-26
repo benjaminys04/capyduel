@@ -1,6 +1,6 @@
 import { CONFIG } from '../config.js';
 import { STYLE } from '../render/style.js';
-import { drawArenaBase, drawArenaWater, drawArenaShore } from '../render/arena.js';
+import { SCENES, sceneOf, EDGE_FADE } from '../render/scenes.js';
 import { drawFighterShadow, drawFighter, FIGHTER_METRICS } from '../render/capybara.js';
 import { drawDummyShadow, drawDummy, DUMMY_METRICS } from '../render/dummy.js';
 import { taggedBar } from './fx.js';
@@ -124,8 +124,19 @@ function drawTags(ctx, items, tags) {
   ctx.restore();
 }
 
+// The four strips along the rim of the stage where a scene's picture fades into its edge colour, so the picture
+// meets the page without a hard line: [gradient from x, y, to x, y, strip x, y, width, height].
+const RIM = [
+  [view.left, 0, view.left + EDGE_FADE, 0, view.left, view.top, EDGE_FADE, STAGE.height],
+  [view.right, 0, view.right - EDGE_FADE, 0, view.right - EDGE_FADE, view.top, EDGE_FADE, STAGE.height],
+  [0, view.top, 0, view.top + EDGE_FADE, view.left, view.top, STAGE.width, EDGE_FADE],
+  [0, view.bottom, 0, view.bottom - EDGE_FADE, view.left, view.bottom - EDGE_FADE, STAGE.width, EDGE_FADE],
+];
+
 export function createRenderer(stage, canvas) {
   const tags = [];
+  let scene = SCENES[0];
+  let fades = null; // the gradients of the rim, made once for a scene
   const ctx = canvas.getContext('2d', { alpha: false });
   const base = document.createElement('canvas');
   const shore = document.createElement('canvas');
@@ -139,9 +150,10 @@ export function createRenderer(stage, canvas) {
   }
 
   function cache() {
+    fades = null;
     sizeLayer(base, canvas.width);
     stage.applyWorldTransform(baseCtx);
-    drawArenaBase(baseCtx, arena, view);
+    scene.base(baseCtx, arena, view);
 
     // Crop both margins at whole backing pixels, keeping the game canvas's grid.
     shoreX = Math.floor(canvas.width * (STAGE.width - STAGE.height) / (2 * STAGE.width));
@@ -150,7 +162,7 @@ export function createRenderer(stage, canvas) {
     shoreCtx.clearRect(0, 0, shore.width, shore.height);
     shoreCtx.setTransform(canvas.width / STAGE.width, 0, 0, canvas.height / STAGE.height,
       shore.width / 2, shore.height / 2);
-    drawArenaShore(shoreCtx, arena);
+    scene.shore(shoreCtx, arena);
   }
   cache();
   for (const layer of [canvas, base, shore]) layer.addEventListener('contextrestored', cache);
@@ -165,17 +177,30 @@ export function createRenderer(stage, canvas) {
     const dy = shake ? Math.round(shake.y * canvas.height / STAGE.height) : 0;
     ctx.resetTransform();
     if (dx || dy) {
-      ctx.fillStyle = STYLE.palette.arena.meadow;
+      ctx.fillStyle = scene.edge;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
     ctx.drawImage(base, dx, dy);
     stage.applyWorldTransform(ctx);
     if (shake) ctx.translate(dx * STAGE.width / canvas.width, dy * STAGE.height / canvas.height);
-    drawArenaWater(ctx, arena, time);
+    scene.water(ctx, arena, time);
     ctx.save();
     ctx.resetTransform();
     ctx.drawImage(shore, shoreX + dx, dy);
     ctx.restore();
+    if (scene.life) {
+      scene.life(ctx, arena, time, view);
+      fades ??= RIM.map(([x0, y0, x1, y1]) => {
+        const fade = ctx.createLinearGradient(x0, y0, x1, y1);
+        fade.addColorStop(0, scene.edge);
+        fade.addColorStop(1, scene.edge + '00');
+        return fade;
+      });
+      for (const [i, strip] of RIM.entries()) {
+        ctx.fillStyle = fades[i];
+        ctx.fillRect(strip[4], strip[5], strip[6], strip[7]);
+      }
+    }
 
     for (const item of items) drawBody(ctx, item, true);
     effects?.ground(ctx, items, alpha);
@@ -187,5 +212,15 @@ export function createRenderer(stage, canvas) {
     effects?.foreground(ctx, alpha);
   }
 
-  return { draw, tags };
+  // Changes the look of the arena (SPEC 7.9). Returns the scene now shown.
+  function setScene(id) {
+    const next = sceneOf(id);
+    if (next !== scene) {
+      scene = next;
+      cache();
+    }
+    return scene;
+  }
+
+  return { draw, tags, setScene, get scene() { return scene; } };
 }

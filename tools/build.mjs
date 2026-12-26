@@ -74,7 +74,7 @@ export function findExternalReferences(html) {
 export async function buildPage({
   entry = 'src/client/main.js',
   template = 'src/client/index.template.html',
-  css = ['src/client/ui.css', 'src/client/touch.css'], // one file or a list; a file that does not exist adds nothing
+  css = ['src/client/ui.css', 'src/client/lively.css', 'src/client/touch.css'], // one file or a list; a file that does not exist adds nothing
   out = 'capy-duel-demo.html',
   title = gameTitle,
   siteDir = null,

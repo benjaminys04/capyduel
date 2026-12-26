@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// End-to-end playtest of the touch controls (SPEC.md 10.6, tests M1 to M10 and M12 to M14).
+// End-to-end playtest of the touch controls (SPEC.md 10.6, tests M1 to M10 and M12 to M14, and 10.12, test C16).
 // An emulated phone plays the built page. Its fingers are real touch input, sent through Chrome's own input pipeline
 // (several fingers at once, each put down, moved and lifted on its own), so the browser's made-up mouse events and
 // clicks behave as on a device. The DOM is read through data-testid, the game through window.__capy.
@@ -461,9 +461,46 @@ class Device {
 
 // ---------------------------------------------------------------------------------------------------------------
 const results = [];
+// A laptop that goes to sleep in the middle of a test stops the pages, the server and this script alike, and what
+// the test finds afterwards is not the game's doing. A timer that should fire twice a second notices the gap, and a
+// test that failed across one says so.
+let stood = 0;
+let beat = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  if (now - beat > 3000) stood += now - beat;
+  beat = now;
+}, 500).unref();
+
+// Chrome draws 30 frames a second, not 60, on a laptop that runs on a low battery, and a check that counts frames
+// or reads every tick cannot pass then. A failed test measures a blank page and says so.
+async function slowFrames() {
+  let context;
+  try {
+    context = await chrome.newContext();
+    const page = await context.newPage();
+    const fps = await page.evaluate(() => new Promise((done) => {
+      let frames = 0;
+      const began = performance.now();
+      const count = (time) => {
+        frames += 1;
+        if (time - began >= 500) done(frames / ((time - began) / 1000));
+        else requestAnimationFrame(count);
+      };
+      requestAnimationFrame(count);
+    }));
+    return fps < 50 ? ` [this browser draws ${Math.round(fps)} frames a second, not 60, as Chrome does on a laptop on a low battery: checks that count frames or read every tick cannot pass, run it again on mains power]` : '';
+  } catch {
+    return '';
+  } finally {
+    await context?.close().catch(() => {});
+  }
+}
+
 async function test(id, title, fn) {
   if (only && !only.has(id)) return;
   const started = Date.now();
+  const stoodBefore = stood;
   const entry = { id, title, status: 'pass', notes: [], error: null };
   const note = (text) => entry.notes.push(text);
   const devices = [];
@@ -476,6 +513,8 @@ async function test(id, title, fn) {
   } catch (err) {
     entry.status = 'FAIL';
     entry.error = err instanceof Failure ? err.message : err && err.stack ? err.stack.split('\n').slice(0, 4).join(' | ') : String(err);
+    if (stood > stoodBefore) entry.error += ` [this machine stood still for ${Math.round((stood - stoodBefore) / 1000)} s during the test, most likely asleep: run it again]`;
+    entry.error += await slowFrames();
     for (const d of devices) await d.shot(`FAIL-${id}-${d.label}`);
   }
   for (const d of devices) {
@@ -1939,6 +1978,90 @@ if (!offline) {
 
     expect(failures.length === 0, failures.join(' || '));
     note(`"visible" before the upright size: no countdown for 1.5 s, the guest read "${notice}", and it started once the size check saw the phone sideways; sideways size between "visible" and the first frame: the countdown started`);
+  });
+}
+
+if (!offline && !live) {
+  // Only against the local server: a search on the live site could meet a real player.
+  await test('C16', `A phone alone in Quick Match on ${base}: an arena picked by tap, the computer steps in, the thumbs play it`, async ({ note, track }) => {
+    const [p] = track(await Device.open(chrome, 'P', `${base}/`));
+    // The arena pictures are small on a phone: a tap must still pick one.
+    const picture = await p.box('arena-walls');
+    await p.tap('arena-walls');
+    await p.frames(2);
+    const picked = await p.page.evaluate(() => [window.__capy.scene(), document.querySelector('[data-testid="arena-walls"]').getAttribute('aria-pressed'), document.querySelector('[data-testid="arena-name"]').textContent]);
+    expect(picked[0] === 'walls' && picked[1] === 'true' && picked[2] === "Xi'an Walled City Arena", `after a tap on the fourth arena picture: ${picked.join(', ')}`);
+    await p.shot('30-phone-title-walls');
+    // A finger gets more room than the picture: the name line above it, the strip below it and half of each gap.
+    const third = await p.box('arena-garden');
+    const owner = (x, y) => p.page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.closest('button')?.getAttribute('data-testid') ?? null, [x, y]);
+    const room = { above: await owner(third.cx, third.y - 12), below: await owner(third.cx, third.y + third.height + 4), gap: await owner(third.x + third.width + 1.5, third.cy) };
+    expect(room.above === 'arena-garden' && room.below === 'arena-garden' && ['arena-garden', 'arena-walls'].includes(room.gap), `around the third picture a finger hits ${JSON.stringify(room)}`);
+    const mode = await p.box('btn-mode-quick');
+    expect((await owner(mode.cx, mode.y + mode.height - 3)) === 'btn-mode-quick', 'the room above the pictures takes the bottom edge of the Quick Match button');
+    await p.tapAt(third.cx, third.y - 12);
+    await p.frames(2);
+    expect((await p.page.evaluate(() => window.__capy.scene())) === 'garden', 'a tap on the name line above the third picture does not pick the garden');
+    await p.tap('arena-walls');
+    await p.frames(2);
+    // Class select: the arena button can be hit over more height than it shows.
+    await p.tap('btn-mode-quick');
+    await p.expectScreen('classSelect');
+    const button = await p.box('arena-switch');
+    const reach = await p.page.evaluate(([x, top, bottom]) => {
+      const mine = (y) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('data-testid') === 'arena-switch';
+      let from = top;
+      let to = bottom;
+      while (mine(from - 1)) from--;
+      while (mine(to + 1)) to++;
+      return to - from;
+    }, [button.cx, button.y, button.y + button.height]);
+    expect(reach >= 40, `the arena button can be hit over ${reach.toFixed(0)} CSS px of height (it shows ${button.height.toFixed(0)})`);
+    expect((await p.text('arena-switch-name')) === "Xi'an Walled City Arena", `the arena button reads "${await p.text('arena-switch-name')}"`);
+    await p.shot('30b-phone-class-select-walls');
+    await p.pickAndStart({ classId: 'knight', name: 'Thumb' });
+    const queued = Date.now();
+    await p.expectScreen('queue');
+    const asked = (await p.net()).wait;
+    await p.shot('31-phone-queue');
+    const { wait, grace, name } = CONFIG.computer;
+    await p.page.waitForFunction(() => window.__capy.screen() === 'duel', null, { timeout: (wait.max + grace + 8) * 1000 }).catch(() => {});
+    const waited = (Date.now() - queued) / 1000;
+    await p.expectScreen('duel');
+    const net = await p.net();
+    expect(net.computer === true && net.seats[1].name === name && net.seats[0].name === 'Thumb', `net ${JSON.stringify(net).slice(0, 200)}`);
+    expect(waited >= asked - 0.6 && waited <= asked + grace + 1.5, `the fight began after ${waited.toFixed(1)} s; this player's wait was ${asked.toFixed(1)} s`);
+    expect((await p.page.evaluate(() => window.__capy.scene())) === 'walls', 'the computer fight is not drawn in the picked arena');
+    await p.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
+    await sleep(TOUCH.tapGuard * 1000 + 150);
+    const layer = await p.touch();
+    expect(layer.mode === 'touch' && layer.visible && !layer.rotate && layer.swing.x !== null && layer.roll.x !== null, `the touch layer in a computer fight: ${JSON.stringify(layer).slice(0, 200)}`);
+    await p.shot('32-phone-computer-fight');
+    // One tap, one swing; the stick walks.
+    const before = await p.me();
+    await p.tapAt(layer.swing.x, layer.swing.y);
+    await p.page.waitForFunction((count) => window.__capy.state().result || window.__capy.state().fighters[0].swing.count > count, before.count, { timeout: 3000 }).catch(() => {});
+    const swung = await p.me();
+    expect(swung.count === before.count + 1 || (await p.state()).result, `a tap on the swing button: swing count ${before.count} -> ${swung.count}`);
+    const from = await p.me();
+    await p.fingerDown(1, 150, 250);
+    await p.fingerMove(1, 150, 190);
+    await p.waitTicks(20);
+    const to = await p.me();
+    await p.fingerUp(1);
+    expect(Math.hypot(to.x - from.x, to.y - from.y) > 20 || (await p.state()).result, `the stick moved the fighter ${Math.hypot(to.x - from.x, to.y - from.y).toFixed(0)} wu in 20 ticks`);
+    // Leave by taps: it asks once more, then goes to the title.
+    if (!(await p.state()).result) {
+      await p.tap('btn-leave');
+      await p.page.waitForFunction(() => document.querySelector('[data-testid="btn-leave"]').textContent.trim() !== 'Leave', null, { timeout: 2000 }).catch(() => {});
+      expect((await p.text('btn-leave')) === 'Leave and forfeit?', `the Leave button reads "${await p.text('btn-leave')}" after one tap`);
+      await p.tap('btn-leave');
+    } else {
+      await p.waitVisible('btn-back-to-menu', 5000);
+      await p.tap('btn-back-to-menu');
+    }
+    await p.expectScreen('title');
+    note(`the fourth arena picture is ${Math.round(picture.width)} x ${Math.round(picture.height)} CSS px on this phone and a tap picks it; searched ${waited.toFixed(1)} s (wait ${asked.toFixed(1)} s), then "${name}" as a ${net.seats[1].classId}; a tap swung once and the stick walked ${Math.hypot(to.x - from.x, to.y - from.y).toFixed(0)} wu`);
   });
 }
 

@@ -77,7 +77,11 @@ export function createLobby({ config = CONFIG, send, close, openRoom }) {
     }
     const present = [first, second].filter(player => connections.get(player.id) === player);
     if (code && present.length === 1) {
-      waiting.add(present[0]);
+      const [survivor] = present;
+      // The other player left while the arena was being opened. A survivor whose wait ran out meanwhile is told so
+      // at once: a new pairing this late could reach a page that has already stopped waiting (SPEC 9.5).
+      if (timedOut(clock, survivor.queuedAt, survivor.wait * 1000)) return reject(survivor.id, 'noMatch');
+      waiting.add(survivor);
       return match();
     }
     for (const { id } of present) {
@@ -133,6 +137,8 @@ export function createLobby({ config = CONFIG, send, close, openRoom }) {
       return;
     }
     if (msg.t !== 'queue') return reject(id, 'badMessage');
+    // A player may ask for a shorter wait than the queue's own (the page then fights the computer, SPEC 8.4).
+    connection.wait = Math.min(config.net.queueTimeout, msg.wait ?? Infinity);
     connection.queuedAt = now;
     connection.order = queueOrder++;
     waiting.add(connection);
@@ -145,7 +151,8 @@ export function createLobby({ config = CONFIG, send, close, openRoom }) {
     for (const [id, connection] of connections) {
       if (connection.queuedAt === undefined) {
         if (timedOut(now, connection.connectedAt, config.net.idleTimeout * 1000)) reject(id, 'badMessage');
-      } else if (waiting.has(connection) && timedOut(now, connection.queuedAt, config.net.queueTimeout * 1000)) {
+      } else if (waiting.has(connection) && timedOut(now, connection.queuedAt, connection.wait * 1000)) {
+        // Only a player who is still waiting: one whose arena is being opened gets its match.
         reject(id, 'noMatch');
       }
     }

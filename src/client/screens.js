@@ -3,6 +3,8 @@
 import { cleanName } from '../net/protocol.js';
 import { CONFIG } from '../config.js';
 import { drawFighter, demoPose, FIGHTER_METRICS } from '../render/capybara.js';
+import { SCENES, sceneOf, drawScenePicture } from '../render/scenes.js';
+import { STAGE } from './stage.js';
 
 const ANIMS = ['idle', 'walk', 'swing', 'hit', 'defeat', 'roll'];
 const DASH = '–';
@@ -59,10 +61,12 @@ const weaponIconName = (cls) => WEAPON_ICONS[cls.weapon.toLowerCase()] || 'sword
 const key = (label) => el('kbd', { class: 'key', text: label });
 
 // Every button gives up focus after a click, so Space never presses it again during play (SPEC 6.4).
-function button(attrs, children, onClick) {
+// `stay` is for a menu button that is pressed again and again (the arenas): pressed from the keyboard it keeps
+// the focus, so Enter or Space goes on to the next arena and a screen reader hears the new name.
+function button(attrs, children, onClick, { stay = false } = {}) {
   const node = el('button', { type: 'button', ...attrs }, children);
   node.addEventListener('click', (event) => {
-    node.blur();
+    if (!stay || event.detail) node.blur(); // detail is 0 for a click made with the keyboard
     onClick(event);
   });
   return node;
@@ -100,12 +104,110 @@ function fitPreviewToBox(preview) {
   preview.canvas.parentNode.style.setProperty('--ground', `${y}px`);
 }
 
+// ---- arena pictures: every scene is drawn once into a small canvas, one a frame so a menu never stalls, and
+// then copied wherever it is shown (SPEC 7.9)
+
+const PICTURE = { width: 95, height: 56 }; // CSS px
+const STAGE_VIEW = { left: -STAGE.width / 2, top: -STAGE.height / 2, right: STAGE.width / 2, bottom: STAGE.height / 2 };
+
+function createPictures() {
+  const made = new Map(); // scene id -> its finished picture
+  const waiting = []; // [scene, canvas]: canvases that show a scene as soon as its picture is made
+
+  function make(scene) {
+    const canvas = el('canvas', { width: PICTURE.width * SHARP, height: PICTURE.height * SHARP });
+    drawScenePicture(canvas.getContext('2d'), scene, canvas.width, canvas.height, CONFIG.arena, STAGE_VIEW);
+    made.set(scene.id, canvas);
+    return canvas;
+  }
+
+  // A browser may take a canvas's memory back (a phone that was locked, a graphics restart) and hand it back
+  // empty. A canvas that comes back is drawn again, from pictures made anew: the kept ones may be empty too.
+  function frame() {
+    const canvas = el('canvas', { class: 'arena-picture', width: PICTURE.width * SHARP, height: PICTURE.height * SHARP });
+    let shown = null;
+    function set(next) {
+      shown = next;
+      waiting.push([next, canvas]);
+    }
+    canvas.addEventListener('contextrestored', () => {
+      made.clear();
+      if (shown) set(shown);
+    });
+    return { canvas, set };
+  }
+
+  // Called every frame while a menu is open: finishes one waiting canvas.
+  function step() {
+    const next = waiting.shift();
+    if (!next) return;
+    const [scene, canvas] = next;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(made.get(scene.id) ?? make(scene), 0, 0);
+  }
+
+  return { frame, step };
+}
+
+// The four arenas of the title screen: a picture of each, and the name of the chosen one.
+function arenaPicker(call, pictures) {
+  const name = el('span', { class: 'arena-name', testid: 'arena-name' });
+  const place = el('span', { class: 'arena-place', testid: 'arena-place' });
+  const picks = {};
+  for (const scene of SCENES) {
+    const picture = pictures.frame();
+    picture.set(scene);
+    picks[scene.id] = button({ class: 'arena-pick', testid: `arena-${scene.id}`, 'aria-pressed': 'false',
+      'aria-label': `${scene.name}, ${scene.place}`, title: scene.name },
+    [picture.canvas, el('span', { class: 'arena-check' }, icon('check'))], () => call('onArena', scene.id), { stay: true });
+  }
+  const node = el('div', { class: 'arenas', testid: 'arena-picker' }, [
+    el('div', { class: 'arena-head' }, [name, place]),
+    el('div', { class: 'arena-row', role: 'group', 'aria-label': 'Arena' }, Object.values(picks)),
+  ]);
+  function set(id) {
+    const chosen = sceneOf(id);
+    setText(name, chosen.name);
+    setText(place, chosen.place);
+    for (const [key, pick] of Object.entries(picks)) pick.setAttribute('aria-pressed', String(key === chosen.id));
+  }
+  return { node, set };
+}
+
+// The arena on the class select screen, where an invited friend arrives: one button that goes to the next arena.
+function arenaSwitch(call, pictures) {
+  const picture = pictures.frame();
+  const name = el('span', { class: 'arena-switch-name', testid: 'arena-switch-name' });
+  let chosen = null;
+  // The name takes two lines, so the button stays clear of the heading and of an invitation beside it.
+  const node = button({ class: 'btn arena-switch', testid: 'arena-switch', title: 'Your arena. Press for the next one' }, [
+    picture.canvas,
+    name,
+    el('span', { class: 'arena-switch-go' }, icon('play')),
+  ], () => call('onArena', SCENES[(SCENES.indexOf(chosen) + 1) % SCENES.length].id), { stay: true });
+  function set(id) {
+    const next = sceneOf(id);
+    if (next === chosen) return;
+    chosen = next;
+    setText(name, chosen.name);
+    node.setAttribute('aria-label', `Your arena: ${chosen.name}. Change the arena`);
+    picture.set(chosen);
+  }
+  return { node, set };
+}
+
 // ---- title
 
 function wordmark() {
   const letter = ([char, tilt, drop], index) => {
     const node = el('span', { class: char === ' ' ? 'wm-gap' : index < 4 ? 'wm-letter' : 'wm-letter wm-word-2', text: char });
-    if (char !== ' ') node.style.transform = `translateY(${drop}px) rotate(${tilt}deg)`;
+    if (char !== ' ') {
+      node.style.setProperty('--tilt', `${tilt}deg`);
+      node.style.setProperty('--drop', `${drop}px`);
+      node.style.setProperty('--i', String(index));
+      node.style.transform = `translateY(${drop}px) rotate(${tilt}deg)`;
+    }
     return node;
   };
   const layer = (name) => el('span', { class: `wm-layer wm-${name}`, 'aria-hidden': 'true' }, WORDMARK.map(letter));
@@ -114,12 +216,28 @@ function wordmark() {
 }
 
 // A capybara on its little grass base. The canvas is sized from the art's bounds around the ground point.
-function titleFighter(cls, facing, timeOffset) {
+function titleFighter(cls, facing, timeOffset, actionAt) {
   const half = Math.max(-BOUNDS.left, BOUNDS.right); // the mirrored drawing has to fit too
   const width = 2 * half * TITLE_SCALE;
   const height = (BOUNDS.bottom - BOUNDS.top) * TITLE_SCALE;
   const aim = facing === 1 ? -0.45 : -Math.PI + 0.45;
-  const preview = createPreview(cls.id, (time) => demoPose('idle', time + timeOffset, { facing, aim }, cls.id));
+  const reducedMotion = typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
+  const pose = (time) => {
+    const idleTime = time + timeOffset;
+    const act = !reducedMotion?.matches && actionAt ? actionAt(time) : null;
+    if (!act) return demoPose('idle', idleTime, { facing, aim }, cls.id);
+    const base = { facing, aim, time: idleTime };
+    if (act.anim === 'swing') return demoPose('swing', act.elapsed, base, cls.id);
+    if (act.anim === 'roll') return demoPose('roll', act.elapsed + 0.55, base, cls.id);
+    if (act.anim === 'walk') {
+      const move = Math.max(0, Math.min(1, act.elapsed / 0.12, (act.duration - act.elapsed) / 0.15));
+      return demoPose('walk', act.elapsed, { ...base, move }, cls.id);
+    }
+    return demoPose('idle', idleTime, { facing, aim }, cls.id);
+  };
+  const preview = createPreview(cls.id, pose);
   placePreview(preview, width, height, TITLE_SCALE, width / 2, -BOUNDS.top * TITLE_SCALE);
   Object.assign(preview.canvas.style, { width: `${width}px`, height: `${height}px`, left: `${-width / 2}px`, top: `${BOUNDS.top * TITLE_SCALE}px` });
   const node = el('div', { class: `title-fighter title-fighter-${facing === 1 ? 'left' : 'right'}` }, [
@@ -130,9 +248,47 @@ function titleFighter(cls, facing, timeOffset) {
   return { node, preview };
 }
 
-function buildTitle(call) {
+function buildTitle(call, pictures) {
+  const arenas = arenaPicker(call, pictures);
   const [first, second] = Object.values(CONFIG.classes);
-  const fighters = [titleFighter(first, 1, 0), titleFighter(second, -1, 1.3)];
+  // Deterministic non-overlapping showcase schedule: varied quiet gaps and irregular turns so the two
+  // capybaras never act together and never feel like a metronome.
+  const actLength = (cls, anim) => {
+    const kit = CONFIG.kits[cls.id];
+    if (anim === 'swing') return Math.max(kit.swing.cooldown, kit.swing.windup + kit.swing.active);
+    if (anim === 'roll') return kit.roll.time;
+    return 0.85;
+  };
+  const beats = [
+    [0, 'swing', 2.7], [1, 'walk', 3.4], [0, 'roll', 2.4], [1, 'swing', 3.9], [0, 'walk', 2.9],
+    [1, 'roll', 4.2], [1, 'swing', 2.6], [0, 'swing', 3.6], [0, 'walk', 2.5], [1, 'walk', 3.1],
+  ];
+  let cursor = 1.8;
+  const schedule = beats.map(([who, anim, rest]) => {
+    const duration = actLength(who === 0 ? first : second, anim);
+    const entry = { who, anim, start: cursor, duration };
+    cursor += duration + rest;
+    return entry;
+  });
+  const cycle = cursor;
+  const actionFor = (who) => (time) => {
+    if (!Number.isFinite(time) || time < 0) return null;
+    const t = time % cycle;
+    for (const act of schedule) {
+      if (t >= act.start && t < act.start + act.duration) {
+        return act.who === who ? { anim: act.anim, elapsed: t - act.start, duration: act.duration } : null;
+      }
+    }
+    return null;
+  };
+  const fighters = [titleFighter(first, 1, 0, actionFor(0)), titleFighter(second, -1, 1.3, actionFor(1))];
+  const drift = el('div', { class: 'title-drift', 'aria-hidden': 'true' }, [
+    el('span', { class: 'drift-item drift-petal drift-1' }),
+    el('span', { class: 'drift-item drift-sparkle drift-2' }, icon('sparkle')),
+    el('span', { class: 'drift-item drift-petal drift-3' }),
+    el('span', { class: 'drift-item drift-petal drift-4' }),
+    el('span', { class: 'drift-item drift-sparkle drift-5' }, icon('sparkle')),
+  ]);
   const modeList = el('div', { class: 'modes' });
   let listed = '';
 
@@ -151,14 +307,16 @@ function buildTitle(call) {
   }
 
   const node = el('section', { class: 'screen screen-title', testid: 'screen-title', hidden: '' }, [
+    drift,
     ...fighters.map((fighter) => fighter.node),
     el('div', { class: 'title-main' }, [
       wordmark(),
       el('p', { class: 'tagline' }, el('span', { text: 'A free 1v1 capybara fight in your browser' })),
       modeList,
+      arenas.node,
     ]),
   ]);
-  return { node, setModes, previews: fighters.map((fighter) => fighter.preview) };
+  return { node, setModes, setArena: arenas.set, previews: fighters.map((fighter) => fighter.preview) };
 }
 
 // ---- class select
@@ -245,7 +403,8 @@ function classCard(cls, clock, onPick) {
   return { node, pick, preview };
 }
 
-function buildClassSelect(call, clock) {
+function buildClassSelect(call, clock, pictures) {
+  const arena = arenaSwitch(call, pictures);
   let selected = Object.keys(CONFIG.classes)[0];
   const cards = {};
   function select(classId) {
@@ -287,15 +446,21 @@ function buildClassSelect(call, clock) {
   const banner = el('div', { class: 'invite-banner', testid: 'invite-banner', 'aria-live': 'polite' });
   const startLabel = el('span');
   const opensNew = () => ['closed', 'full'].includes(banner.dataset.status);
+  // The host's name is the only part that is ever cut short, with an ellipsis, when the line would not fit.
+  const bannerHost = el('span', { class: 'invite-host' });
+  const bannerRest = el('span', { class: 'invite-rest' });
+  banner.append(bannerHost, bannerRest);
   function setBanner(status, host) {
-    const messages = { checking: 'Checking your invitation…', open: `${host} invites you to a duel`,
+    const messages = { checking: 'Checking your invitation…', open: ' invites you to a duel',
       full: 'This arena is full.', closed: 'This arena has closed.' };
     banner.dataset.status = status;
-    setText(banner, messages[status]);
+    setText(bannerHost, status === 'open' ? host : '');
+    setText(bannerRest, messages[status]);
     setText(startLabel, opensNew() ? 'Open arena' : 'Enter arena');
   }
   const node = el('section', { class: 'screen screen-select', testid: 'screen-class-select', hidden: '' }, [
     heading,
+    arena.node,
     el('div', { class: 'cards' }, Object.values(cards).map((card) => card.node)),
     el('p', { class: 'rule' }, el('span', { class: 'rule-line' }, [
       el('span', { class: 'rule-part', text: 'Damage dealt' }),
@@ -324,7 +489,7 @@ function buildClassSelect(call, clock) {
     select(classId || selected);
     for (const preview of previews) if (!preview.scale) fitPreviewToBox(preview);
   }
-  return { node, open, previews, setBanner, banner };
+  return { node, open, previews, setBanner, banner, setArena: arena.set };
 }
 
 // ---- training HUD
@@ -605,11 +770,14 @@ function buildResult(call) {
 function buildOnline(call) {
   const back = action(call, 'btn-back-to-menu', 'Back to Menu', 'onMenu');
   const cancel = action(call, 'btn-cancel-queue', 'Cancel', 'onMenu');
-  const retry = action(call, 'btn-queue-retry', 'Try again', 'onQueue', true);
-  const queueStatus = el('div', { testid: 'queue-status', 'aria-live': 'polite' });
-  const queueActions = el('div', { class: 'online-row' }, [cancel, retry]);
+  const queueStatus = el('div', { testid: 'queue-status', 'aria-live': 'polite', text: 'Looking for another player…' });
+  // What happens when nobody comes (SPEC 8.4): said before it happens, so the computer is never taken for a player.
+  const queueHint = el('p', { class: 'queue-hint', testid: 'queue-hint',
+    text: `If nobody joins in a few seconds, the ${CONFIG.computer.name.toLowerCase()} steps in.` });
+  const queueDots = el('div', { class: 'queue-dots', 'aria-hidden': 'true' }, [el('i'), el('i'), el('i')]);
+  const queueActions = el('div', { class: 'online-row' }, cancel);
   const queuePanel = el('div', { class: 'panel dialog' }, [
-    el('h1', { text: 'Quick Match' }), queueStatus, queueActions,
+    el('h1', { text: 'Quick Match' }), queueDots, queueStatus, queueHint, queueActions,
   ]);
   const queue = el('section', { class: 'screen', testid: 'screen-queue', hidden: '' }, queuePanel);
 
@@ -638,7 +806,7 @@ function buildOnline(call) {
 
   function set(view, current) {
     const inQueue = current === 'queue';
-    const failed = view.error && !view.retry;
+    const failed = Boolean(view.error);
     const parent = inQueue ? queue : duel;
     if (error.parentNode !== parent) parent.append(error);
     display(error, failed);
@@ -648,23 +816,20 @@ function buildOnline(call) {
     if (footer.parentNode !== footerParent) footerParent.append(footer);
     const menuSlot = failed ? error : inQueue ? queueActions : footer;
     if (back.parentNode !== menuSlot) menuSlot.append(back);
-    display(back, failed || view.retry || view.result);
+    display(back, failed || view.result);
     if (failed) {
       if (error.dataset.code !== view.error.code) error.dataset.code = view.error.code;
       setText(errorText, view.error.message);
       return;
     }
-    if (inQueue) {
-      setText(queueStatus, view.retry ? view.error.message : 'Looking for an opponent…');
-      display(retry, view.retry);
-      display(cancel, !view.retry);
-      return;
-    }
+    if (inQueue) return; // the search has one look: it ends in a fight, against a player or against the computer
     const { phase, seconds, rtt } = view;
     if (duel.dataset.phase !== phase) duel.dataset.phase = phase;
     me.set(view.me);
     foe.set(view.foe);
     setText(ping, rtt === null ? DASH : `${rtt} ms`);
+    display(ping, !view.computer); // a fight against the computer runs in this browser: there is no connection to time
+    if (duel.dataset.foe !== (view.computer ? 'computer' : 'player')) duel.dataset.foe = view.computer ? 'computer' : 'player';
     setText(leave, view.confirm ? 'Leave and forfeit?' : 'Leave');
     setText(clock, `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
     display(clock, !view.ended && (phase === 'countdown' || phase === 'fight'));
@@ -690,8 +855,9 @@ export function createUI(root, handlers = {}) {
     if (typeof handlers[name] === 'function') handlers[name](...args);
   };
   const clock = { time: 0 }; // the last tick time, so a preview animation can start at the moment its chip is clicked
-  const title = buildTitle(call);
-  const classSelect = buildClassSelect(call, clock);
+  const pictures = createPictures();
+  const title = buildTitle(call, pictures);
+  const classSelect = buildClassSelect(call, clock, pictures);
   const training = buildTraining(call);
   const online = buildOnline(call);
   const screens = { title, classSelect, training, queue: online.queue, duel: online.duel };
@@ -710,10 +876,17 @@ export function createUI(root, handlers = {}) {
   function tick(time) {
     clock.time = time;
     for (const preview of screens[current]?.previews ?? []) drawPreview(preview, time);
+    if (current === 'title' || current === 'classSelect') pictures.step();
+  }
+
+  // The arena the player has chosen (SPEC 7.9): both menus show it.
+  function setArena(id) {
+    title.setArena(id);
+    classSelect.setArena(id);
   }
 
   return {
-    show, setTraining: training.set, tick,
+    show, setTraining: training.set, tick, setArena,
     setBanner: classSelect.setBanner,
     setOnline: view => online.set(view, current),
   };

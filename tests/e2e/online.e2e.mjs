@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// End-to-end playtest of the online modes (SPEC.md 10.4, tests N12 to N18, and 10.7, tests K22 to K24).
+// End-to-end playtest of the online modes (SPEC.md 10.4, tests N12 to N18, 10.7, tests K22 to K24, and 10.12,
+// tests C10 to C14, C17 and C19: the computer of Quick Match, its races with a live player, the arenas, the menus).
 // Two real browser pages play each other through a running game server, with real keyboard and mouse events.
 // The DOM is read through data-testid, the game through window.__capy.
 //
@@ -21,6 +22,7 @@ import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { checkDuel, checkGuide, damageOf, duelShots, watchDuel } from './armor-checks.mjs';
 import { CONFIG } from '../../src/config.js';
 import { ticks } from '../../src/core/sim.js';
+import { SCENES } from '../../src/render/scenes.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2);
@@ -60,6 +62,11 @@ const pushOf = (attacker, power = 1) => KIT[attacker].push * (power > 1 ? KIT[at
 const sameSet = (x, y) => x.length === y.length && [...x].sort((m, n) => m - n).join() === [...y].sort((m, n) => m - n).join();
 const CENTRE = { x: 0, y: 0 };
 
+// Words that would give an arena's look away, and every frame a page may send with the fields it may carry
+// (SPEC 9.4). A frame of another kind, or with one field more, fails the arenas test.
+const ARENA_WORDS = /garden|walls|bridge|meadow|scene|arena/i;
+const FRAMES = new Set(['queue: cv v wait', 'join: classId cv name v', 'ready: ', 'leave: ', 'class: classId', 'in: f s', 'ping: c']);
+
 // ---------------------------------------------------------------------------------------------------------------
 class Player {
   constructor(page, label) {
@@ -68,16 +75,41 @@ class Player {
     this.consoleErrors = [];
     this.pageErrors = [];
     this.sockets = [];
+    this.sent = []; // what the page sent to the server, without the input frames and the pings
+    this.received = []; // what the server sent to the page, without the snapshots and the pongs
+    this.shapes = new Map(); // every kind of frame the page sent, inputs and pings included: "type: its fields" -> how many
+    this.named = []; // frames the page sent that name an arena's look in any way
     this.toolStyles = 0;
     page.on('console', (m) => {
       if (m.type() === 'error') this.consoleErrors.push(m.text());
     });
     page.on('pageerror', (e) => this.pageErrors.push(e.message));
-    page.on('websocket', (ws) => this.sockets.push(ws.url()));
+    page.on('websocket', (ws) => {
+      this.sockets.push(ws.url());
+      ws.on('framesent', ({ payload }) => {
+        const text = String(payload);
+        if (!/^\{"t":"(in|ping)"/.test(text)) this.sent.push(text);
+        if (ARENA_WORDS.test(text)) this.named.push(text);
+        let shape = 'not JSON';
+        try {
+          const msg = JSON.parse(text);
+          shape = `${msg.t}: ${Object.keys(msg).filter((key) => key !== 't').sort().join(' ')}`;
+          // An input frame is a list of rows of five numbers: a choice could hide in a sixth.
+          if (msg.t === 'in' && !(Array.isArray(msg.f) && msg.f.every((row) => Array.isArray(row) && row.length === 5 && row.every((n) => typeof n === 'number')))) shape += ' (rows not five numbers)';
+        } catch {}
+        this.shapes.set(shape, (this.shapes.get(shape) ?? 0) + 1);
+      });
+      ws.on('framereceived', ({ payload }) => {
+        const text = String(payload);
+        if (!/^\{"t":"(snap|pong)"/.test(text)) this.received.push(text);
+      });
+    });
   }
 
-  static async open(browser, label, url = `${base}/`, { wait = 'title' } = {}) {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 });
+  // `init` is a script the page runs before its own (a test that needs to fix what the page draws at random).
+  static async open(browser, label, url = `${base}/`, { wait = 'title', init = null, context: extra = {} } = {}) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2, ...extra });
+    if (init) await context.addInitScript(init);
     const page = await context.newPage();
     const player = new Player(page, label);
     player.context = context;
@@ -120,6 +152,9 @@ class Player {
   }
   screen() {
     return this.page.evaluate(() => window.__capy.screen());
+  }
+  scene() {
+    return this.page.evaluate(() => window.__capy.scene());
   }
   state() {
     return this.page.evaluate(() => window.__capy.state());
@@ -560,9 +595,21 @@ async function meet(browserA, browserB, { nameA = 'Hazel', nameB = 'Biscuit', cl
 
 // ---------------------------------------------------------------------------------------------------------------
 const results = [];
+// A laptop that goes to sleep in the middle of a test stops the pages, the server and this script alike, and what
+// the test finds afterwards is not the game's doing. A timer that should fire twice a second notices the gap, and a
+// test that failed across one says so.
+let stood = 0;
+let beat = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  if (now - beat > 3000) stood += now - beat;
+  beat = now;
+}, 500).unref();
+
 async function test(id, title, fn) {
   if (only && !only.has(id)) return;
   const started = Date.now();
+  const stoodBefore = stood;
   const entry = { id, title, status: 'pass', notes: [], error: null };
   const note = (text) => entry.notes.push(text);
   const players = [];
@@ -575,6 +622,7 @@ async function test(id, title, fn) {
   } catch (err) {
     entry.status = 'FAIL';
     entry.error = err instanceof Failure ? err.message : err && err.stack ? err.stack.split('\n').slice(0, 4).join(' | ') : String(err);
+    if (stood > stoodBefore) entry.error += ` [this machine stood still for ${Math.round((stood - stoodBefore) / 1000)} s during the test, most likely asleep: run it again]`;
     for (const p of players) {
       await p.releaseAll().catch(() => {});
       await p.shot(`FAIL-${id}-${p.label}`);
@@ -691,7 +739,7 @@ await test(live ? 'N18' : 'N12', `Play a Friend by invite link on ${base}: names
         expect(raw.status === 200 && raw.headers['content-encoding'] === encoding, `${base}/ asked with Accept-Encoding "${accept}" answered ${raw.status} with Content-Encoding "${raw.headers['content-encoding']}"`);
         expect(text === home.text, `${base}/ as ${encoding || 'plain'} does not decode to the page a browser gets`);
         sizes.push(`${encoding || 'plain'} ${raw.body.length}`);
-        if (encoding === 'br') expect(raw.body.length < 110000, `${base}/ as Brotli is ${raw.body.length} bytes`);
+        if (encoding === 'br') expect(raw.body.length < 150000, `${base}/ as Brotli is ${raw.body.length} bytes`);
       }
       expect((await context.request.get(`${base}/index.html.br`)).status() === 404, 'the build file index.html.br is served');
       note(`the game page on the wire, in bytes: ${[...new Set(sizes)].join(', ')}`);
@@ -824,6 +872,9 @@ const quickMatch = async ({ note, track }) => {
   await solo.expectScreen('queue', 'screen-queue');
   await solo.shot('10-queue');
   const status = await solo.text('queue-status');
+  const hint = await solo.text('queue-hint');
+  expect(status === 'Looking for another player…', `the queue screen reads "${status}"`);
+  expect(await solo.visible('queue-hint') && /computer/i.test(hint), `the queue screen does not say that the computer steps in ("${hint}")`);
   await solo.click('btn-cancel-queue');
   await sleep(300);
   const after = await solo.screen();
@@ -839,10 +890,15 @@ const quickMatch = async ({ note, track }) => {
   await b.pickAndStart({ mode: 'quick', classId: 'knight', name: 'Quick Two', label: 'Find match' });
   await a.expectScreen('duel', 'screen-duel', 15000);
   await b.expectScreen('duel', 'screen-duel', 15000);
-  await a.waitPhase('countdown', 15000);
+  // Both pages must have drawn the countdown: the one that sat first shows its opponent a frame after the other one's start.
+  await Promise.all([a, b].map((p) => p.waitPhase('countdown', 15000)));
   const [na, nb] = [await a.net(), await b.net()];
   // Either player may get the left seat: both connect to the new arena at the same moment.
   expect(na.code === nb.code && na.kind === 'quick' && na.you !== nb.you && [0, 1].includes(na.you) && [0, 1].includes(nb.you), `arena ${na.code}/${nb.code}, kind ${na.kind}, seats ${na.you}/${nb.you}`);
+  // Two live players who meet inside the wait play each other: no computer on either page (SPEC 8.4).
+  expect(na.computer === false && nb.computer === false, `a live match is marked as a computer fight (${na.computer}/${nb.computer})`);
+  expect((await a.text('hud-foe-name')) === 'Quick Two' && (await b.text('hud-foe-name')) === 'Quick One', `the opponents read "${await a.text('hud-foe-name')}" and "${await b.text('hud-foe-name')}"`);
+  expect(await a.visible('ping'), 'a live match shows no ping');
   expect(!(await a.visible('invite-panel')), 'a Quick Match arena shows the invite panel');
   await a.page.waitForFunction(() => window.__capy.state() && window.__capy.state().countdownLeft === 0, null, { timeout: 10000 });
   await playFight(a, b, { a: Infinity, b: 2 });
@@ -854,6 +910,527 @@ const quickMatch = async ({ note, track }) => {
   await a.click('btn-find-new');
   await a.expectScreen('queue', 'screen-queue');
   note('after the fight: one went back to the menu, the other pressed Find new opponent and is queued again');
+};
+
+// ---- the computer of Quick Match (SPEC 8.4) and the arenas (SPEC 7.9)
+const WAIT = CONFIG.computer.wait;
+const GRACE = CONFIG.computer.grace;
+const fought = () => window.__capy.state() && window.__capy.state().countdownLeft === 0;
+
+// Walks at the other fighter, aims at it and swings when it is near, until the fight has a result.
+async function brawl(p, seconds = CONFIG.duel.timeLimit + 10) {
+  const deadline = Date.now() + seconds * 1000;
+  let down = null;
+  while (Date.now() < deadline) {
+    const { me, foe, result } = await p.sides();
+    if (result) break;
+    await p.aimWorld(foe.x, foe.y);
+    const dx = foe.x - me.x;
+    const dy = foe.y - me.y;
+    const far = Math.hypot(dx, dy) > REACH + BODY - 15;
+    const want = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'KeyD' : 'KeyA') : dy > 0 ? 'KeyS' : 'KeyW';
+    if (down && (down !== want || !far)) {
+      await p.page.keyboard.up(down);
+      down = null;
+    }
+    if (far && !down) {
+      await p.page.keyboard.down(want);
+      down = want;
+    }
+    if (Math.hypot(dx, dy) < REACH + BODY + 15) {
+      await p.page.mouse.down();
+      await sleep(40);
+      await p.page.mouse.up();
+    }
+    await sleep(60);
+  }
+  await p.releaseAll();
+}
+
+const computerFight = async ({ note, track }) => {
+  const [p] = track(await Player.open(chrome, 'S'));
+  await p.pickAndStart({ mode: 'quick', classId: 'knight', name: 'Solo', label: 'Find match' });
+  const queued = Date.now();
+  await p.expectScreen('queue', 'screen-queue');
+  const asked = (await p.net()).wait;
+  expect(asked >= WAIT.min && asked <= WAIT.max, `the page waits ${asked} s for a live player; the wait is ${WAIT.min} to ${WAIT.max} s`);
+  await p.page.evaluate(() => window.__capy.perfReset());
+  await p.page.waitForFunction(() => window.__capy.screen() === 'duel', null, { timeout: (WAIT.max + GRACE + 8) * 1000 }).catch(() => {});
+  const waited = (Date.now() - queued) / 1000;
+  await p.expectScreen('duel', 'screen-duel');
+  // It was the queue that ended the search: it took this player's wait, and answered "nobody came" when it was over.
+  const asks = p.sent.map((text) => JSON.parse(text));
+  expect(asks.length === 1 && asks[0].t === 'queue' && asks[0].wait > asked - 3 && asks[0].wait <= asked, `the page sent ${JSON.stringify(asks)}; its wait is ${asked} s`);
+  const answers = p.received.map((text) => JSON.parse(text));
+  expect(answers.length === 2 && answers[0].t === 'queued' && answers[1].t === 'error' && answers[1].code === 'noMatch', `the queue answered ${JSON.stringify(answers)}`);
+  expect(waited < asked + GRACE, `the fight began ${waited.toFixed(2)} s into a wait of ${asked.toFixed(2)} s: that is the silent cutoff, not the queue's answer`);
+  // The tick that starts the fight changes the screen: no frame is drawn outside the two ticks it lies between.
+  await p.page.waitForFunction(() => window.__capy.perf().frames >= 30, null, { timeout: 5000 });
+  const blend = await p.page.evaluate(() => window.__capy.perf());
+  expect(blend.blendMin >= 0 && blend.blendMax < 1, `a frame was drawn at ${blend.blendMin} .. ${blend.blendMax} between ticks (must stay in 0 .. 1)`);
+  expect(waited >= asked - 0.6 && waited <= asked + GRACE + 1.5, `the fight began ${waited.toFixed(1)} s after the search started; this player's wait was ${asked.toFixed(1)} s`);
+  expect(waited >= 5 - 0.6 && waited <= 10 + 1.5, `the search lasted ${waited.toFixed(1)} s; it must last 5 to 10 s`);
+  const net = await p.net();
+  expect(net.computer === true && net.status === 'computer' && net.level === CONFIG.computer.level.start && net.round === 1, `net ${JSON.stringify(net).slice(0, 240)}`);
+  const [me, foe] = net.seats;
+  expect(me.name === 'Solo' && me.classId === 'knight' && foe.name === CONFIG.computer.name && Object.hasOwn(CONFIG.classes, foe.classId), `seats ${JSON.stringify(net.seats.map((s) => [s.name, s.classId]))}`);
+  expect((await p.text('hud-foe-name')) === CONFIG.computer.name, `the opponent's bar reads "${await p.text('hud-foe-name')}"`);
+  expect(!(await p.visible('ping')), 'a fight against the computer shows a ping');
+  expect(!(await p.visible('invite-panel')), 'a fight against the computer shows the invite panel');
+  const tags = await p.tags();
+  expect(tags.some((t) => t.text === CONFIG.computer.name && !t.local) && tags.some((t) => t.text === 'Solo' && t.local), `name tags ${JSON.stringify(tags)}`);
+  const arenas = p.sockets.filter((url) => url.includes('/api/room'));
+  expect(arenas.length === 0, `a fight against the computer opened an arena on the server (${arenas.join(', ')})`);
+  await p.shot('13-computer-countdown');
+
+  // The player stands still: the computer comes over and swings, by the rules of the game.
+  await p.page.waitForFunction(fought, null, { timeout: 10000 });
+  const from = (await p.state()).fighters[1];
+  await p.page.waitForFunction(() => window.__capy.state().result || window.__capy.state().fighters[1].swing.count >= 1, null, { timeout: 20000 });
+  const now = (await p.state()).fighters[1];
+  const walked = Math.hypot(now.x - from.x, now.y - from.y);
+  expect(walked > 30, `the computer walked ${walked.toFixed(0)} wu before its first swing at a player who stands still`);
+  await p.shot('14-computer-fight');
+  await brawl(p);
+  await p.waitPhase('result', 20000);
+  const state = await p.state();
+  const { winnerId, reason } = state.result;
+  const outcome = await p.attr('result-title', 'data-value');
+  expect(outcome === (winnerId === 0 ? 'victory' : winnerId === 1 ? 'defeat' : 'draw'), `the panel says "${outcome}" for winner ${winnerId}`);
+  for (const id of ['btn-rematch', 'btn-find-new', 'btn-back-to-menu']) expect(await p.visible(id), `the result panel of a computer fight has no ${id}`);
+  const { level } = CONFIG.computer;
+  const expected = Math.min(level.max, Math.max(level.min, level.start + (winnerId === 0 ? 1 : winnerId === 1 ? -1 : 0)));
+  expect((await p.net()).level === expected, `after a ${outcome} the level is ${(await p.net()).level}, expected ${expected}`);
+  const swings = state.fighters[1].swing.count;
+  const rolls = state.fighters[1].roll.count;
+  expect(swings >= 1, 'the computer never swung');
+  await p.shot('15-computer-result');
+
+  // Rematch starts the next fight at once, against the same computer.
+  await p.click('btn-rematch');
+  await p.waitPhase('countdown', 5000);
+  const again = await p.net();
+  expect(again.round === 2 && again.seats[1].classId === foe.classId && again.computer === true, `after Rematch: round ${again.round}, opponent ${again.seats[1].classId}`);
+  await p.page.waitForFunction(fought, null, { timeout: 10000 });
+  await p.click('btn-leave');
+  // The button's text follows on the next frame.
+  await p.page.waitForFunction(() => document.querySelector('[data-testid="btn-leave"]').textContent.trim() !== 'Leave', null, { timeout: 2000 }).catch(() => {});
+  expect((await p.text('btn-leave')) === 'Leave and forfeit?' && (await p.screen()) === 'duel', `Leave during a computer fight: the button reads "${await p.text('btn-leave')}" on screen ${await p.screen()}`);
+  await p.click('btn-leave');
+  await p.expectScreen('title', 'screen-title');
+  expect((await p.state()) === null && (await p.net()) === null, 'the computer fight is still there after leaving');
+  note(`searched ${waited.toFixed(1)} s (wait ${asked.toFixed(1)} s); the computer was a ${foe.classId}: ${outcome} by ${reason}, ${swings} swings and ${rolls} rolls by the computer, ${walked.toFixed(0)} wu walked before its first swing; level ${level.start} -> ${expected}`);
+};
+
+// The built file with a server that cannot be reached: the search still ends in a fight.
+const computerOffline = async ({ note, track }) => {
+  const [p] = track(await Player.open(chrome, 'F', `${fileUrl}?server=127.0.0.1:59999`));
+  await p.pickAndStart({ mode: 'quick', classId: 'barbarian', name: 'Offline', label: 'Find match' });
+  const queued = Date.now();
+  await p.expectScreen('queue', 'screen-queue');
+  const asked = (await p.net()).wait;
+  await sleep(1500);
+  expect((await p.screen()) === 'queue' && !(await p.visible('online-error')), `1.5 s into a search without a server the screen is "${await p.screen()}"${(await p.visible('online-error')) ? ' with an error panel' : ''}`);
+  await p.page.waitForFunction(() => window.__capy.screen() === 'duel', null, { timeout: (WAIT.max + GRACE + 8) * 1000 }).catch(() => {});
+  const waited = (Date.now() - queued) / 1000;
+  await p.expectScreen('duel', 'screen-duel');
+  expect(waited >= asked - 0.6 && waited <= asked + 1.5, `without a server the fight began after ${waited.toFixed(1)} s; this player's wait was ${asked.toFixed(1)} s`);
+  const net = await p.net();
+  expect(net.computer === true && net.seats[0].name === 'Offline' && net.seats[1].name === CONFIG.computer.name, `net ${JSON.stringify(net).slice(0, 200)}`);
+  await p.page.waitForFunction(fought, null, { timeout: 10000 });
+  await brawl(p);
+  await p.waitPhase('result', 20000);
+  expect(['victory', 'defeat', 'draw'].includes(await p.attr('result-title', 'data-value')), `result "${await p.attr('result-title', 'data-value')}"`);
+  await p.click('btn-back-to-menu');
+  await p.expectScreen('title', 'screen-title');
+  note(`no server: searched ${waited.toFixed(1)} s (wait ${asked.toFixed(1)} s), then a whole fight against the computer, and back to the menu`);
+};
+
+// A live player who arrives late in another player's wait is still that player's opponent.
+const lateArrival = async ({ note, track }) => {
+  // The first player's search draws the longest wait there is.
+  const [a] = track(await Player.open(chrome, 'A', `${base}/`, { init: () => { Math.random = () => 0.999999; } }));
+  const [b] = track(await Player.open(chrome, 'B'));
+  await a.pickAndStart({ mode: 'quick', classId: 'knight', name: 'Early', label: 'Find match' });
+  const queued = Date.now();
+  await a.expectScreen('queue', 'screen-queue');
+  const asked = (await a.net()).wait;
+  expect(asked > WAIT.max - 0.01 && asked <= WAIT.max, `the first player waits ${asked} s, expected ${WAIT.max} s`);
+  await b.click('btn-mode-quick');
+  await b.expectScreen('classSelect', 'screen-class-select');
+  await b.typeName('Late');
+  await b.click('card-barbarian');
+  const pause = 5000 - (Date.now() - queued);
+  expect(pause > 0, `the second player was not ready within 5 s of the first one's search (${-pause} ms late)`);
+  await sleep(pause);
+  expect((await a.screen()) === 'queue', `5 s into a wait of ${WAIT.max} s the first player is on "${await a.screen()}"`);
+  await b.click('btn-start');
+  const started = Date.now();
+  await a.expectScreen('duel', 'screen-duel', 8000);
+  await b.expectScreen('duel', 'screen-duel', 8000);
+  const met = (Date.now() - queued) / 1000;
+  await Promise.all([a, b].map((p) => p.waitPhase('countdown', 15000)));
+  const [na, nb] = [await a.net(), await b.net()];
+  expect(na.code === nb.code && na.kind === 'quick' && na.computer === false && nb.computer === false, `arena ${na.code}/${nb.code}, computer ${na.computer}/${nb.computer}`);
+  expect(na.wait === null && nb.wait === null, `both players sit in the arena, but a search still runs (${na.wait}, ${nb.wait})`);
+  expect((await a.text('hud-foe-name')) === 'Late' && (await b.text('hud-foe-name')) === 'Early', `the opponents read "${await a.text('hud-foe-name')}" and "${await b.text('hud-foe-name')}"`);
+  // Both searches would have ended by now (the second one at the latest a full wait and its grace after it began):
+  // both players are still in the same live fight, nobody was given the computer, and nobody has left.
+  await sleep(Math.max(0, (WAIT.max + GRACE + 1) * 1000 - (Date.now() - started)));
+  for (const p of [a, b]) {
+    const net = await p.net();
+    const state = await p.state();
+    expect(net.computer === false && net.code === na.code && net.seats.every(Boolean) && (await p.screen()) === 'duel', `${p.label} after both waits had run out: computer ${net.computer}, arena ${net.code}, seats ${JSON.stringify(net.seats.map((seat) => seat && seat.name))}`);
+    expect(state && state.result === null && (await p.phase()) === 'fight', `${p.label} after both waits had run out: phase "${await p.phase()}", result ${JSON.stringify(state && state.result)}`);
+    const searches = p.sockets.filter((url) => url.includes('/api/queue')).length;
+    expect(searches === 1, `${p.label} opened the queue ${searches} times`);
+  }
+  note(`the second player pressed Find match 5.0 s into the first player's ${asked.toFixed(1)} s wait; both were in arena ${na.code} after ${met.toFixed(1)} s, and both were still fighting there ${((Date.now() - queued) / 1000).toFixed(0)} s after the first search began`);
+};
+
+// The page's visibility is simulated, as in N17: document.visibilityState is overridden and the event dispatched.
+const lookAway = (p, hidden) =>
+  p.page.evaluate((h) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+// Presses Find match and turns away in the same instant: nothing the server sends can come in between.
+const searchAndLookAway = (p) =>
+  p.page.evaluate(() => {
+    document.querySelector('[data-testid="btn-start"]').click();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+const choose = async (p, classId, name) => {
+  await p.click('btn-mode-quick');
+  await p.expectScreen('classSelect', 'screen-class-select');
+  await p.typeName(name);
+  await p.click(`card-${classId}`);
+};
+const left = (p) => p.sent.filter((text) => text === '{"t":"leave"}').length;
+// On a connection without delay the server's answer is back before the page's next frame, and a page that gives up
+// too early would not be caught. 100 ms each way is a long but ordinary connection.
+const slow = (p) => p.page.evaluate(() => window.__capy.lag(100));
+// A message leaves a slowed page 100 ms after the page sent it.
+const leftSoon = async (p) => {
+  for (let i = 0; i < 20 && !left(p); i += 1) await sleep(50);
+  return left(p);
+};
+
+// A matched opponent whose page is in the background keeps nobody waiting, and one who comes back to a player
+// who still waits gets the live fight, although their own search has run out (SPEC 8.4). Both pages have 100 ms
+// of delay each way.
+const awayOpponent = async ({ note, track }) => {
+  const shortest = { init: () => { Math.random = () => 0; } };
+  const longest = { init: () => { Math.random = () => 0.999999; } };
+  const cutoff = WAIT.min + GRACE; // of a search with the shortest wait that no verdict ended
+  const notes = [];
+
+  // 1. The opponent never looks: each of the two gets the computer, at their own time.
+  {
+    const [a] = track(await Player.open(chrome, 'A', `${base}/`, shortest));
+    const [b] = track(await Player.open(chrome, 'B', `${base}/`, shortest));
+    await Promise.all([a, b].map(slow));
+    await choose(b, 'barbarian', 'Away');
+    await a.pickAndStart({ mode: 'quick', classId: 'knight', name: 'Here', label: 'Find match' });
+    const queuedA = Date.now();
+    await a.expectScreen('queue', 'screen-queue');
+    const asked = (await a.net()).wait;
+    expect(Math.abs(asked - WAIT.min) < 0.01, `the first player waits ${asked} s, expected ${WAIT.min} s`);
+    await searchAndLookAway(b);
+    const queuedB = Date.now();
+    // Both sit in one arena. The one who looks has asked for the fight, the other has not: no fight begins.
+    await a.expectScreen('duel', 'screen-duel', 8000);
+    await a.page.waitForFunction(() => window.__capy.net().seats.every(Boolean), null, { timeout: 5000 }).catch(() => {});
+    await sleep(Math.max(0, 3000 - (Date.now() - queuedA)));
+    const [na, nb] = [await a.net(), await b.net()];
+    expect(na.code && na.code === nb.code && na.kind === 'quick' && na.you !== nb.you, `arena ${na.code}/${nb.code}, seats ${na.you}/${nb.you}`);
+    expect(na.seats.every(Boolean) && na.seats[nb.you].name === 'Away' && na.seats[na.you].ready === true && na.seats[nb.you].ready === false,
+      `3 s in, the arena's seats are ${JSON.stringify(na.seats)}`);
+    expect(na.computer === false && na.phase === 'waiting' && na.round === 0 && na.wait !== null,
+      `3 s in, the waiting player: computer ${na.computer}, phase ${na.phase}, round ${na.round}, search ${na.wait}`);
+    const notice = await a.text('duel-notice');
+    const title = await b.page.title();
+    expect(/Away/.test(notice), `the waiting player's notice "${notice}" should name the opponent`);
+    expect(title !== 'Capy Duel | Capybara Fight Game, 1v1 Online in Your Browser', 'the hidden page kept its plain title although an opponent waits');
+    // The waiting player's own search runs out: the seat is given up and the computer steps in.
+    await a.page.waitForFunction(() => window.__capy.net().computer === true, null, { timeout: Math.max(1000, (cutoff + 3) * 1000 - (Date.now() - queuedA)) }).catch(() => {});
+    const gaveUp = (Date.now() - queuedA) / 1000;
+    expect((await a.net()).computer === true && (await a.screen()) === 'duel', `${gaveUp.toFixed(1)} s after Find match the waiting player is on "${await a.screen()}", computer ${(await a.net()).computer}`);
+    expect(gaveUp >= cutoff - 0.3 && gaveUp <= cutoff + 1.2, `the waiting player got the computer after ${gaveUp.toFixed(2)} s; the search lasts ${cutoff} s`);
+    expect((await leftSoon(a)) === 1, `the waiting player sent ${left(a)} leave messages`);
+    await a.waitPhase('countdown', 5000);
+    // The one who is away: no fight begins behind a hidden page, however long ago their own search ran out.
+    await sleep(Math.max(0, (cutoff + 1) * 1000 - (Date.now() - queuedB)));
+    const away = await b.net();
+    expect(away.computer === false && away.round === 0 && away.seats.filter(Boolean).length === 1 && left(b) === 0,
+      `behind the hidden page: computer ${away.computer}, round ${away.round}, seats ${JSON.stringify(away.seats)}, ${left(b)} leave messages`);
+    await lookAway(b, false);
+    const back = Date.now();
+    await b.page.waitForFunction(() => window.__capy.net().computer === true, null, { timeout: 4000 }).catch(() => {});
+    const took = Date.now() - back;
+    expect((await b.net()).computer === true && (await b.screen()) === 'duel' && took < 1500, `${took} ms after coming back the other player is on "${await b.screen()}", computer ${(await b.net()).computer}`);
+    expect((await leftSoon(b)) === 1, `the player who came back sent ${left(b)} leave messages`);
+    await b.waitPhase('countdown', 5000);
+    for (const p of [a, b]) {
+      const searches = p.sockets.filter((url) => url.includes('/api/queue')).length;
+      expect(searches === 1, `${p.label} opened the queue ${searches} times`);
+    }
+    notes.push(`an opponent who never looked ("${notice}"): the waiting player got the computer ${gaveUp.toFixed(1)} s after Find match, the other one ${took} ms after coming back`);
+    await a.close();
+    await b.close();
+  }
+
+  // 2. The opponent comes back after their own search has run out, to a player who still waits: the live fight.
+  {
+    const [b] = track(await Player.open(chrome, 'B', `${base}/`, shortest));
+    const [a] = track(await Player.open(chrome, 'A', `${base}/`, longest));
+    await Promise.all([a, b].map(slow));
+    await choose(a, 'knight', 'Patient');
+    await choose(b, 'barbarian', 'Back Soon');
+    await searchAndLookAway(b);
+    const queuedB = Date.now();
+    await sleep(3500);
+    await a.click('btn-start');
+    const queuedA = Date.now();
+    await a.expectScreen('duel', 'screen-duel', 8000);
+    await a.page.waitForFunction(() => window.__capy.net().seats.every(Boolean), null, { timeout: 5000 }).catch(() => {});
+    // The absent player's search (the shortest wait and its grace) runs out; the other one's lasts 5 s longer.
+    await sleep(Math.max(0, (cutoff + 1.5) * 1000 - (Date.now() - queuedB)));
+    const [na, nb] = [await a.net(), await b.net()];
+    expect(na.code && na.code === nb.code && na.you !== nb.you && na.seats.every(Boolean) && nb.seats.every(Boolean),
+      `arena ${na.code}/${nb.code}, seats ${JSON.stringify(na.seats)} and ${JSON.stringify(nb.seats)}`);
+    expect(na.computer === false && nb.computer === false && na.round === 0 && na.phase === 'waiting' && left(a) + left(b) === 0,
+      `before the return: computer ${na.computer}/${nb.computer}, round ${na.round}, phase ${na.phase}, ${left(a) + left(b)} leave messages`);
+    const waited = (Date.now() - queuedB) / 1000;
+    await lookAway(b, false);
+    await Promise.all([a, b].map((p) => p.waitPhase('countdown', 5000)));
+    expect((await a.net()).computer === false && (await b.net()).computer === false,
+      `a fight against the computer began although both players had asked for the live fight (${(await a.net()).computer}/${(await b.net()).computer})`);
+    expect((await a.text('hud-foe-name')) === 'Back Soon' && (await b.text('hud-foe-name')) === 'Patient', `the opponents read "${await a.text('hud-foe-name')}" and "${await b.text('hud-foe-name')}"`);
+    // Past the waiting player's own cutoff too: both are still in the same live fight, and nobody has left.
+    await sleep(Math.max(0, (WAIT.max + GRACE + 1) * 1000 - (Date.now() - queuedA)));
+    for (const p of [a, b]) {
+      const net = await p.net();
+      const state = await p.state();
+      expect(net.computer === false && net.code === na.code && net.seats.every(Boolean) && net.wait === null && (await p.screen()) === 'duel',
+        `${p.label} after both searches had run out: computer ${net.computer}, arena ${net.code}, seats ${JSON.stringify(net.seats.map((seat) => seat && seat.name))}, search ${net.wait}, screen "${await p.screen()}"`);
+      expect(state && state.result === null && (await p.phase()) === 'fight', `${p.label} after both searches had run out: phase "${await p.phase()}", result ${JSON.stringify(state && state.result)}`);
+      expect(left(p) === 0, `${p.label} sent ${left(p)} leave messages`);
+    }
+    notes.push(`an opponent who came back ${waited.toFixed(1)} s after their own Find match (their search lasts ${cutoff} s) to a player still waiting: the live fight in arena ${na.code}, still on ${((Date.now() - queuedA) / 1000).toFixed(0)} s after the second search began`);
+  }
+  note(notes.join('; '));
+};
+
+// The menus after the review of phase 11: the arena controls by keyboard, the longest invitation next to the
+// longest arena name, a picture the browser took back, and a player who asked for less motion.
+const menus = async ({ note, track }) => {
+  const [a] = track(await Player.open(chrome, 'A'));
+  const focus = (p) => p.page.evaluate(() => document.activeElement?.dataset.testid ?? document.activeElement?.tagName);
+  // Keyboard: a press picks and keeps the focus; a mouse click gives it up (Space is the swing in a fight).
+  await a.loc('arena-bridge').focus();
+  await a.page.keyboard.press('Space');
+  expect((await a.scene()) === 'bridge' && (await focus(a)) === 'arena-bridge', `Space on the second picture: scene ${await a.scene()}, focus on ${await focus(a)}`);
+  await a.page.keyboard.press('Tab');
+  await a.page.keyboard.press('Enter');
+  expect((await a.scene()) === 'garden' && (await focus(a)) === 'arena-garden', `Tab and Enter: scene ${await a.scene()}, focus on ${await focus(a)}`);
+  await a.click('arena-walls');
+  expect((await a.scene()) === 'walls' && (await focus(a)) === 'BODY', `a mouse click on the fourth picture: scene ${await a.scene()}, focus on ${await focus(a)}`);
+  // The check mark of the chosen picture: not black, and below the line that names the arena.
+  for (const scene of SCENES) {
+    await a.click(`arena-${scene.id}`);
+    await sleep(250);
+    const mark = await a.page.evaluate((sel) => {
+      const badge = document.querySelector(`${sel} .arena-check`);
+      return { colour: getComputedStyle(badge).color, top: badge.getBoundingClientRect().top, line: document.querySelector('.arena-head').getBoundingClientRect().bottom };
+    }, tid(`arena-${scene.id}`));
+    expect(mark.colour !== 'rgb(0, 0, 0)' && mark.top >= mark.line - 0.5, `${scene.name}: the check mark is ${mark.colour}, its top at ${mark.top.toFixed(1)}, the name line ends at ${mark.line.toFixed(1)}`);
+  }
+  // A picture whose canvas the browser took back and returned empty is drawn again.
+  const restored = await a.page.evaluate(async (sel) => {
+    const canvas = document.querySelector(sel);
+    const ctx = canvas.getContext('2d');
+    const lit = () => {
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      let n = 0;
+      for (let i = 3; i < data.length; i += 4) n += data[i] > 0;
+      return n;
+    };
+    const before = lit();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const cleared = lit();
+    canvas.dispatchEvent(new Event('contextrestored'));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return { before, cleared, after: lit() };
+  }, `${tid('arena-garden')} canvas`);
+  expect(restored.before > 0 && restored.cleared === 0 && restored.after === restored.before, `a picture that was emptied and restored: ${JSON.stringify(restored)}`);
+
+  // The longest name a host can have, against every arena name: the invitation ends before the arena button,
+  // and only the name is cut short.
+  const longest = 'W'.repeat(CONFIG.net.maxNameLength);
+  await a.pickAndStart({ mode: 'friend', classId: 'knight', name: longest, label: 'Open arena' });
+  await a.expectScreen('duel', 'screen-duel');
+  await a.waitVisible('invite-panel');
+  const code = (await a.text('invite-link')).slice(-CONFIG.net.codeLength);
+  const [b] = track(await Player.open(chrome, 'B', `${base}/r/${code}`, { wait: 'classSelect' }));
+  await b.page.waitForFunction(() => document.querySelector('[data-testid="invite-banner"]')?.getAttribute('data-status') === 'open', null, { timeout: 10000 });
+  const gaps = [];
+  for (const scene of SCENES) {
+    expect((await b.text('arena-switch-name')) === scene.name, `the arena button reads "${await b.text('arena-switch-name')}", expected "${scene.name}"`);
+    const boxes = await b.page.evaluate(() => {
+      const rect = (sel) => document.querySelector(sel).getBoundingClientRect();
+      const [banner, button, host, cards] = ['[data-testid="invite-banner"]', '[data-testid="arena-switch"]', '.invite-host', '.cards'].map(rect);
+      const node = document.querySelector('.invite-host');
+      return { bannerRight: banner.right, buttonLeft: button.left, buttonBottom: button.bottom, cardsTop: cards.top, cut: node.scrollWidth > node.clientWidth, hostWidth: host.width };
+    });
+    expect(boxes.bannerRight + 6 <= boxes.buttonLeft, `${scene.name}: the invitation ends at ${boxes.bannerRight.toFixed(0)} and the arena button starts at ${boxes.buttonLeft.toFixed(0)}`);
+    expect((await b.text('invite-banner')) === `${longest} invites you to a duel` && boxes.cut && boxes.hostWidth > 100, `${scene.name}: the invitation reads "${await b.text('invite-banner')}", name cut: ${boxes.cut}, name width ${boxes.hostWidth.toFixed(0)}`);
+    gaps.push(Math.round(boxes.buttonLeft - boxes.bannerRight));
+    if (scene.id === 'garden') await b.shot('24-invitation-longest-name');
+    // Keyboard on the arena button: it goes on to the next arena and keeps the focus.
+    await b.loc('arena-switch').focus();
+    await b.page.keyboard.press(scene.id === 'bridge' ? 'Space' : 'Enter');
+    expect((await focus(b)) === 'arena-switch', `after a key press on the arena button the focus is on ${await focus(b)}`);
+  }
+  expect((await b.scene()) === SCENES[0].id, `four presses of the arena button end on "${await b.scene()}"`);
+  // An ordinary name is shown whole.
+  await a.click('btn-leave');
+  await a.expectScreen('title', 'screen-title');
+  await a.pickAndStart({ mode: 'friend', classId: 'knight', name: 'Hazel', label: 'Open arena' });
+  await a.waitVisible('invite-panel');
+  const second = (await a.text('invite-link')).slice(-CONFIG.net.codeLength);
+  const [c] = track(await Player.open(chrome, 'C', `${base}/r/${second}`, { wait: 'classSelect' }));
+  await c.page.waitForFunction(() => document.querySelector('[data-testid="invite-banner"]')?.getAttribute('data-status') === 'open', null, { timeout: 10000 });
+  const whole = await c.page.evaluate(() => {
+    const node = document.querySelector('.invite-host');
+    return node.scrollWidth <= node.clientWidth;
+  });
+  expect(whole && (await c.text('invite-banner')) === 'Hazel invites you to a duel', `an ordinary invitation reads "${await c.text('invite-banner')}", name whole: ${whole}`);
+  // Into a fight from the keyboard: the fight holds no focus, so Space swings.
+  await c.loc('arena-switch').focus();
+  await c.page.keyboard.press('Enter');
+  await c.pickAndStart({ classId: 'barbarian', name: 'Biscuit', label: 'Enter arena' });
+  await c.waitPhase('countdown', 15000);
+  expect((await focus(c)) === 'BODY', `in the arena the focus is on ${await focus(c)}`);
+
+  // Less motion: the arena behind the menu stands still, nothing slides on hover; a fight still moves.
+  const [r] = track(await Player.open(chrome, 'R', `${base}/`, { context: { reducedMotion: 'reduce' } }));
+  await r.click('arena-bridge');
+  await sleep(300);
+  const frames = () => r.page.evaluate(async () => {
+    const canvas = document.getElementById('world');
+    const first = canvas.toDataURL();
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return first === canvas.toDataURL();
+  });
+  expect(await frames(), 'with reduced motion the arena behind the title still moves');
+  const transform = (sel) => r.page.evaluate((s) => getComputedStyle(document.querySelector(s)).transform, sel);
+  await r.loc('arena-garden').hover();
+  expect((await transform(tid('arena-garden'))) === 'none' && (await r.page.evaluate((s) => getComputedStyle(document.querySelector(s)).transitionDuration, tid('arena-garden'))) === '0s', 'with reduced motion a hovered arena picture moves');
+  await r.loc('btn-mode-quick').hover();
+  expect((await transform(`${tid('btn-mode-quick')} .mode-go .icon`)) === 'none', 'with reduced motion the arrow of a hovered mode button moves');
+  await r.click('btn-mode-training');
+  await r.expectScreen('classSelect', 'screen-class-select');
+  for (const [button, icon] of [['btn-start', '.icon'], ['btn-back', '.icon'], ['arena-switch', '.arena-switch-go .icon']]) {
+    await r.loc(button).hover();
+    expect((await transform(`${tid(button)} ${icon}`)) === 'none', `with reduced motion the arrow of a hovered ${button} moves`);
+  }
+  expect(await frames(), 'with reduced motion the arena behind the class select still moves');
+  await r.click('btn-start');
+  await r.expectScreen('training', 'screen-training');
+  expect(!(await frames()), 'with reduced motion the Training Arena stands still: its water is part of the game');
+  // Without the setting the arena behind a menu does move (the first guest is still choosing a class).
+  expect((await b.screen()) === 'classSelect' && !(await b.page.evaluate(async () => {
+    const canvas = document.getElementById('world');
+    const first = canvas.toDataURL();
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return first === canvas.toDataURL();
+  })), 'without reduced motion the arena behind the class select stands still');
+  note(`arena pictures and the arena button by keyboard keep the focus, a mouse click gives it up; the invitation of "${longest}" ends ${Math.min(...gaps)} px or more before the arena button for all four arenas, with only the name cut; a restored picture is drawn again (${restored.after} lit pixels); reduced motion: the menu's arena and its hover arrows stand still, Training still moves`);
+};
+
+const cancelledSearch = async ({ note, track }) => {
+  const [p] = track(await Player.open(chrome, 'S'));
+  for (const way of ['Cancel', 'Escape']) {
+    await p.pickAndStart({ mode: 'quick', classId: 'barbarian', name: 'Solo', label: 'Find match' });
+    await p.expectScreen('queue', 'screen-queue');
+    await sleep(1200);
+    if (way === 'Escape') await p.page.keyboard.press('Escape');
+    else await p.click('btn-cancel-queue');
+    await sleep(300);
+    const left = await p.screen();
+    expect(left === 'title', `${way} during the search went to "${left}"`);
+    await sleep((WAIT.max + GRACE + 1.5) * 1000);
+    expect((await p.screen()) === 'title' && (await p.state()) === null, `${way}: ${WAIT.max + GRACE + 1.5} s after the search was left the screen is "${await p.screen()}"`);
+  }
+  note(`after Cancel and after Escape the page stayed on the title for ${WAIT.max + GRACE + 1.5} s: no fight began`);
+};
+
+const arenas = async ({ note, track }) => {
+  const [a] = track(await Player.open(chrome, 'A'));
+  expect((await a.scene()) === SCENES[0].id && (await a.text('arena-name')) === 'Open Field Arena', `a first visit shows "${await a.text('arena-name')}" (${await a.scene()})`);
+  const names = SCENES.map((scene) => scene.name);
+  expect(names.join(' | ') === "Open Field Arena | Golden Gate Bridge Arena | Shahzadeh Mahan Garden Arena | Xi'an Walled City Arena", `the arenas are ${names.join(' | ')}`);
+  await a.click('arena-garden');
+  expect((await a.scene()) === 'garden' && (await a.text('arena-name')) === 'Shahzadeh Mahan Garden Arena' && (await a.attr('arena-garden', 'aria-pressed')) === 'true', `after picking the garden: ${await a.scene()}, "${await a.text('arena-name')}"`);
+  await a.shot('16-title-garden');
+  await a.pickAndStart({ mode: 'friend', classId: 'knight', name: 'Hazel', label: 'Open arena' });
+  await a.expectScreen('duel', 'screen-duel');
+  await a.waitVisible('invite-panel');
+  const code = (await a.text('invite-link')).slice(-CONFIG.net.codeLength);
+  const [b] = track(await Player.open(chrome, 'B', `${base}/r/${code}`, { wait: 'classSelect' }));
+  // The guest arrives on the class select screen: the arena button there goes round the four.
+  const round = [];
+  for (let i = 0; i < SCENES.length; i++) {
+    round.push(await b.text('arena-switch-name'));
+    await b.click('arena-switch');
+  }
+  expect(round.join(' | ') === names.join(' | ') && (await b.scene()) === SCENES[0].id, `the arena button went ${round.join(' | ')} and ended on ${await b.scene()}`);
+  for (let i = 0; i < 3; i++) await b.click('arena-switch');
+  expect((await b.text('arena-switch-name')) === "Xi'an Walled City Arena" && (await b.scene()) === 'walls', `the guest's arena is "${await b.text('arena-switch-name')}"`);
+  await b.pickAndStart({ classId: 'barbarian', name: 'Biscuit', label: 'Enter arena' });
+  await Promise.all([a, b].map((p) => p.waitPhase('countdown', 15000)));
+  // Each player fights in the arena they picked; it is the same fight for both.
+  expect((await a.scene()) === 'garden' && (await b.scene()) === 'walls', `in the fight the host sees "${await a.scene()}" and the guest "${await b.scene()}"`);
+  const [na, nb] = [await a.net(), await b.net()];
+  expect(na.code === nb.code && na.you !== nb.you, `arena ${na.code}/${nb.code}, seats ${na.you}/${nb.you}`);
+  await a.page.waitForFunction(fought, null, { timeout: 10000 });
+  await a.shot('17-duel-garden');
+  await b.shot('18-duel-walls');
+  await playFight(a, b, { a: Infinity, b: 2 });
+  await checkFight(a, b, { classes: ['knight', 'barbarian'], winner: 0, note, label: 'two arenas' });
+  // The choice stays on the player's own device: nothing either page sent names an arena, in any frame (the
+  // input frames and the pings included), and no frame has a field that the protocol does not know.
+  const told = [...a.named, ...b.named, ...[...a.sockets, ...b.sockets].filter((url) => /garden|walls|bridge|meadow|scene/i.test(url))];
+  expect(told.length === 0, `the server was told about an arena: ${told.slice(0, 2).join(' ; ')}`);
+  expect(a.sent.length >= 2 && b.sent.length >= 2, `only ${a.sent.length} and ${b.sent.length} messages were seen leaving the pages`);
+  const shapes = new Map();
+  for (const p of [a, b]) for (const [shape, count] of p.shapes) shapes.set(shape, (shapes.get(shape) ?? 0) + count);
+  const strange = [...shapes.keys()].filter((shape) => !FRAMES.has(shape));
+  expect(strange.length === 0, `frames the protocol does not know left the pages: ${strange.join(' ; ')}`);
+  const inputs = shapes.get('in: f s') ?? 0;
+  const pings = shapes.get('ping: c') ?? 0;
+  expect(inputs > 100 && pings >= 2, `only ${inputs} input frames and ${pings} pings were checked`);
+  const saved = await Promise.all([a, b].map((p) => p.page.evaluate(() => localStorage.getItem('capyduel.arena'))));
+  expect(saved[0] === 'garden' && saved[1] === 'walls', `saved choices: ${saved.join(', ')}`);
+
+  // Training keeps the Open Field whatever the choice; the choice is back on the menu, and after a reload.
+  await a.click('btn-back-to-menu');
+  await a.expectScreen('title', 'screen-title');
+  await a.pickAndStart({ mode: 'training', classId: 'knight' });
+  await a.expectScreen('training', 'screen-training');
+  expect((await a.scene()) === SCENES[0].id, `the Training Arena is drawn as "${await a.scene()}"`);
+  await a.shot('19-training-open-field');
+  await a.click('btn-menu');
+  await a.expectScreen('title', 'screen-title');
+  expect((await a.scene()) === 'garden', `back on the menu the arena is "${await a.scene()}"`);
+  await a.page.reload();
+  await a.page.waitForFunction(() => window.__capy && window.__capy.screen() === 'title', null, { timeout: 20000 });
+  expect((await a.scene()) === 'garden' && (await a.attr('arena-garden', 'aria-pressed')) === 'true', `after a reload the arena is "${await a.scene()}"`);
+  note(`host in the garden, guest at the walls, one fight (arena ${na.code}); ${[...shapes.values()].reduce((sum, n) => sum + n, 0)} frames left the pages (${inputs} inputs, ${pings} pings), none names an arena and none has an unknown field; Training stayed in the Open Field; the choice survived a reload`);
 };
 
 // `query` is what the file needs to find the server: `?server=host:port` locally, nothing for the live site.
@@ -1187,6 +1764,20 @@ if (!live) {
   });
 
   await test('N14', 'Quick Match: two players meet and fight; a lone player can cancel', quickMatch);
+
+  await test('C10', 'Quick Match alone: after 5 to 10 s the computer steps in, moves and swings; result, Rematch and Leave work', computerFight);
+
+  await test('C11', 'A search left with Cancel or Escape never starts a fight', cancelledSearch);
+
+  await test('C14', 'A live player who arrives 5 s into another player\'s wait is matched with them; no computer appears', lateArrival);
+
+  await test('C19', 'A matched opponent whose page is in the background keeps nobody waiting; one who comes back to a waiting player gets the live fight', awayOpponent);
+
+  await test('C17', 'Menus: arena controls by keyboard, the longest invitation, a restored picture, reduced motion', menus);
+
+  await test('C13', 'The built file with no server to reach: the search ends in a fight against the computer', computerOffline);
+
+  await test('C12', 'Arenas: each player fights in the arena they picked, the server is told nothing, Training keeps the Open Field', arenas);
 
   await test('N15', 'The file build, pointed at the server with ?server=, can open an arena and join one', fileBuild(`?server=${encodeURIComponent(server)}`));
 

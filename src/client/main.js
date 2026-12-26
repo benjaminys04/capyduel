@@ -7,6 +7,7 @@ import { createInput, isNameField } from './input.js';
 import { createUI } from './screens.js';
 import { startTraining } from './training.js';
 import { createRenderer } from './renderer.js';
+import { sceneOf, DEFAULT_SCENE } from '../render/scenes.js';
 import { installDebug } from './debug.js';
 
 const modes = [{
@@ -14,7 +15,7 @@ const modes = [{
 }, {
   id: 'friend', label: 'Play a Friend', blurb: 'Open an arena and send your friend the link.',
 }, {
-  id: 'quick', label: 'Quick Match', blurb: 'Duel the next player who is waiting.',
+  id: 'quick', label: 'Quick Match', blurb: 'Duel a live player, or the computer if nobody joins.',
 }];
 const dt = 1 / CONFIG.tickRate;
 
@@ -50,15 +51,23 @@ async function boot() {
   const stored = read('class');
   let classId = Object.hasOwn(CONFIG.classes, stored) ? stored : 'knight';
   let name = cleanName(read('name'));
+  let sceneId = sceneOf(read('arena')).id; // the look of the arena the player chose; it never leaves this browser
+  const themeColor = document.querySelector('meta[name="theme-color"]');
   let modeId;
   let accumulator = dt / 4;
+  let shows = 0; // screen changes so far
+  // For a player who asked for less motion the arena behind a menu stands still (SPEC 7.10). A fight and the
+  // Training Arena keep their moving water: that is the game.
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const menus = new Set(['title', 'classSelect', 'queue']);
+  const sceneTime = () => (calm.matches && menus.has(screen) ? 0 : time);
   let screenChangedAt;
   let time = 0;
   let previous = null;
   let request;
 
   const input = createInput(stage, canvas, () => screen === 'training' || (screen === 'duel' && online.playing));
-  const debug = installDebug(stage, renderer.tags, () => online, input.touch);
+  const debug = installDebug(stage, renderer.tags, () => online, input.touch, () => renderer.scene.id);
   const online = createOnline({
     input, debug, inviteOrigin: addresses(location).invite,
     blocked: () => { stage.checkSize(); return input.touch.rotate; },
@@ -97,16 +106,37 @@ async function boot() {
     onRematch: online.rematch,
     onNextClass(id) { choose(id); online.pick(id); },
     onBack: title,
+    onArena(id) {
+      sceneId = sceneOf(id).id;
+      save('arena', sceneId);
+      ui.setArena(sceneId);
+      dress();
+    },
     onDummyArmor(armor) { game.setArmor(armor); },
     onChangeClass: selectClass,
     onMenu: title,
   });
 
+  // The arena wears the scene the player chose everywhere but in Training, which keeps the open field (SPEC 7.9).
+  // The page around the stage takes the colour the scene's picture ends in.
+  function dress() {
+    const { edge } = renderer.setScene(screen === 'training' ? DEFAULT_SCENE : sceneId);
+    if (root.dataset.edge === edge) return;
+    root.dataset.edge = edge;
+    root.style.setProperty('--capy-meadow', edge);
+    document.documentElement.style.background = document.body.style.background = edge;
+    themeColor?.setAttribute('content', edge);
+  }
+
   function show(id, params) {
     input.reset();
+    shows++;
     accumulator = dt / 4;
     screenChangedAt = performance.now();
     screen = id;
+    dress();
+    // Nothing keeps the focus into a fight: Space is the swing there, not a press of whatever was focused last.
+    if ((id === 'training' || id === 'duel') && document.activeElement !== document.body) document.activeElement?.blur?.();
     if (id === 'training') game = startTraining(classId, input, debug, name);
     else if (id === 'duel' || id === 'queue') game = online;
     else game = null;
@@ -168,26 +198,31 @@ async function boot() {
 
     let localClass = classId;
     let rollReady = false;
+    let alpha;
     if (game) {
       accumulator += elapsed;
       for (let i = 0; i < 5 && accumulator >= dt; i++) {
+        const shown = shows;
         game.advance();
+        // A tick may change the screen (the computer steps in when a search ends). show() has then set the frame
+        // clock for the new screen: this tick is not taken off it.
+        if (shows !== shown) break;
         accumulator -= dt;
       }
       if (accumulator >= dt) accumulator = dt / 4;
-      const alpha = accumulator / dt;
+      alpha = accumulator / dt;
       const items = game.sample(time, alpha);
       const me = items.find(item => item.local)?.body;
       rollReady = Boolean(me?.alive && game.state && !game.state.countdownLeft && !game.state.result &&
         !me.roll.active && !me.rollCooldownLeft && (game !== online || online.playing));
-      renderer.draw(time, items, game.effects, alpha);
+      renderer.draw(sceneTime(), items, game.effects, alpha);
       localClass = updateView();
     } else {
-      renderer.draw(time);
+      renderer.draw(sceneTime());
     }
     input.touch.update({ weapon: CONFIG.classes[localClass].weapon.toLowerCase(), rollReady });
     ui.tick(time);
-    debug.frame(interval, performance.now() - start);
+    debug.frame(interval, performance.now() - start, alpha);
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -198,6 +233,7 @@ async function boot() {
     online.visibility();
   });
 
+  ui.setArena(sceneId);
   let code;
   try { code = parseInvite(location); } catch {} // An invalid percent escape is not an invite.
   if (code) {

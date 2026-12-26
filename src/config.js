@@ -86,6 +86,67 @@ export const CONFIG = deepFreeze({
     timeLimit: 120, // s of fighting before an online fight is decided on what each fighter has left
   },
 
+  computer: {
+    // The computer opponent that Quick Match brings in when no player turns up (SPEC 8.4). Times in s, distances in wu.
+    wait: { min: 5, max: 8 }, // a search lasts this long, drawn evenly between the two, before the computer steps in
+    grace: 2, // s the page gives the server to answer once that wait is over: no search lasts longer than max + grace
+    name: 'Computer',
+    // How well it plays, from the easiest level to the hardest. reaction: how late it sees the other fighter;
+    // distance, aim and timing: the size of its errors in judging how far the other is, where it is and how far along
+    // its swing is (wu, rad, s); lapse: the share of its decisions that are slips; rhythm: how often it reads the beat
+    // of a fighter that swings without a pause, and steps in between two swings
+    levels: [
+      { reaction: 0.45, distance: 22, aim: 0.3, timing: 0.12, lapse: 0.22, rhythm: 0 },
+      { reaction: 0.4, distance: 16, aim: 0.26, timing: 0.07, lapse: 0.14, rhythm: 0.25 },
+      { reaction: 0.25, distance: 9, aim: 0.12, timing: 0.05, lapse: 0.06, rhythm: 0.6 },
+      { reaction: 0.21, distance: 6, aim: 0.08, timing: 0.035, lapse: 0.04, rhythm: 0.85 },
+      { reaction: 0.18, distance: 4, aim: 0.05, timing: 0.02, lapse: 0.02, rhythm: 1 },
+    ],
+    level: { start: 2, min: 1, max: 5 }, // one level up after the player wins a fight against it, one down after a loss
+    // How long it keeps one plan, shortest and longest
+    plans: { press: [0.6, 1.5], spar: [0.7, 1.9], reset: [0.35, 0.8], rest: [0.12, 0.35] },
+    approach: {
+      swordLead: 35, maceLead: 34, // wu beyond reach to commit against a closing target
+      rush: 0.85, // chance to roll in on a passive opponent
+      pressure: 0.55, // fraction of recent observations spent swinging
+      patience: 0.55, // below this rhythm, allow extra room for mistakes
+      confidence: 0.6, // beginner's fraction of normal lead on a moving fighter
+      caution: 30, // wu of extra clearance a beginner wants before attacking
+      chaseLead: 24, // shorter lead against fighters moving away
+      recoil: 0.7, // fraction of the remaining push to allow for when attacking
+      flank: 0.9, // rad off the line to end a long roll outside the guard
+      evade: 0.17, // s before the expected hit to roll
+      turnPause: 0.35, // s between reversals
+    },
+    // Spacing in body radii, except close (fraction of spare reach).
+    spacing: {
+      edge: 0.5, close: 0.25, far: 2, dry: 1.5, punish: 2, opening: 1, retreat: 1, rest: 1,
+      sparScale: 2, sparOffset: 1.2, hoverScale: 0.6, hoverOffset: 0.2,
+      eager: 0.5, careful: 0.9, charged: 0.25, stop: 0.3, start: 0.7,
+    },
+    decisions: {
+      minTicks: 2, perReaction: 3, recent: 0.2, freeze: 0.25, blindSwing: 0.2,
+      minPlanFactor: 0.75, planSpread: 0.5, switchSide: 0.35, clockPower: 4, defendLead: 0.3,
+      minPress: 0.05, maxPress: 0.95,
+    },
+    footwork: {
+      drift: 0.3, press: 0.35, circle: 0.45, deadZone: 0.3,
+      minClosing: 1, minEscape: 0.5, // wu/tick
+      follow: 4, enter: 8, // wu inside reach
+      entrySlack: 1, hitBuffer: 3, // ticks
+    },
+    memory: 0.7, // how much of its misjudgement of distance and aim carries over from one decision to the next
+    rollPause: 0.6, // s between one thought of rolling and the next
+    // Its habits. Each fight draws every habit between the two ends, so no two computers play quite alike.
+    habits: {
+      press: [0.3, 0.7], stay: [0, 1], range: [0.2, 0.9], eager: [0.3, 0.8], lead: [0.4, 0.9],
+      bait: [0.2, 0.8], respect: [0.5, 0.95], punish: [0.6, 0.95], flinch: [0.15, 0.6], guard: [0.5, 0.85],
+      turn: [0.35, 1], push: [0.6, 0.95], commit: [0.4, 0.8], fight: [0.3, 0.8], away: [0.1, 0.3],
+      through: [0.5, 0.95], close: [0.1, 0.5], side: [0.1, 0.4], health: [0.2, 0.6], clock: [0.4, 0.9],
+      rest: [0.03, 0.12], read: [0.5, 1],
+    },
+  },
+
   net: {
     // online play (SPEC section 9)
     host: 'capyduel.com', // the game server a page opened from a file talks to; also the host of invite links

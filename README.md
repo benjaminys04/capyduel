@@ -7,8 +7,9 @@ A 1v1 melee duel between two capybaras on a small island, in the browser. Knock 
 ## Play
 
 - **Play a Friend.** Open an arena, send your friend the link, and duel. Your friend picks a class and a name and lands in your arena. Rematch as often as you like; the arena keeps the score.
-- **Quick Match.** Get paired with the next player who is waiting.
+- **Quick Match.** Get paired with the next player who is waiting. If nobody joins within 5 to 10 seconds, a computer opponent steps in, as a Knight or a Barbarian, so there is always a fight.
 - **Training Arena.** Practice on a wooden dummy and watch your damage numbers and your damage per second. Works offline.
+- **Four arenas.** Fight in the Open Field, under the Golden Gate Bridge, in the Shahzadeh Mahan Garden or at the Xi'an Walled City. The pick is yours alone: your opponent sees the arena they picked.
 
 **On a computer:** move with `W` `A` `S` `D` or the arrow keys, aim with the mouse, swing with a left click or `Space`, roll toward the pointer with `Shift` or a right click.
 
@@ -38,6 +39,7 @@ There is no fence: a hit that pushes a fighter across the shore puts them in the
 - **One simulation, two homes.** A deterministic 60 Hz simulation (`src/core/`) has no DOM and no clock. The browser runs it for Training and for prediction; the server runs it for the real fight.
 - **Authoritative server.** Online fights run on Cloudflare Workers, one Durable Object per arena (`server/`). Clients send input frames only. The server owns positions, hits, health and the result, and sends a snapshot after every tick. Quick Match pairs players from the same part of the world first and creates their arena there.
 - **Prediction.** The client redraws the fight from each snapshot forward with its own unacknowledged inputs, so your capybara answers your keys at once, and blends corrections away over a tenth of a second. Hits, health and armor are never predicted: a damage number on screen is always one the server sent.
+- **A computer that plays by the rules.** The opponent of an empty queue (`src/bot/`) is shown only what a player sees, a reaction time late, its own fighter included: it knows nothing sooner than a player could have seen it. It misjudges like a person and can only press the keys a player has. The fight runs in the browser on the same simulation.
 - **Nothing stored.** No accounts, no cookies, no database. A display name lives only in the arena it is used in.
 - **Locked down.** Every page is served with a strict Content-Security-Policy (scripts and styles by hash only), no framing, HSTS, and per-address limits on new connections.
 - **Balance by simulation.** `tools/balance.mjs` plays hundreds of thousands of fights between scripted players of equal skill to check that neither class is the better pick (`SPEC.md`, section 2.14).
@@ -51,6 +53,7 @@ There is no fence: a hit that pushes a fighter across the shore puts them in the
 src/config.js      every gameplay number
 src/core/          the simulation: movement, swings, hits, knockback, rolls, the water (shared by client and server)
 src/net/           protocol helpers and the client-side predictor (no DOM)
+src/bot/           the computer opponent of Quick Match (no DOM)
 src/render/        the art: pure Canvas drawing code
 src/client/        screens, keyboard, mouse and touch input, the frame loop, the WebSocket connection
 server/            arena rules, the Quick Match queue, the site (redirects, headers, limits), the Cloudflare Worker

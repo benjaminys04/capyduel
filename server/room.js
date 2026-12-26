@@ -25,6 +25,8 @@ function validate(msg, config, channel) {
   if (t === 'ping') return Number.isFinite(msg.c) ? null : 'badMessage';
   if (channel === 'lobby') {
     if (t !== 'queue') return 'badMessage';
+    // How long this player waits for a live opponent, in seconds (SPEC 9.4). Left out, the queue's own limit holds.
+    if (msg.wait !== undefined && !(Number.isFinite(msg.wait) && msg.wait >= 0)) return 'badMessage';
   } else {
     if (t === 'ready' || t === 'leave') return null;
     if (t === 'in') return validInputs(msg) ? null : 'badMessage';

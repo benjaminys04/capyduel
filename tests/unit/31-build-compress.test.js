@@ -22,7 +22,7 @@ test('two site builds produce identical HTML, Brotli and gzip files that decode 
       assert.deepEqual(brotliDecompressSync(files[page + '.br']), files[page]);
       assert.deepEqual(gunzipSync(files[page + '.gz']), files[page]);
     }
-    assert.ok(files['index.html.br'].length < 110_000, 'Brotli game page must be under 110,000 bytes');
+    assert.ok(files['index.html.br'].length < 150_000, 'Brotli game page must be under 150,000 bytes');
     return files;
   }
 

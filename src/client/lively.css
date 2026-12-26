@@ -1,0 +1,253 @@
+/* Menu liveliness for Capy Duel: calm, warm motion scoped strictly to the title and class select screens.
+   Appended after ui.css. Animates only transform and opacity; respects prefers-reduced-motion. */
+
+/* ---- wordmark: slow left-to-right bob wave across all three stacked letter layers */
+#ui .screen-title .wm-letter {
+  animation: capy-bob 3.6s ease-in-out infinite;
+  animation-delay: calc(-3.6s + var(--i, 0) * 0.14s);
+}
+@keyframes capy-bob {
+  0%, 100% { transform: translateY(var(--drop, 0px)) rotate(var(--tilt, 0deg)); }
+  50% { transform: translateY(calc(var(--drop, 0px) - 5px)) rotate(calc(var(--tilt, 0deg) + 1deg)); }
+}
+
+/* ---- sparkles: soft twinkle on independent beats (title wordmark and class select heading) */
+#ui .screen-title .wm-sparkle .icon,
+#ui .screen-select .select-heading .icon-sparkle {
+  animation: capy-twinkle 3.2s ease-in-out infinite;
+}
+#ui .screen-title .wm-sparkle-1 .icon { animation-duration: 2.9s; animation-delay: -0.4s; }
+#ui .screen-title .wm-sparkle-2 .icon { animation-duration: 3.5s; animation-delay: -1.7s; }
+#ui .screen-title .wm-sparkle-3 .icon { animation-duration: 2.5s; animation-delay: -0.9s; }
+#ui .screen-select .select-heading .icon-sparkle:first-child { animation-duration: 3.2s; animation-delay: -0.5s; }
+#ui .screen-select .select-heading .icon-sparkle:last-child { animation-duration: 3.8s; animation-delay: -2.1s; }
+@keyframes capy-twinkle {
+  0%, 100% { transform: scale(0.84) rotate(-8deg); opacity: 0.68; }
+  50% { transform: scale(1.12) rotate(10deg); opacity: 1; }
+}
+
+/* ---- ambient drift on the title board: behind fighters and controls, in front of the glass */
+#ui .screen-title .title-drift {
+  position: absolute;
+  left: 15px;
+  top: 13px;
+  width: 1250px;
+  height: 690px;
+  border-radius: 31px;
+  overflow: hidden;
+  pointer-events: none;
+}
+#ui .screen-title .drift-item {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+#ui .screen-title .drift-petal {
+  border-radius: 70% 30% 70% 30%;
+  border: 1.5px solid rgba(196, 98, 30, 0.35);
+}
+#ui .screen-title .drift-sparkle .icon {
+  width: 100%;
+  height: 100%;
+}
+#ui .screen-title .drift-1 {
+  left: 60px;
+  top: 110px;
+  width: 13px;
+  height: 9px;
+  background: var(--capy-accent-hi);
+  animation: capy-drift-1 17s linear -4.5s infinite;
+}
+#ui .screen-title .drift-2 {
+  left: 880px;
+  top: 82px;
+  width: 14px;
+  height: 14px;
+  animation: capy-drift-2 15s linear -9.2s infinite;
+}
+#ui .screen-title .drift-3 {
+  left: 240px;
+  top: 28px;
+  width: 12px;
+  height: 8px;
+  background: var(--capy-bad-hi);
+  border-color: rgba(168, 50, 31, 0.28);
+  animation: capy-drift-3 21s linear -13.5s infinite;
+}
+#ui .screen-title .drift-4 {
+  left: 820px;
+  top: 230px;
+  width: 11px;
+  height: 8px;
+  background: var(--capy-warn);
+  border-color: rgba(180, 124, 20, 0.35);
+  animation: capy-drift-4 19s linear -6.3s infinite;
+}
+#ui .screen-title .drift-5 {
+  left: 95px;
+  top: 270px;
+  width: 12px;
+  height: 12px;
+  animation: capy-drift-5 16s linear -11.4s infinite;
+}
+@keyframes capy-drift-1 {
+  0% { transform: translate(0, 0) rotate(-18deg); opacity: 0; }
+  15% { opacity: 0.65; }
+  50% { transform: translate(175px, 68px) rotate(14deg); opacity: 0.62; }
+  85% { opacity: 0.58; }
+  100% { transform: translate(350px, 120px) rotate(42deg); opacity: 0; }
+}
+@keyframes capy-drift-2 {
+  0% { transform: translate(0, 0) scale(0.85) rotate(-12deg); opacity: 0; }
+  16% { opacity: 0.62; }
+  50% { transform: translate(155px, 54px) scale(1.05) rotate(16deg); opacity: 0.68; }
+  84% { opacity: 0.55; }
+  100% { transform: translate(300px, 118px) scale(0.85) rotate(36deg); opacity: 0; }
+}
+@keyframes capy-drift-3 {
+  0% { transform: translate(0, 0) rotate(12deg); opacity: 0; }
+  15% { opacity: 0.6; }
+  50% { transform: translate(115px, 118px) rotate(-16deg); opacity: 0.64; }
+  85% { opacity: 0.55; }
+  100% { transform: translate(235px, 230px) rotate(22deg); opacity: 0; }
+}
+@keyframes capy-drift-4 {
+  0% { transform: translate(0, 0) rotate(-10deg); opacity: 0; }
+  16% { opacity: 0.58; }
+  50% { transform: translate(170px, 42px) rotate(20deg); opacity: 0.62; }
+  84% { opacity: 0.52; }
+  100% { transform: translate(340px, 102px) rotate(-8deg); opacity: 0; }
+}
+@keyframes capy-drift-5 {
+  0% { transform: translate(0, 0) scale(0.85) rotate(8deg); opacity: 0; }
+  16% { opacity: 0.55; }
+  50% { transform: translate(150px, 34px) scale(1.06) rotate(-14deg); opacity: 0.62; }
+  84% { opacity: 0.5; }
+  100% { transform: translate(290px, 84px) scale(0.85) rotate(20deg); opacity: 0; }
+}
+
+/* ---- pointer micro-answers: inner icons only, never moving the button box */
+#ui .screen-title .mode-go .icon,
+#ui .screen-select .btn-start .icon,
+#ui .screen-select .btn-back .icon,
+#ui .screen-select .arena-switch-go .icon {
+  transition: transform 160ms cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  #ui .screen-title .mode:hover .mode-icon .icon {
+    animation: capy-wiggle 420ms ease-in-out;
+  }
+  #ui .screen-title .mode:hover .mode-go .icon {
+    transform: translateX(3px);
+  }
+  #ui .screen-select .btn-start:hover .icon {
+    transform: translateX(4px);
+  }
+  #ui .screen-select .btn-back:hover .icon {
+    transform: translateX(-3px);
+  }
+  #ui .screen-select .arena-switch:hover .arena-switch-go .icon {
+    transform: translateX(2px);
+  }
+}
+@keyframes capy-wiggle {
+  0% { transform: rotate(0deg) scale(1); }
+  25% { transform: rotate(-10deg) scale(1.08); }
+  55% { transform: rotate(8deg) scale(1.06); }
+  80% { transform: rotate(-4deg) scale(1.02); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+
+/* ---- class select: slow sunlit turn behind the chosen capybara, gentle Start glow */
+#ui .screen-select .card[aria-pressed="true"] .card-stage::before {
+  animation: capy-rays 60s linear infinite;
+}
+@keyframes capy-rays {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+#ui .screen-select .btn-start {
+  position: relative;
+}
+#ui .screen-select .btn-start::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 20px;
+  pointer-events: none;
+  box-shadow: 0 0 18px 4px rgba(240, 138, 60, 0.42);
+  opacity: 0;
+  animation: capy-start-glow 2.8s ease-in-out 0.3s infinite;
+}
+#ui .screen-select .btn-start:active::after,
+#ui .screen-select .btn-start:disabled::after {
+  animation: none;
+  opacity: 0;
+}
+@keyframes capy-start-glow {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
+}
+
+/* ---- soft arrival: opacity >= 0.65, translate <= 5 px, finished under 300 ms, backwards fill */
+@keyframes capy-arrive {
+  from { opacity: 0.65; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes capy-arrive-fade {
+  from { opacity: 0.65; }
+  to { opacity: 1; }
+}
+@keyframes capy-arrive-centered {
+  from { opacity: 0.65; transform: translateX(-50%) translateY(5px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+#ui .screen-title .wordmark { animation: capy-arrive 220ms ease-out 0ms backwards; }
+#ui .screen-title .tagline { animation: capy-arrive 210ms ease-out 30ms backwards; }
+#ui .screen-title .title-fighter { animation: capy-arrive 230ms ease-out 40ms backwards; }
+#ui .screen-title .modes { animation: capy-arrive 210ms ease-out 50ms backwards; }
+#ui .screen-title .arenas { animation: capy-arrive 200ms ease-out 80ms backwards; }
+
+#ui .screen-select .select-heading { animation: capy-arrive 210ms ease-out 0ms backwards; }
+#ui .screen-select .invite-banner { animation: capy-arrive-centered 210ms ease-out 0ms backwards; }
+#ui .screen-select .arena-switch { animation: capy-arrive-fade 200ms ease-out 20ms backwards; }
+#ui .screen-select .cards { animation: capy-arrive 220ms ease-out 30ms backwards; }
+#ui .screen-select .rule { animation: capy-arrive 210ms ease-out 55ms backwards; }
+#ui .screen-select .actions { animation: capy-arrive 205ms ease-out 75ms backwards; }
+
+/* ---- reduced motion: everything added here stands still in its resting state */
+@media (prefers-reduced-motion: reduce) {
+  #ui .screen-title .wm-letter,
+  #ui .screen-title .wm-sparkle .icon,
+  #ui .screen-title .wordmark,
+  #ui .screen-title .tagline,
+  #ui .screen-title .title-fighter,
+  #ui .screen-title .modes,
+  #ui .screen-title .arenas,
+  #ui .screen-title .mode:hover .mode-icon .icon,
+  #ui .screen-select .select-heading,
+  #ui .screen-select .select-heading .icon-sparkle,
+  #ui .screen-select .invite-banner,
+  #ui .screen-select .arena-switch,
+  #ui .screen-select .cards,
+  #ui .screen-select .rule,
+  #ui .screen-select .actions,
+  #ui .screen-select .card[aria-pressed="true"] .card-stage::before,
+  #ui .screen-select .btn-start::after {
+    animation: none;
+  }
+  #ui .screen-title .title-drift,
+  #ui .screen-title .drift-item {
+    animation: none;
+    opacity: 0;
+  }
+  #ui .screen-title .mode-go .icon,
+  #ui .screen-select .btn-start .icon,
+  #ui .screen-select .btn-back .icon,
+  #ui .screen-select .arena-switch-go .icon {
+    transition: none;
+    transform: none;
+  }
+}

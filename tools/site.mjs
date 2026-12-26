@@ -30,13 +30,14 @@ export const iconLinks = [
 const faq = [
   ['What is Capy Duel?', 'Capy Duel is a free 1v1 capybara fight game in your browser. Two players duel on a small island. You can also practice alone against a wooden dummy.'],
   ['Is Capy Duel free?', 'Yes. Training, friend duels and Quick Match are all free.'],
+  ['Can I play Capy Duel against the computer?', 'Yes. Choose Quick Match. If no other player joins within 5 to 10 seconds, a computer opponent steps in as a Knight or a Barbarian, so there is always a fight. A live player always comes first. You can also practice on a wooden dummy in the Training Arena.'],
   ['Do I need an account or a download?', 'No. Open capyduel.com in your browser, pick a mode and choose a capybara. You can leave the name field blank.'],
   ['How do I play Capy Duel with a friend?', 'Choose Play a Friend, pick your capybara and press Open arena. Use Copy link and send the link to your friend. They choose a capybara and press Enter arena. Keep both tabs visible for the countdown.'],
   ['Can I play on my phone?', 'Yes. Turn your phone sideways. Use the stick to move and the buttons to swing and roll. You can duel a friend who plays on a computer.'],
   ['Which capybara is better, Knight or Barbarian?', 'Neither. They are tuned to be an even match that plays differently. The Knight has fast swings, a layer of armor on top of its health and a very quick roll. It wins by stepping in, landing hits and getting out again. The Barbarian swings more slowly, pushes much farther and hits extra hard when it lands swings in a row. The Barbarian is a little easier to pick up and the Knight rewards practice. Both players can pick the same class.'],
   ['How do I win a duel?', 'Knock your opponent out or knock them into the water, even if they still have health. If time runs out, the player with the larger share of their health and armor left wins. It’s a draw if the two are level then or if both players fall at once.'],
   ['What happens if someone leaves?', 'Leaving or disconnecting during the countdown or fight forfeits the round. The other player wins. In a friend arena, the player who stays can reuse the same link.'],
-  ['Does Capy Duel collect my data?', 'There are no accounts, cookies, ads or analytics. Your opponent sees your guest name. Your browser remembers your name and class on this device. The game uses your IP address to limit new connections. In Quick Match it also works out which part of the world you are in, to find you a nearby opponent and server. It stores neither.'],
+  ['Does Capy Duel collect my data?', 'There are no accounts, cookies, ads or analytics. Your opponent sees your guest name. Your browser remembers your name, class and arena on this device. The game uses your IP address to limit new connections. In Quick Match it also works out which part of the world you are in, to find you a nearby opponent and server. It stores neither.'],
 ];
 
 function metadata(pageTitle, summary, url, entities) {
@@ -162,8 +163,10 @@ ${guideHead()}
 <ul>
 <li><strong>Training Arena</strong> lets you swing at a wooden dummy. Give it armor and watch your hits use the armor up before they reach its health. The side panel shows your last hit, your damage per second, your total damage and your hit count. Practice how close you need to get before you swing.</li>
 <li><strong>Play a Friend</strong> opens an arena for two. Pick a class, press Open arena, then Copy link. Send the link to your friend so they can enter.</li>
-<li><strong>Quick Match</strong> pairs you with the next waiting player. Choose your class and press Find match.</li>
+<li><strong>Quick Match</strong> pairs you with the next waiting player. Choose your class and press Find match. If nobody joins within 5 to 10 seconds, a computer opponent steps in, so there is always a fight.</li>
 </ul>
+<h2>Pick your arena</h2>
+<p>Fight in the Open Field, under the Golden Gate Bridge, in the Shahzadeh Mahan Garden or at the Xi’an Walled City. Pick your arena on the title screen. The pick is yours alone: your opponent sees the arena they picked, and the island you fight on is the same in all four.</p>
 <h2>Move, swing and roll</h2>
 <p><strong>On a computer</strong>, move with W A S D or the arrow keys. Aim with the mouse. Left click or press Space to swing. Press Shift or right click to roll toward your pointer.</p>
 <p><strong>On a phone</strong>, play in landscape. Move with the stick and tap the swing button. Your capybara aims automatically. Point the stick and tap the roll button to roll in that direction.</p>
@@ -194,7 +197,8 @@ function brief(config) {
 > A free 1v1 capybara fight game for friends and online opponents on phones and computers. Play in a web browser without an account or download.
 
 Knock your rival out or into the water. When time runs out, the player with the larger share of health and armor left wins. Equal shares mean a draw.
-Practice on a dummy in Training Arena, share a link through Play a Friend, or join Quick Match.
+Practice on a dummy in Training Arena, share a link through Play a Friend, or join Quick Match. If nobody joins a Quick Match within 5 to 10 seconds, a computer opponent steps in.
+Pick one of four arenas for your own screen: the Open Field, the Golden Gate Bridge, the Shahzadeh Mahan Garden or the Xi'an Walled City.
 Move with WASD or arrows, aim with the mouse, click or press Space to swing, and use Shift or right click to roll.
 On a phone, turn sideways and use the stick, swing and roll buttons.
 

@@ -5,17 +5,29 @@ import { createPredictor } from '../net/predictor.js';
 import { createAnimation } from './anim.js';
 import { createEffects } from './fx.js';
 import { connect } from './net.js';
+import { createSolo } from './solo.js';
 
 const versions = { v: PROTOCOL_VERSION, cv: CONFIG.version };
+// What ends a Quick Match search without a live opponent: the queue's "nobody came", a lost connection, and an
+// arena that has closed, is full or went quiet before the other player sat down.
+const unmet = new Set(['noMatch', 'lost', 'noRoom', 'full', 'idle']);
 const reasons = {
   noRoom: 'This arena has closed.', full: 'This arena is full.', badVersion: 'Please reload the page.',
   idle: 'The arena closed because nothing happened for a while.', lost: 'Connection lost.',
-  noMatch: 'Nobody else is looking for a match right now',
   rateLimited: 'Too many messages. Please try again.', badMessage: 'Please reload the page.',
 };
 
 export function createOnline({ input, debug, show, banner, notify, inviteOrigin, config = CONFIG, openSocket = connect,
-  visible = () => document.visibilityState === 'visible', blocked = () => false, now = () => performance.now() }) {
+  visible = () => document.visibilityState === 'visible', blocked = () => false, now = () => performance.now(),
+  random = Math.random }) {
+  // The fight against the computer that Quick Match falls back on when no live player joins in time (SPEC 8.4).
+  const solo = createSolo({ input, debug, show: id => show(id), config, random, now, blocked });
+  // While a Quick Match waits for a live player: { seconds, since, verdict }. `seconds` is how long this player
+  // waits; `verdict` is set once the queue has said that nobody came, or the queue or the arena it named cannot be
+  // used. The search is over only when a fight begins: a match alone does not end it, and neither does an opponent
+  // who sits in the arena, so a player whose opponent never arrives, leaves again or is not looking is not left
+  // waiting.
+  let hold = null;
   let socket, screen, invitation, inviteStatus, watching, joining, profile, kind;
   let room, you, paired, readySent, owed, friendLeft, lastError;
   let predictor, animation, result, effects = createEffects();
@@ -34,6 +46,8 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
   }
 
   function close() {
+    hold = null;
+    solo.close();
     if (socket?.status === 'open' && you != null && !lastError) socket.send({ t: 'leave' });
     socket?.close();
     notify(false);
@@ -64,6 +78,13 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
   }
 
   function fail(code = 'lost', message) {
+    if (hold && unmet.has(code)) {
+      // Nobody came, or the queue or the arena cannot be used: the computer steps in once the wait is over.
+      hold.verdict = true;
+      socket.close();
+      return;
+    }
+    hold = null;
     owed = false;
     lastError = { code, message: reasons[code] || message || reasons.lost };
     input.release();
@@ -85,7 +106,12 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     lastError = null;
     const current = openSocket(path, {
       open() {
-        if (socket === current && path === PATHS.queue) current.send({ t: 'queue', ...versions });
+        // The queue is told how long this player still waits, so that it alone decides: a match, or nobody in time.
+        // The wait runs from the start of the search, so a connection that took a moment to open asks for less.
+        if (socket === current && path === PATHS.queue) {
+          const left = hold && Math.max(0, hold.seconds - (now() - hold.since) / 1000);
+          current.send({ t: 'queue', ...versions, ...(hold && { wait: Math.round(left * 100) / 100 }) });
+        }
       },
       message(msg) {
         if (socket === current && !lastError) receive(msg);
@@ -124,6 +150,8 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     }
     if (mode === 'quick') {
       begin('quick', player);
+      const { min, max } = config.computer.wait;
+      hold = { seconds: min + (max - min) * random(), since: now(), verdict: false };
       open(PATHS.queue);
       enter('queue');
     } else {
@@ -181,6 +209,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
 
   function beginRound(msg) {
     clearFight();
+    hold = null;
     paired = true;
     readySent = owed = false;
     round = msg.round;
@@ -229,6 +258,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
   function receive(msg) {
     switch (msg.t) {
       case 'matched':
+        // A live player was found. The search's clock runs on until the fight with that player begins (beginRound).
         open(PATHS.room + msg.code);
         enter('duel');
         break;
@@ -270,7 +300,32 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     checkReady();
   }
 
+  // Runs every tick of the wait for a live player, in the queue and then in the arena the queue named, until a
+  // fight begins there. The fight against the computer begins when the queue has said that nobody came (or the
+  // arena cannot be used) and this player's wait is over, or when no fight has begun a little past that; never
+  // while the page is hidden or asks the player to turn the phone.
+  function wait() {
+    const waited = (now() - hold.since) / 1000;
+    const due = hold.verdict ? waited >= hold.seconds : waited >= hold.seconds + config.computer.grace;
+    if (!due || !visible() || blocked()) return;
+    // Both players have asked for the fight: it is starting, however late this player came back to the page.
+    if (readySent && you != null && room?.seats[1 - you]?.ready) return;
+    hold = null;
+    const last = socket;
+    // An arena this player sits in alone is left, so that the seat is free at once.
+    if (last.status === 'open' && you != null) last.send({ t: 'leave' });
+    socket = null; // nothing the queue or the arena still sends is acted on
+    last.close();
+    clearFight();
+    room = you = null;
+    paired = readySent = owed = friendLeft = joining = false;
+    solo.start(profile);
+    enter('duel');
+  }
+
   function advance() {
+    if (solo.active) return solo.advance();
+    if (hold) return wait();
     if (!predictor || lastError) return;
     if (result) {
       predictor.tick(null);
@@ -300,6 +355,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
   }
 
   function view() {
+    if (solo.active) return solo.view();
     const me = seat(you);
     const foe = you == null ? null : seat(1 - you);
     const waiting = !me ? 'Connecting…' : foe ? `Waiting for ${foe.name} to come back…`
@@ -309,28 +365,31 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
     const current = phase();
     const fight = current === 'fight' && !result && predictor.state.tick < ticks(CONFIG.duel.countdown) + ticks(0.8);
     return {
-      kind, phase: current, me, foe, classId: profile?.classId, rtt: socket.rtt, ended: Boolean(result),
+      kind, computer: false, phase: current, me, foe, classId: profile?.classId, rtt: socket.rtt, ended: Boolean(result),
       notice: kind === 'quick' && me && !foe ? (friendLeft ? 'Your opponent left.' : 'Waiting for your opponent…') : waiting,
       link: kind === 'friend' && me && !foe ? inviteLink(inviteOrigin, room.code) : null,
       countdown: result ? '' : cd ? String(Math.ceil(cd / CONFIG.tickRate)) : fight ? 'Fight!' : '',
       seconds: Math.ceil(timeLeft / CONFIG.tickRate), confirm: confirmUntil > now(),
       result: current === 'result' ? result : null, rematch, readySent,
       findNew: kind === 'quick' && (current === 'result' || friendLeft),
-      error: lastError, retry: lastError?.code === 'noMatch',
+      error: lastError,
     };
   }
 
   function inspect() {
+    if (solo.active) return solo.inspect();
     if (!socket) return null;
     return {
       status: socket.status, code: room?.code ?? invitation, kind, phase: screen === 'duel' ? phase() : screen,
       round, you, seats: room?.seats ?? [null, null],
       link: room && kind === 'friend' ? inviteLink(inviteOrigin, room.code) : null,
       rtt: socket.rtt, q, pending: predictor?.pending ?? 0, errors: predictor?.errors ?? [], lastError,
+      computer: false, wait: hold ? hold.seconds : null,
     };
   }
 
   function leave() {
+    if (solo.active) return solo.leave();
     if (!lastError && !result && (predictor || room?.phase === 'fight' && you != null) && now() >= confirmUntil) {
       confirmUntil = now() + 3000;
       return;
@@ -339,6 +398,7 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
   }
 
   function pick(classId) {
+    if (solo.active) return solo.pick(classId);
     if (!result || lastError) return;
     profile.classId = classId;
     socket.send({ t: 'class', classId });
@@ -346,12 +406,15 @@ export function createOnline({ input, debug, show, banner, notify, inviteOrigin,
 
   return {
     watch, opensNew, start, close, leave, visibility, recheck, advance, view, inspect, pick,
-    rematch() { if (result && !lastError) ready(); },
+    rematch() {
+      if (solo.active) solo.rematch();
+      else if (result && !lastError) ready();
+    },
     queue() { start('quick', profile); },
     lag(ms) { latency = Number.isFinite(ms) ? Math.max(0, ms) : 0; },
-    sample(time, alpha) { return animation?.sample(time, alpha) ?? []; },
-    get playing() { return Boolean(predictor && !result && !lastError); },
-    get state() { return predictor?.state ?? null; },
-    get effects() { return effects; },
+    sample(time, alpha) { return solo.active ? solo.sample(time, alpha) : animation?.sample(time, alpha) ?? []; },
+    get playing() { return solo.active ? solo.playing : Boolean(predictor && !result && !lastError); },
+    get state() { return solo.active ? solo.state : predictor?.state ?? null; },
+    get effects() { return solo.active ? solo.effects : effects; },
   };
 }
