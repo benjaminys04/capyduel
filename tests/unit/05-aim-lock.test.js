@@ -67,7 +67,7 @@ test('2.6 the hit direction is locked: turning away after the start still hits t
   const events = runTicks(state, T.L, only(0, (tick) => frame({ aim: tick === 1 ? 0 : Math.PI, attack: tick === 1 })));
   const hits = ofType(events, 'hit');
   assert.deepStrictEqual(hits.map((h) => h.tick), [1 + T.W]);
-  assert.equal(state.dummy.health, 90);
+  assert.equal(state.dummy.health, 88);
 });
 
 test('2.6 the hit direction is locked: a swing started facing away is not redirected by aiming at the dummy', () => {

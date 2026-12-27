@@ -8,8 +8,9 @@ import { interval } from './report.js';
 const n = 4000;
 const classes = ['knight', 'barbarian'];
 const disabled = settings(['kits.barbarian.combo=null']);
-// Two controls with the Knight's kit on both sides. With the locked stats the two classes are no longer worth the same
-// number of plain hits (the Knight has 25 armor on top of its health since 16 Dec 2026), so that row is only reported.
+// Two controls with the Knight's kit on both sides. With the locked stats that row is only reported: what the two
+// classes are worth in plain hits follows from those stats (nine hits each way with the Knight at 12 damage and 25
+// armor on top of its health; ten against nine while it dealt 10).
 // With the Knight's stats on both sides as well, the class is a name and nothing else: that row must read 50%.
 const sameKit = structuredClone(CONFIG);
 sameKit.kits.barbarian = structuredClone(sameKit.kits.knight);

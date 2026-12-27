@@ -47,8 +47,8 @@ test('6.2 the statistics do not change before the hit tick and change on it', ()
 });
 
 for (const [classId, armor, damage] of [
-  ['knight', 0, 10],
-  ['knight', 25, 10],
+  ['knight', 0, 12],
+  ['knight', 25, 12],
   ['barbarian', 0, 15],
   ['barbarian', 25, 15],
 ]) {
@@ -96,15 +96,18 @@ test('6.2 a scripted Barbarian sequence across both armor settings and across a 
   assert.deepEqual(ticksOf(all, 'dummyReset'), ticksOf(all, 'dummyBroken').map(t => t + B.RESET));
 });
 
-test('6.2 a scripted Knight sequence: 10, 10 on armor 0, then 10, 10, 10 through armor 25', () => {
+test('6.2 a scripted Knight sequence: 12, 12 on armor 0, then 12, 12, 12 through armor 25', () => {
   const state = trainingAt('knight', -80, 0);
   const hold = only(0, holdAttack(0));
   runToTick(state, 1 + K.W + K.L, hold);
-  assert.deepStrictEqual(state.stats, { lastHit: 10, totalDamage: 20, hitCount: 2 });
+  assert.deepStrictEqual(state.stats, { lastHit: 12, totalDamage: 24, hitCount: 2 });
   setDummyArmor(state, 25);
-  runToTick(state, 1 + K.W + 4 * K.L, hold);
-  assert.deepStrictEqual(state.stats, { lastHit: 10, totalDamage: 50, hitCount: 5 });
-  assert.equal(state.dummy.health, 75);
+  const events = runToTick(state, 1 + K.W + 4 * K.L, hold);
+  assert.deepEqual(ofType(events, 'hit').map(h => [h.damage, h.absorbed, h.targetArmor, h.targetHealth]), [
+    [12, 12, 13, 76], [12, 12, 1, 76], [12, 1, 0, 65],
+  ]);
+  assert.deepStrictEqual(state.stats, { lastHit: 12, totalDamage: 60, hitCount: 5 });
+  assert.equal(state.dummy.health, 65);
 });
 
 test('6.2 the statistics equal the hit events on every tick of a 2500-tick pseudo-random session with armor toggles', () => {

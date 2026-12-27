@@ -332,11 +332,11 @@ test('2.8 a draw: both fighters fall on the same tick, winnerId null and reason 
   assertPlainJson(state);
 });
 
-test('2.8 a draw between a Knight and a Barbarian (10 and 15 damage after armor is gone)', () => {
+test('2.8 a draw between a Knight and a Barbarian (12 and 15 damage after armor is gone)', () => {
   const state = duelAt('knight', 'barbarian');
   state.fighters[0].armor = 0;
   state.fighters[0].health = 15;
-  state.fighters[1].health = 10;
+  state.fighters[1].health = 12;
   const impact = 1 + Math.max(...state.fighters.map(f => f.windupTicks));
   const events = runTicks(state, impact, (tick) => ({
     0: frame({ aim: 0, attack: tick === impact - state.fighters[0].windupTicks }),

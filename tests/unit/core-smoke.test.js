@@ -47,9 +47,9 @@ test('held attack breaks the dummy, then a timed swing hits on the reset tick', 
 
 test('all class pairs deal the same damage to a fighter and matching dummy', () => {
   for (const [left, right, armor, damage] of [
-    ['knight', 'barbarian', 0, 10],
+    ['knight', 'barbarian', 0, 12],
     ['barbarian', 'knight', 25, 15],
-    ['knight', 'knight', 25, 10],
+    ['knight', 'knight', 25, 12],
     ['barbarian', 'barbarian', 0, 15],
   ]) {
     const training = createTraining({ classId: left, dummyArmor: armor });

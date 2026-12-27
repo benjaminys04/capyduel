@@ -195,11 +195,12 @@ test('2.9 a swing active on the reset tick hits the fresh dummy', () => {
   const state = trainingAt('knight', -80, 0);
   const reset = hitSeries('knight').at(-1).tick + T.RESET;
   runToTick(state, reset - T.RESET, only(0, holdAttack()));
+  assert.equal(state.stats.hitCount, 9, 'the ninth hit breaks the unarmored dummy');
   runToTick(state, reset - 1, only(0, tapOn([reset - T.W])));
   assertEvents(runTicks(state, 1), [
     { type: 'dummyReset', tick: reset },
-    { type: 'hit', tick: reset, attackerId: 0, targetId: 'dummy', damage: 10, power: 1, streak: 0,
-      absorbed: 0, targetArmor: 0, targetHealth: 90, x: 0, y: 0, angle: 0 },
+    { type: 'hit', tick: reset, attackerId: 0, targetId: 'dummy', damage: 12, power: 1, streak: 0,
+      absorbed: 0, targetArmor: 0, targetHealth: 88, x: 0, y: 0, angle: 0 },
   ]);
 });
 

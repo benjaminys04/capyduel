@@ -8,11 +8,11 @@ import { altConfig } from './helpers.js';
 
 // Pin the current config here so tuning only changes one test file.
 const SPEC_CONFIG = {
-  version: 5,
+  version: 6,
   tickRate: 60,
   arena: { grassRadius: 210, waterWidth: 134 },
   classes: {
-    knight: { id: 'knight', name: 'Knight Capybara', weapon: 'Sword', maxHealth: 100, baseDamage: 10, armor: 25 },
+    knight: { id: 'knight', name: 'Knight Capybara', weapon: 'Sword', maxHealth: 100, baseDamage: 12, armor: 25 },
     barbarian: { id: 'barbarian', name: 'Barbarian Capybara', weapon: 'Mace', maxHealth: 100, baseDamage: 15, armor: 0 },
   },
   kits: {
@@ -23,7 +23,7 @@ const SPEC_CONFIG = {
       combo: null,
     },
     barbarian: {
-      swing: { windup: 0.2, active: 0.1, cooldown: 0.75, reach: 86, arcDegrees: 90, moveFactor: 1 },
+      swing: { windup: 0.2, active: 0.1, cooldown: 0.68, reach: 86, arcDegrees: 90, moveFactor: 1 },
       knockback: { distance: 55, time: 0.2 },
       roll: { distance: 120, time: 0.45, cooldown: 2.5 },
       combo: { hits: 3, damageFactor: 3, knockbackFactor: 1.5 },
@@ -49,7 +49,7 @@ const SPEC_CONFIG = {
     timeLimit: 120,
   },
   computer: {
-    wait: { min: 5, max: 8 },
+    wait: { min: 5, max: 5 },
     grace: 2,
     name: 'Computer',
     levels: [
@@ -139,13 +139,13 @@ function everyObject(value, path, visit) {
   for (const key of Object.keys(value)) everyObject(value[key], `${path}.${key}`, visit);
 }
 
-test('2.3 class table, Knight Capybara: Sword, health 100, base damage 10, armor 25', () => {
+test('2.3 class table, Knight Capybara: Sword, health 100, base damage 12, armor 25', () => {
   const k = CONFIG.classes.knight;
   assert.equal(k.id, 'knight');
   assert.equal(k.name, 'Knight Capybara');
   assert.equal(k.weapon, 'Sword');
   assert.equal(k.maxHealth, 100);
-  assert.equal(k.baseDamage, 10);
+  assert.equal(k.baseDamage, 12);
   assert.equal(k.armor, 25);
 });
 
@@ -227,13 +227,13 @@ test('6.1 CONFIG rejects writes: changing, adding or deleting a value throws', (
     delete CONFIG.classes.knight;
   }, TypeError);
   assert.equal(CONFIG.tickRate, 60);
-  assert.equal(CONFIG.classes.knight.baseDamage, 10);
+  assert.equal(CONFIG.classes.knight.baseDamage, 12);
   assert.equal(CONFIG.classes.barbarian.armor, 0);
   assert.deepStrictEqual(CONFIG.training.dummy.armorOptions, [0, 25]);
 });
 
 test('3 kit tick counts and recovery by class', () => {
-  for (const [id, expected] of [['knight', [7, 6, 27, 14, 9, 15, 180]], ['barbarian', [12, 6, 45, 27, 12, 27, 150]]]) {
+  for (const [id, expected] of [['knight', [7, 6, 27, 14, 9, 15, 180]], ['barbarian', [12, 6, 41, 23, 12, 27, 150]]]) {
     const { swing, knockback, roll } = CONFIG.kits[id];
     const w = ticks(swing.windup), a = ticks(swing.active), c = ticks(swing.cooldown);
     assert.deepEqual([w, a, c, c - w - a, ticks(knockback.time), ticks(roll.time), ticks(roll.cooldown)], expected);

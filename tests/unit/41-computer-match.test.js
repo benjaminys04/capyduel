@@ -91,7 +91,7 @@ test('the search tells the queue how long this player waits: a time drawn betwee
     assert.equal(game.inspect().wait, wait.min + (wait.max - wait.min) * draw);
     assert.equal(game.view().computer, false);
   }
-  assert.ok(wait.min >= 5 && wait.max + grace <= 10, 'a search lasts 5 to 10 seconds');
+  assert.ok(wait.min === 5 && wait.max === 5 && wait.max + grace <= 7, 'a search lasts 5 seconds, 7 at most when the queue is silent');
 });
 
 test('a connection that opens late asks the queue for what is left of the wait, and for nothing once it is over', () => {

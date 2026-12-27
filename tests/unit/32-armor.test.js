@@ -1,6 +1,6 @@
 // The armor rule of 16 Dec 2026 (SPEC 2.4, 2.9, 6.2, 9.3). Expected sequences use the tick and combo rules in helpers.js.
 // The numbers in the test names are the points of the rule:
-//  1  classes: Knight 100 health, 10 damage, 25 armor; Barbarian 100, 15, 0
+//  1  classes: Knight 100 health, 12 damage, 25 armor; Barbarian 100, 15, 0
 //  2  damage of a hit = max(0, base damage × power); the target does not change it
 //  3  a hit lands on the armor first, and what the armor cannot take goes through to health on the same hit
 //  4  armor never comes back in a fight: only a new state, setDummyArmor and the dummy's reset set it
@@ -10,7 +10,7 @@
 //  8  the dummy: its armor options, setDummyArmor as a refill, the reset, statistics of the full damage
 //  9  exports: computeDamage(baseDamage, power), splitDamage(armor, damage), timeResult([a, b])
 // 10  the time limit: the larger share of health and armor left wins, equal shares draw
-// 11  config version 5
+// 11  config version 6
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../../src/config.js';
@@ -27,7 +27,7 @@ const classes = Object.keys(CONFIG.classes);
 const attack = [holdAttack()];
 
 test('armor 2, 3, 9 | damage and split across the armor boundary', () => {
-  for (const base of [-10, 0, 0.5, 1, 10, 15, 1000]) {
+  for (const base of [-10, 0, 0.5, 1, 12, 15, 1000]) {
     assert.equal(computeDamage(base), Math.max(0, base));
     for (const power of [-1, 0, 0.5, 1, CONFIG.kits.barbarian.combo.damageFactor, 10]) {
       const damage = Math.max(0, base * power);
@@ -151,10 +151,10 @@ test('armor 4 | no regeneration between swings or while the dummy stands', () =>
   for (const state of [duel, training]) {
     const target = state.dummy ?? state.fighters[1];
     runTicks(state, 1 + timing().W, attack);
-    checkPool(target, 15, 25, 100);
+    checkPool(target, 13, 25, 100);
     for (let tick = 0; tick < CONFIG.tickRate * 10; tick++) {
       step(state, {});
-      checkPool(target, 15, 25, 100);
+      checkPool(target, 13, 25, 100);
     }
   }
 });
@@ -170,10 +170,13 @@ test('armor 8 | same setting refills armor, switching also works while broken', 
   runTicks(state, 1 + timing().W, attack);
   refill(25);
   runTicks(state, timing().L, attack);
-  checkPool(state.dummy, 15, 25, 90);
+  checkPool(state.dummy, 13, 25, 88);
   refill(25);
   refill(0);
-  runTicks(state, hitSeries('knight', 0, CONFIG, 90).length * timing().L, attack);
+  // With armor off, eight more hits break the dummy from 88 health.
+  const events = runTicks(state, hitSeries('knight', 0, CONFIG, 88).length * timing().L, attack);
+  assert.equal(ofType(events, 'hit').length, 8);
+  assert.deepEqual(ticksOf(events, 'dummyBroken'), [state.tick]);
   assert.equal(state.dummy.broken, true);
   refill(25);
   refill(0);
@@ -374,12 +377,14 @@ test('armor 11 | health endpoint advertises the room version and the old page mu
   assert.equal(response.status, 200);
   const { cv, v } = await response.json();
   assert.deepEqual({ cv, v }, versions);
-  const h = host();
-  h.connect(0);
-  h.connect(1);
   const join = { t: 'join', v, cv, name: 'Jo', classId: 'knight' };
-  h.message(0, { ...join, cv: 4 });
-  assert.deepEqual(h.last(0), { t: 'error', code: 'badVersion', message: 'Please reload the page.' });
-  h.message(1, join);
-  assert.equal(h.last(1).you, 0);
+  for (const oldVersion of [4, 5]) {
+    const h = host();
+    h.connect(0);
+    h.connect(1);
+    h.message(0, { ...join, cv: oldVersion });
+    assert.deepEqual(h.last(0), { t: 'error', code: 'badVersion', message: 'Please reload the page.' });
+    h.message(1, join);
+    assert.equal(h.last(1).you, 0);
+  }
 });

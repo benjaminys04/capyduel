@@ -183,7 +183,7 @@ test('6.2 only a MISSING name gets the default: an empty-string name is kept', (
 
 test('4.3 life is one way: a defeated fighter stays defeated when its health is written back above 0 (health written by the test)', () => {
   const state = duelAt('knight', 'barbarian');
-  state.fighters[1].health = 10;
+  state.fighters[1].health = 12;
   runTicks(state, HIT_TICK, only(0, tapOn([1], 0)));
   assert.equal(state.fighters[1].alive, false, 'set-up: knocked out');
   state.fighters[1].health = 50;
@@ -198,7 +198,7 @@ test('4.3 life is one way: a defeated fighter stays defeated when its health is 
 test('2.6 targets are the other LIVING fighters: a swing through a defeated fighter hits nothing (result cleared by the test)', () => {
   // No rule produces a defeated fighter without a result, so the test clears the result itself.
   const state = duelAt('knight', 'barbarian');
-  state.fighters[1].health = 10;
+  state.fighters[1].health = 12;
   runTicks(state, HIT_TICK, only(0, tapOn([1], 0)));
   assert.equal(state.fighters[1].alive, false, 'set-up: knocked out');
   state.result = null;
@@ -240,7 +240,7 @@ test('2.6 every press sets the buffer again: a second press while the buffer is 
 test('2.8 defeat sets vx and vy to 0 for a victim that was walking when the blow landed', () => {
   // → tests/unit/13-defeat-result.test.js
   const state = duelAt('knight', 'barbarian', { ax: -40, bx: 60 });
-  state.fighters[1].health = 10;
+  state.fighters[1].health = 12;
   const inputs = (tick) => ({ 0: frame({ aim: 0, attack: tick === 1 }), 1: frame({ moveX: -1, moveY: 0.5, aim: Math.PI }) });
   runTicks(state, HIT_TICK - 1, inputs);
   assert.ok(state.fighters[1].vx < -100 && state.fighters[1].vy > 50, 'set-up: the victim is walking on both axes');
@@ -265,7 +265,7 @@ test('2.10 / 6.2 during the countdown attackHeld follows the SANITISED attack: o
 test('2.8 after a result the shore hold and the bodies still hold (only swing starts and hits are switched off)', () => {
   // → tests/unit/13-defeat-result.test.js. Today only the pseudo-random duels of 18 and core-smoke catch mutant R39.
   const state = duelAt('knight', 'barbarian');
-  state.fighters[1].health = 10;
+  state.fighters[1].health = 12;
   runTicks(state, HIT_TICK, only(0, tapOn([1], 0)));
   assert.ok(state.result, 'set-up: knockout');
   runTicks(state, 120, only(0, frame({ moveX: 1 })));

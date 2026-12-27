@@ -7,9 +7,9 @@ A 1v1 melee duel between two capybaras on a small island, in the browser. Knock 
 ## Play
 
 - **Play a Friend.** Open an arena, send your friend the link, and duel. Your friend picks a class and a name and lands in your arena. Rematch as often as you like; the arena keeps the score.
-- **Quick Match.** Get paired with the next player who is waiting. If nobody joins within 5 to 10 seconds, a computer opponent steps in, as a Knight or a Barbarian, so there is always a fight.
+- **Quick Match.** Get paired with the next player who is waiting. If nobody joins within 5 seconds, a computer opponent steps in, as a Knight or a Barbarian, so there is always a fight.
 - **Training Arena.** Practice on a wooden dummy and watch your damage numbers and your damage per second. Works offline.
-- **Four arenas.** Fight in the Open Field, under the Golden Gate Bridge, in the Shahzadeh Mahan Garden or at the Xi'an Walled City. The pick is yours alone: your opponent sees the arena they picked.
+- **Four arenas.** Fight in the Open Field, under the Golden Gate Bridge, in the Shahzadeh Mahan Garden or at the Xi'an Walled City. The pick is yours alone and holds in every mode, the Training Arena included: your opponent sees the arena they picked.
 
 **On a computer:** move with `W` `A` `S` `D` or the arrow keys, aim with the mouse, swing with a left click or `Space`, roll toward the pointer with `Shift` or a right click.
 
@@ -17,7 +17,7 @@ A 1v1 melee duel between two capybaras on a small island, in the browser. Knock 
 
 | Class | Weapon | Health | Base damage | Armor |
 |---|---|---|---|---|
-| Knight Capybara | Sword | 100 | 10 | 25 |
+| Knight Capybara | Sword | 100 | 12 | 25 |
 | Barbarian Capybara | Mace | 100 | 15 | 0 |
 
 Damage dealt = the attacker's base damage (times 3 on the Barbarian's third hit in a row). Armor is a second bar on top of the health bar: hits use it up first, what a hit has left over goes on to health, and armor does not come back. Once it is used up, the bar is gone.
@@ -26,7 +26,7 @@ The two classes are tuned to be an even match that plays differently:
 
 | | Knight | Barbarian |
 |---|---|---|
-| Swing | one every 0.45 s | one every 0.75 s, swung without slowing down |
+| Swing | one every 0.45 s | one every 0.68 s, swung without slowing down |
 | Third hit in a row | no bonus | 3 × damage (45) and a longer push |
 | Knockback dealt | 30 | 55 |
 | Roll | 0.25 s | 0.45 s |

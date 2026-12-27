@@ -49,6 +49,7 @@ function pressSamples(delay, net, seed) {
   const waits = { attack: [], roll: [] };
   const pending = [{}, {}];
   const last = [null, null];
+  let lastTick = 0; // when the server sent its latest snapshot: the time of its latest tick
   const { clients } = play({
     config, delay, jitter: 4, displayJitter: 0.4, classes: ['knight', 'barbarian'], seed,
     trace(c, frame, now) {
@@ -71,6 +72,7 @@ function pressSamples(delay, net, seed) {
       }
     },
     onSnapshot(c, snap, now) {
+      lastTick = now;
       const frame = snap.in[c.seat];
       for (const [key, bit] of buttons) {
         if (!frame?.[bit] || last[c.id]?.[bit]) continue;
@@ -87,7 +89,10 @@ function pressSamples(delay, net, seed) {
     assert.ok(c.ended && c.fightAt !== null);
     if (!net.pressAhead) continue;
     for (const [key] of buttons) {
-      assert.ok(!pending[c.id][key], `seed ${seed}, client ${c.id} lost ${key}`);
+      // A press that reached the server only after its last tick cannot show: the fight was over (a tap in the last
+      // moment of the time limit). Every press that arrived in time must have shown.
+      const tap = pending[c.id][key];
+      assert.ok(!tap || tap.created + tap.wire > lastTick + 1e-9, `seed ${seed}, client ${c.id} lost ${key}`);
     }
   }
   return waits;

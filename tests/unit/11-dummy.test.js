@@ -239,9 +239,9 @@ test('2.9 an armor change takes effect on the next hit, even for a swing already
   const events = runToTick(state, 20, only(0, tapOn([1])));
   const hits = ofType(events, 'hit');
   assert.equal(hits.length, 1);
-  assert.equal(hits[0].damage, 10);
-  assert.equal(hits[0].absorbed, 10);
-  assert.equal(hits[0].targetArmor, 15);
+  assert.equal(hits[0].damage, 12);
+  assert.equal(hits[0].absorbed, 12);
+  assert.equal(hits[0].targetArmor, 13);
 });
 
 test('2.9 setDummyArmor keeps the dummy health, the statistics and everything else', () => {
@@ -260,7 +260,7 @@ test('2.9 setDummyArmor keeps the dummy health, the statistics and everything el
 test('2.9 choosing the same setting refills only the spent armor', () => {
   const state = trainingAt('knight', -80, 0, { armor: 25 });
   runToTick(state, 1 + timing().W, only(0, holdAttack(0)));
-  assert.equal(state.dummy.armor, 15);
+  assert.equal(state.dummy.armor, 13);
   const expected = jsonCopy(state);
   expected.dummy.armor = 25;
   setDummyArmor(state, 25);

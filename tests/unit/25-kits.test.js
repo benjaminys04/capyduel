@@ -223,7 +223,7 @@ test('K7 a rolling target takes full damage, starts cooldown immediately and sli
   const x = target.x;
   const events = step(state, [null, { roll: 1, aim: 0 }]);
   assert.deepEqual(events.map(e => e.type), ['roll', 'hit']);
-  assert.equal(target.health, 90);
+  assert.equal(target.health, 88);
   assertClose(target.x, x + 2 * CONFIG.kits.barbarian.roll.distance / (B.ROLL + 1));
   assert.equal(target.roll.active, false);
   assert.equal(target.roll.elapsed, 0);

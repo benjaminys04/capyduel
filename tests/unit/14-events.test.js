@@ -51,7 +51,7 @@ test('6.2 hit event on the dummy: exactly type, tick, attackerId, targetId, dama
   assert.equal(hits.length, 1);
   assert.deepStrictEqual(keys(hits[0]), ['absorbed', 'angle', 'attackerId', 'damage', 'power', 'streak', 'targetArmor', 'targetHealth', 'targetId', 'tick', 'type', 'x', 'y']);
   assertEvents(hits, [
-    { type: 'hit', power: 1, streak: 0, tick: HIT_TICK, attackerId: 0, targetId: 'dummy', damage: 10, absorbed: 10, targetArmor: 15, targetHealth: 100, x: 0, y: 0, angle: -Math.PI / 4 },
+    { type: 'hit', power: 1, streak: 0, tick: HIT_TICK, attackerId: 0, targetId: 'dummy', damage: 12, absorbed: 12, targetArmor: 13, targetHealth: 100, x: 0, y: 0, angle: -Math.PI / 4 },
   ]);
 });
 
@@ -63,7 +63,7 @@ test('6.2 hit event on a fighter: targetId is the numeric id, x and y are the ta
   assert.equal(hits.length, 1);
   assert.deepStrictEqual(keys(hits[0]), ['absorbed', 'angle', 'attackerId', 'damage', 'power', 'streak', 'targetArmor', 'targetHealth', 'targetId', 'tick', 'type', 'x', 'y']);
   assertEvents(hits, [
-    { type: 'hit', power: 1, streak: 0, tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 10, absorbed: 0, targetArmor: 0, targetHealth: 90, x: 30, y: 40, angle: aim },
+    { type: 'hit', power: 1, streak: 0, tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 12, absorbed: 0, targetArmor: 0, targetHealth: 88, x: 30, y: 40, angle: aim },
   ]);
   assert.strictEqual(hits[0].targetId, 1);
   assert.strictEqual(hits[0].attackerId, 0);
@@ -183,10 +183,11 @@ test('6.2 order: dummyReset refills armor before the hit on the reset tick', () 
   const end = hitSeries('knight', 25).at(-1).tick;
   const tick = end + T.RESET;
   runToTick(state, end, only(0, holdAttack()));
+  assert.equal(state.stats.hitCount, 11, 'the eleventh hit breaks the dummy with 25 armor');
   runToTick(state, tick - 1, only(0, tapOn([tick - T.W])));
   assertEvents(runTicks(state, 1), [
     { type: 'dummyReset', tick },
-    { type: 'hit', power: 1, streak: 0, tick, attackerId: 0, targetId: 'dummy', damage: 10, absorbed: 10, targetArmor: 15, targetHealth: 100, x: 0, y: 0, angle: 0 },
+    { type: 'hit', power: 1, streak: 0, tick, attackerId: 0, targetId: 'dummy', damage: 12, absorbed: 12, targetArmor: 13, targetHealth: 100, x: 0, y: 0, angle: 0 },
   ]);
 });
 
@@ -230,7 +231,7 @@ test('6.2 order: hits in ascending attacker id when both land on the same tick',
     1: frame({ aim: Math.PI, attack: tick === impact - B.W }),
   }));
   assertEvents(events.filter((e) => e.tick === impact), [
-    { type: 'hit', power: 1, streak: 0, tick: impact, attackerId: 0, targetId: 1, damage: 10, absorbed: 0, targetArmor: 0, targetHealth: 90, x: 40, y: 0, angle: 0 },
+    { type: 'hit', power: 1, streak: 0, tick: impact, attackerId: 0, targetId: 1, damage: 12, absorbed: 0, targetArmor: 0, targetHealth: 88, x: 40, y: 0, angle: 0 },
     { type: 'hit', power: 1, streak: 1, tick: impact, attackerId: 1, targetId: 0, damage: 15, absorbed: 15, targetArmor: 10, targetHealth: 100, x: -40, y: 0, angle: Math.PI },
   ]);
 });
@@ -274,8 +275,8 @@ test('6.2 order: hit, hit, defeat 0, defeat 1, result on a double knockout', () 
     1: frame({ aim: Math.PI, attack: tick === 1 }),
   }));
   assertEvents(events.filter((e) => e.tick === HIT_TICK), [
-    { type: 'hit', power: 1, streak: 0, tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 10, absorbed: 0, targetArmor: 0, targetHealth: 0, x: 40, y: 0, angle: 0 },
-    { type: 'hit', power: 1, streak: 0, tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 10, absorbed: 0, targetArmor: 0, targetHealth: 0, x: -40, y: 0, angle: Math.PI },
+    { type: 'hit', power: 1, streak: 0, tick: HIT_TICK, attackerId: 0, targetId: 1, damage: 12, absorbed: 0, targetArmor: 0, targetHealth: 0, x: 40, y: 0, angle: 0 },
+    { type: 'hit', power: 1, streak: 0, tick: HIT_TICK, attackerId: 1, targetId: 0, damage: 12, absorbed: 0, targetArmor: 0, targetHealth: 0, x: -40, y: 0, angle: Math.PI },
     { type: 'defeat', tick: HIT_TICK, id: 0 },
     { type: 'defeat', tick: HIT_TICK, id: 1 },
     { type: 'result', tick: HIT_TICK, winnerId: null, reason: 'draw' },

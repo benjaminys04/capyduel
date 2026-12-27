@@ -137,11 +137,11 @@ test('6.2 createTraining (Barbarian, dummy armor 25, named): the initial state m
   assertPlainJson(state);
 });
 
-test('6.2 createTraining: the fighter copies the locked class stats (100/10/25 and 100/15/0)', () => {
+test('6.2 createTraining: the fighter copies the locked class stats (100/12/25 and 100/15/0)', () => {
   const k = createTraining({ classId: 'knight' }).fighters[0];
   assert.deepStrictEqual(
     { health: k.health, maxHealth: k.maxHealth, baseDamage: k.baseDamage, armor: k.armor, maxArmor: k.maxArmor },
-    { health: 100, maxHealth: 100, baseDamage: 10, armor: 25, maxArmor: 25 },
+    { health: 100, maxHealth: 100, baseDamage: 12, armor: 25, maxArmor: 25 },
   );
   const b = createTraining({ classId: 'barbarian' }).fighters[0];
   assert.deepStrictEqual(

@@ -197,7 +197,7 @@ test('K3 2.7 a new hit replaces a knockback in progress (config copy with longer
   const events = runToTick(state, HIT_TICK + T.L, only(0, tapOn([1, 1 + T.L], 0)), config);
   assert.deepStrictEqual(ticksOf(events, 'hit'), [HIT_TICK, HIT_TICK + T.L]);
   // 2.4: a blow on a fighter that is still being knocked back deals the rule value like any other.
-  assert.deepStrictEqual(ofType(events, 'hit').map((h) => [h.damage, h.targetHealth]), [[10, 90], [10, 80]]);
+  assert.deepStrictEqual(ofType(events, 'hit').map((h) => [h.damage, h.targetHealth]), [[12, 88], [12, 76]]);
 
 
   let partial = 0;
@@ -315,7 +315,7 @@ test('2.7 the knockback is not scaled by the target speedFactor: a slow walker (
 
 test('2.7 the knockback does not depend on the health left: a target with 1 health left is pushed the full distance', () => {
   const state = duelAt('knight', 'barbarian');
-  state.fighters[1].health = 11;
+  state.fighters[1].health = 13;
   runTicks(state, HIT_TICK, only(0, tapOn([1], 0)));
   assert.equal(state.fighters[1].health, 1);
   assertDeepClose(state.fighters[1].knockback, { dirX: 1, dirY: 0, k: 0, total: N, distance: DISTANCE }, 1e-9, 'knockback');
@@ -339,7 +339,7 @@ test('2.7 there is no stun: a fighter starts a swing right after a hit, inside i
   assert.equal(state.fighters[1].swing.phase, 'windup');
 
   const later = runToTick(state, HIT_TICK + 1 + T.L, inputs);
-  assert.deepStrictEqual(ofType(later, 'hit').map((h) => [h.tick, h.attackerId, h.targetId, h.damage]), [[HIT_TICK + 1 + T.W, 1, 0, 10]]);
+  assert.deepStrictEqual(ofType(later, 'hit').map((h) => [h.tick, h.attackerId, h.targetId, h.damage]), [[HIT_TICK + 1 + T.W, 1, 0, 12]]);
 });
 
 test('2.7 there is no stun: a press made during the hit reaction is buffered like any other press', () => {
@@ -420,7 +420,7 @@ test('2.7 item 4: if the two positions coincide the push goes along swing.angle 
     const state = duelAt('knight', 'barbarian', { ax: 30, ay: -20, bx: 30, by: -20, config: cfg });
     const events = runTicks(state, HIT_TICK, only(0, tapOn([1], aim)), cfg);
     const hits = ofType(events, 'hit');
-    assert.deepStrictEqual(hits.map((h) => [h.tick, h.attackerId, h.targetId, h.damage]), [[HIT_TICK, 0, 1, 10]], `aim ${aim}`);
+    assert.deepStrictEqual(hits.map((h) => [h.tick, h.attackerId, h.targetId, h.damage]), [[HIT_TICK, 0, 1, 12]], `aim ${aim}`);
     const [attacker, target] = state.fighters;
     assert.deepStrictEqual([attacker.x, attacker.y, target.x, target.y], [30, -20, 30, -20], 'nobody has moved yet');
     assertDeepClose(target.knockback, { dirX: Math.cos(aim), dirY: Math.sin(aim), k: 0, total: N, distance: DISTANCE }, 1e-12, `knockback for aim ${aim}`);

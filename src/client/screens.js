@@ -773,7 +773,7 @@ function buildOnline(call) {
   const queueStatus = el('div', { testid: 'queue-status', 'aria-live': 'polite', text: 'Looking for another player…' });
   // What happens when nobody comes (SPEC 8.4): said before it happens, so the computer is never taken for a player.
   const queueHint = el('p', { class: 'queue-hint', testid: 'queue-hint',
-    text: `If nobody joins in a few seconds, the ${CONFIG.computer.name.toLowerCase()} steps in.` });
+    text: `If nobody joins in ${CONFIG.computer.wait.max} seconds, the ${CONFIG.computer.name.toLowerCase()} steps in.` });
   const queueDots = el('div', { class: 'queue-dots', 'aria-hidden': 'true' }, [el('i'), el('i'), el('i')]);
   const queueActions = el('div', { class: 'online-row' }, cancel);
   const queuePanel = el('div', { class: 'panel dialog' }, [

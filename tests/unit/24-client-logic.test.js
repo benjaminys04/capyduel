@@ -79,7 +79,7 @@ test('socket host overrides do not change the invite base', () => {
 });
 
 test('host joins on room, shows one idle tag, waits while hidden, readies once per new pairing', () => {
-  assert.equal(CONFIG.version, 5);
+  assert.equal(CONFIG.version, 6);
   const { game, page, sockets } = setup();
   assert.equal(game.inspect(), null);
   game.start('friend', profile);

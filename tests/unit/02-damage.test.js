@@ -24,9 +24,9 @@ const LABEL = { knight: 'Knight', barbarian: 'Barbarian' };
 const FIRST_HIT_TICK = 1 + timing().W; // swing starts on tick 1, the hit window opens W ticks later
 
 for (const [attacker, defender, damage, absorbed] of [
-  [KNIGHT, BARBARIAN, 10, 0],
+  [KNIGHT, BARBARIAN, 12, 0],
   [BARBARIAN, KNIGHT, 15, 15],
-  [KNIGHT, KNIGHT, 10, 10],
+  [KNIGHT, KNIGHT, 12, 12],
   [BARBARIAN, BARBARIAN, 15, 0],
 ]) {
   test(`2.4 computeDamage and splitDamage: ${attacker.name} → ${defender.name}`, () => {
@@ -36,9 +36,9 @@ for (const [attacker, defender, damage, absorbed] of [
 }
 
 test('2.4 computeDamage defaults to ordinary power and accepts explicit power', () => {
-  assert.equal(computeDamage(10), 10);
+  assert.equal(computeDamage(12), 12);
   assert.equal(computeDamage(15), 15);
-  assert.equal(computeDamage(10, 0), 0);
+  assert.equal(computeDamage(12, 0), 0);
   const power = CONFIG.kits.barbarian.combo.damageFactor;
   assert.equal(computeDamage(15, power), 15 * power);
 });
@@ -64,8 +64,8 @@ function checkFirstHit(hit, target, damage, armor) {
 }
 
 for (const [classId, armor, expected] of [
-  ['knight', 0, 10],
-  ['knight', 25, 10],
+  ['knight', 0, 12],
+  ['knight', 25, 12],
   ['barbarian', 0, 15],
   ['barbarian', 25, 15],
 ]) {
@@ -83,9 +83,9 @@ for (const [classId, armor, expected] of [
 }
 
 for (const [attacker, defender, expected] of [
-  ['knight', 'barbarian', 10],
+  ['knight', 'barbarian', 12],
   ['barbarian', 'knight', 15],
-  ['knight', 'knight', 10],
+  ['knight', 'knight', 12],
   ['barbarian', 'barbarian', 15],
 ]) {
   test(`2.4 ${LABEL[attacker]} hits ${LABEL[defender]} for ${expected} (createDuel, attacker is fighter 0)`, () => {
@@ -121,12 +121,12 @@ test('2.4 armor depletes and stays gone through powered hits', () => {
   assert.equal(state.dummy.health, 0);
 });
 
-test('2.4 armor applies only to incoming hits: a Knight (armor 25) still deals its full 10 to armor 0', () => {
+test('2.4 armor applies only to incoming hits: a Knight (armor 25) still deals its full 12 to armor 0', () => {
   const state = trainingAt('knight', -80, 0, { armor: 0 });
   const events = runToTick(state, FIRST_HIT_TICK + timing().L * 3, only(0, holdAttack(0)));
   const hits = ofType(events, 'hit');
   assert.equal(hits.length, 4);
-  for (const hit of hits) assert.equal(hit.damage, 10);
+  for (const hit of hits) assert.equal(hit.damage, 12);
   assert.equal(state.fighters[0].armor, 25);
 });
 
@@ -175,9 +175,9 @@ test('2.4 the final blow on a fighter reports the rule value although less healt
 
 test('2.4 health is never negative for any pairing when the target is almost out of health', () => {
   for (const [attacker, defender, expected] of [
-    ['knight', 'barbarian', 10],
+    ['knight', 'barbarian', 12],
     ['barbarian', 'knight', 15],
-    ['knight', 'knight', 10],
+    ['knight', 'knight', 12],
     ['barbarian', 'barbarian', 15],
   ]) {
     const state = duelAt(attacker, defender);
@@ -225,17 +225,21 @@ test('2.4 a blow whose damage is 0 is still a hit: one hit event with damage 0 a
 });
 
 test('2.4 excess armor protects a wounded fighter until the pool is exhausted (config copy)', () => {
-  const config = altConfig((c) => {
-    c.classes.barbarian.armor = 40;
-  });
-  const state = duelAt('knight', 'barbarian', { config });
-  state.fighters[1].health = 60;
-  const events = runTicks(state, 5 * timing(config).L, { 0: holdAttack(), 1: { moveX: -1 } }, config);
-  assert.deepEqual(ofType(events, 'hit').map(h => [h.damage, h.targetArmor, h.targetHealth]), [
-    [10, 30, 60], [10, 20, 60], [10, 10, 60], [10, 0, 60], [10, 0, 50],
-  ]);
-  assert.equal(state.fighters[1].health, 50);
-  assert.equal(state.result, null);
+  // Hit four carries 8 through 40 armor. With 48 armor it spends the last point exactly.
+  for (const [armor, expected, finalHealth] of [
+    [40, [[12, 28, 60], [12, 16, 60], [12, 4, 60], [12, 0, 52], [12, 0, 40]], 40],
+    [48, [[12, 36, 60], [12, 24, 60], [12, 12, 60], [12, 0, 60], [12, 0, 48]], 48],
+  ]) {
+    const config = altConfig((c) => {
+      c.classes.barbarian.armor = armor;
+    });
+    const state = duelAt('knight', 'barbarian', { config });
+    state.fighters[1].health = 60;
+    const events = runTicks(state, 5 * timing(config).L, { 0: holdAttack(), 1: { moveX: -1 } }, config);
+    assert.deepEqual(ofType(events, 'hit').map(h => [h.damage, h.targetArmor, h.targetHealth]), expected);
+    assert.equal(state.fighters[1].health, finalHealth);
+    assert.equal(state.result, null);
+  }
 });
 
 test('2.4 the dummy takes damage by the same rule after an armor change mid-fight', () => {

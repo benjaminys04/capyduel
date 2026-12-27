@@ -7,7 +7,7 @@ import { createInput, isNameField } from './input.js';
 import { createUI } from './screens.js';
 import { startTraining } from './training.js';
 import { createRenderer } from './renderer.js';
-import { sceneOf, DEFAULT_SCENE } from '../render/scenes.js';
+import { sceneOf } from '../render/scenes.js';
 import { installDebug } from './debug.js';
 
 const modes = [{
@@ -117,10 +117,10 @@ async function boot() {
     onMenu: title,
   });
 
-  // The arena wears the scene the player chose everywhere but in Training, which keeps the open field (SPEC 7.9).
+  // The arena wears the scene the player chose in every mode, the Training Arena included (SPEC 7.9).
   // The page around the stage takes the colour the scene's picture ends in.
   function dress() {
-    const { edge } = renderer.setScene(screen === 'training' ? DEFAULT_SCENE : sceneId);
+    const { edge } = renderer.setScene(sceneId);
     if (root.dataset.edge === edge) return;
     root.dataset.edge = edge;
     root.style.setProperty('--capy-meadow', edge);

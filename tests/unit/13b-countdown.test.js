@@ -204,7 +204,7 @@ test('6.2 training has no countdown: countdownLeft is 0, tick 1 is live and no "
   assert.equal(state.countdownLeft, 0);
 });
 
-test('2.10 A6: "fight" comes 180 ticks after createDuel and the duel then plays out normally (a Knight beats a non-attacking Barbarian with ten hits)', () => {
+test('2.10 A6: "fight" comes 180 ticks after createDuel and the duel then plays out normally (a Knight beats a non-attacking Barbarian with nine hits)', () => {
   const state = newDuel();
   const events = [];
   for (let n = 0; n < 4000 && !state.result; n += 1) {
@@ -223,7 +223,9 @@ test('2.10 A6: "fight" comes 180 ticks after createDuel and the duel then plays 
   assert.deepStrictEqual(ticksOf(events, 'fight'), [180]);
   const firstSwing = ofType(events, 'swing')[0];
   assert.equal(firstSwing.tick, 180);
-  assert.ok(ofType(events, 'hit').every((h) => h.tick > 180));
+  const hits = ofType(events, 'hit');
+  assert.ok(hits.every((h) => h.tick > 180));
   assert.deepStrictEqual(state.result, { winnerId: 0, reason: 'ko' });
-  assert.equal(ofType(events, 'hit').length, 10, 'a Knight needs ten hits of 10 on the Barbarian');
+  assert.equal(hits.length, 9, 'a Knight needs nine hits of 12 on the Barbarian');
+  assert.deepEqual(hits.slice(-2).map(h => [h.damage, h.targetHealth]), [[12, 4], [12, 0]]);
 });

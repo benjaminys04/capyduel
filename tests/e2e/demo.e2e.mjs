@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 import { buildPage, findExternalReferences, ROOT } from '../../tools/build.mjs';
 import { afterHit, damageOf, checkGuide, checkHit, checkTraining, dpsOf } from './armor-checks.mjs';
 import { CONFIG } from '../../src/config.js';
+import { SCENES } from '../../src/render/scenes.js';
 import { CONFIG as ALT } from '../fixtures/alt-config.js';
 
 const args = process.argv.slice(2);
@@ -385,7 +386,7 @@ chrome = await chromium.launch({ channel: 'chrome', headless: true });
 await test('D2', 'Navigation with the mouse and Esc', async ({ open }) => {
   const g = await open();
   await g.expectScreen('title', 'screen-title');
-  expect(await g.page.evaluate(() => window.__capy.version === '5'), 'expected version 5');
+  expect(await g.page.evaluate(() => window.__capy.version === '6'), 'expected version 6');
   const modes = await g.page.locator('[data-testid^="btn-mode-"]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-testid')));
   expect(modes.join(',') === 'btn-mode-training,btn-mode-friend,btn-mode-quick', `the title must list Training Arena, Play a Friend and Quick Match, got [${modes.join(', ')}]`);
   expect((await g.page.evaluate(() => window.__capy.net())) === null, 'net() must be null before an online mode is chosen');
@@ -1028,6 +1029,54 @@ await test('K21', 'Combo: the third hit in a row is the powered one and is shown
   const kWant = hitSeries('knight', low, 4);
   expect(kHits.map((h) => `${h.damage}/${h.power}`).join() === kWant.map((h) => `${h.damage}/${h.power}`).join(), `Knight: four hits in a row gave ${kHits.map((h) => `${h.damage} (power ${h.power})`).join(', ')}`);
   note(`Knight: ${kHits.map((h) => h.damage).join(', ')}, none powered`);
+});
+
+await test('C20', 'Arenas in Training: the Training Arena is drawn in the arena that was picked, and a hit is the same hit in each', async ({ open, note }) => {
+  const g = await open();
+  const scene = () => g.page.evaluate(() => window.__capy.scene());
+  // The mean colour of the picture's four corners: far from the island, where only the arena's surroundings are.
+  const corners = () => g.page.evaluate(() => {
+    const canvas = document.getElementById('world');
+    const ctx = canvas.getContext('2d');
+    const size = Math.round(canvas.width / 16);
+    const sum = [0, 0, 0];
+    for (const [x, y] of [[0, 0], [canvas.width - size, 0], [0, canvas.height - size], [canvas.width - size, canvas.height - size]]) {
+      const { data } = ctx.getImageData(x, y, size, size);
+      for (let i = 0; i < data.length; i += 4) for (let c = 0; c < 3; c += 1) sum[c] += data[i + c];
+    }
+    return sum.map((v) => Math.round(v / (4 * size * size)));
+  });
+  const seen = [];
+  for (const entry of SCENES) {
+    await g.click(`arena-${entry.id}`);
+    expect((await scene()) === entry.id, `a click on the picture of the ${entry.name} gave "${await scene()}" on the title`);
+    await g.toTraining('knight');
+    expect((await scene()) === entry.id, `${entry.name} picked: the Training Arena is drawn as "${await scene()}"`);
+    await g.walkTo(STRIKE_X, 0);
+    const hit = await g.strikeDummy();
+    const dummy = (await g.state()).dummy;
+    expect(hit.damage === CONFIG.classes.knight.baseDamage && dummy.health === CONFIG.training.dummy.maxHealth - hit.damage,
+      `${entry.name}: a Knight's hit did ${hit.damage} and left the dummy at ${dummy.health}`);
+    await g.page.waitForTimeout(200);
+    seen.push({ name: entry.name, colour: await corners() });
+    await g.shot(`c20-training-${entry.id}`);
+    await g.click('btn-menu');
+    await g.expectScreen('title', 'screen-title');
+    expect((await scene()) === entry.id, `back on the menu after Training in the ${entry.name} the arena is "${await scene()}"`);
+  }
+  for (let i = 0; i < seen.length; i += 1) {
+    for (let j = i + 1; j < seen.length; j += 1) {
+      const apart = Math.hypot(...seen[i].colour.map((v, c) => v - seen[j].colour[c]));
+      expect(apart >= 12, `the Training Arena looks the same in the ${seen[i].name} (${seen[i].colour}) and the ${seen[j].name} (${seen[j].colour})`);
+    }
+  }
+  // The choice is kept: after a reload the Training Arena is still drawn in the arena picked last.
+  const last = SCENES[SCENES.length - 1];
+  await g.page.reload();
+  await g.page.waitForFunction(() => window.__capy && window.__capy.screen() === 'title', null, { timeout: 15000 });
+  await g.toTraining('barbarian');
+  expect((await scene()) === last.id, `after a reload the Training Arena is drawn as "${await scene()}", expected the ${last.name}`);
+  note(`Training in ${seen.map((s) => `${s.name} (corners rgb ${s.colour.join(' ')})`).join(', ')}; a Knight's hit did ${CONFIG.classes.knight.baseDamage} in each; the pick survived a reload`);
 });
 
 await test('D13', 'Performance at 1280 x 720, device pixel ratio 2, 600 frames of play', async ({ open, note }) => {

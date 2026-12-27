@@ -46,7 +46,7 @@ test('8.1 the reading is empty before the first hit and is shown as 0', () => {
 });
 
 test('8.1 the number is shown with one decimal', () => {
-  assert.equal(formatDps(22.2222), '22.2');
+  assert.equal(formatDps(26.6667), '26.7');
   assert.equal(formatDps(33.3333), '33.3');
   assert.equal(formatDps(20), '20.0');
   assert.equal(formatDps(0.04), '0.0');
@@ -64,18 +64,18 @@ test('8.1 the first hit of a string is charged one swing of the class', () => {
 test('8.1 a hit adds the time since the hit before it', () => {
   const meter = createDpsMeter('knight');
   const swing = ticks(CONFIG.kits.knight.swing.cooldown);
-  meter.advance(hit(10), false);
+  meter.advance(hit(12), false);
   idle(meter, 99);
-  meter.advance(hit(10), false);
-  assertClose(meter.value(), 20 * RATE / (swing + 100));
+  meter.advance(hit(12), false);
+  assertClose(meter.value(), 24 * RATE / (swing + 100));
   idle(meter, 39);
   meter.advance(hit(30), false);
-  assertClose(meter.value(), 50 * RATE / (swing + 140));
+  assertClose(meter.value(), 54 * RATE / (swing + 140));
 });
 
 test('8.1 the reading does not move between hits', () => {
   const meter = createDpsMeter('knight');
-  meter.advance(hit(10), false);
+  meter.advance(hit(12), false);
   const first = meter.value();
   idle(meter, GAP * 4);
   assert.equal(meter.value(), first);
@@ -83,7 +83,7 @@ test('8.1 the reading does not move between hits', () => {
 
 test('8.1 a hit on anything but the dummy, and any other event, is not counted', () => {
   const meter = createDpsMeter('knight');
-  meter.advance(hit(10, 1), false);
+  meter.advance(hit(12, 1), false);
   meter.advance([{ type: 'swing', id: 0 }, { type: 'dummyReset' }], false);
   assert.equal(meter.value(), null);
 });
@@ -91,14 +91,14 @@ test('8.1 a hit on anything but the dummy, and any other event, is not counted',
 test('8.1 a pause of exactly the gap keeps the string; one tick more starts a new one', () => {
   const swing = ticks(CONFIG.kits.knight.swing.cooldown);
   const kept = createDpsMeter('knight');
-  kept.advance(hit(10), false);
+  kept.advance(hit(12), false);
   idle(kept, GAP - 1);
-  kept.advance(hit(10), false); // the dummy has stood GAP ticks since the hit
-  assertClose(kept.value(), 20 * RATE / (swing + GAP));
+  kept.advance(hit(12), false); // the dummy has stood GAP ticks since the hit
+  assertClose(kept.value(), 24 * RATE / (swing + GAP));
 
   const fresh = createDpsMeter('knight');
-  fresh.advance(hit(10), false);
-  fresh.advance(hit(10), false);
+  fresh.advance(hit(12), false);
+  fresh.advance(hit(12), false);
   idle(fresh, GAP);
   fresh.advance(hit(30), false); // GAP + 1 ticks: a new string, and only its own damage
   assertClose(fresh.value(), 30 * RATE / swing);
@@ -107,20 +107,20 @@ test('8.1 a pause of exactly the gap keeps the string; one tick more starts a ne
 test('8.1 the time the dummy lies broken is not counted, and the next hit is charged one swing', () => {
   const meter = createDpsMeter('knight');
   const swing = ticks(CONFIG.kits.knight.swing.cooldown);
-  meter.advance(hit(10), false);
+  meter.advance(hit(12), false);
   idle(meter, 10 * GAP, true); // broken for far longer than the gap
   idle(meter, 50); // then it stands for a while before the next hit
-  meter.advance(hit(10), false);
-  assertClose(meter.value(), 20 * RATE / (2 * swing), 1e-9, 'the string went on and the wait was not charged');
+  meter.advance(hit(12), false);
+  assertClose(meter.value(), 24 * RATE / (2 * swing), 1e-9, 'the string went on and the wait was not charged');
   idle(meter, 9);
-  meter.advance(hit(10), false);
-  assertClose(meter.value(), 30 * RATE / (2 * swing + 10), 1e-9, 'after that, time counts again');
+  meter.advance(hit(12), false);
+  assertClose(meter.value(), 36 * RATE / (2 * swing + 10), 1e-9, 'after that, time counts again');
 });
 
 test('8.1 a dummy that stands unhit for longer than the gap after a break ends the string', () => {
   const meter = createDpsMeter('knight');
   const swing = ticks(CONFIG.kits.knight.swing.cooldown);
-  meter.advance(hit(10), false);
+  meter.advance(hit(12), false);
   idle(meter, 20, true);
   idle(meter, GAP);
   meter.advance(hit(40), false);
@@ -133,17 +133,18 @@ test('8.1 the gap and the swing time follow the config', () => {
     c.kits.knight.swing.cooldown = 0.5;
   });
   const meter = createDpsMeter('knight', config);
-  meter.advance(hit(10), false);
-  assertClose(meter.value(), 10 / 0.5);
+  meter.advance(hit(12), false);
+  assertClose(meter.value(), 12 / 0.5);
   idle(meter, ticks(1, config));
-  meter.advance(hit(10), false);
-  assertClose(meter.value(), 10 / 0.5, 1e-9, 'a new string after one second');
+  meter.advance(hit(12), false);
+  assertClose(meter.value(), 12 / 0.5, 1e-9, 'a new string after one second');
 });
 
 for (const classId of ['knight', 'barbarian']) {
   test(`8.1 a ${classId} who holds the attack button reads damage ÷ (hits × one swing), across dummy breaks`, () => {
     const game = holding(classId);
-    const swing = CONFIG.kits[classId].swing.cooldown;
+    // One swing as the simulation plays it: a whole number of ticks (the Barbarian's 0.68 s is 41 ticks).
+    const swing = ticks(CONFIG.kits[classId].swing.cooldown) / CONFIG.tickRate;
     const breaksBefore = game.state.dummy.breakCount;
     const seen = readings(game, 24);
     for (const { shown, total, hits } of seen) assert.equal(shown, (total / (hits * swing)).toFixed(1), `after hit ${hits}`);
@@ -151,9 +152,9 @@ for (const classId of ['knight', 'barbarian']) {
   });
 }
 
-test('8.1 the two classes read their kit numbers: Knight 22.2 on every hit; Barbarian 20.0, 20.0, 33.3', () => {
-  assert.deepEqual(readings(holding('knight'), 5).map((r) => r.shown), ['22.2', '22.2', '22.2', '22.2', '22.2']);
-  assert.deepEqual(readings(holding('barbarian'), 3).map((r) => r.shown), ['20.0', '20.0', '33.3']);
+test('8.1 the two classes read their kit numbers: Knight 26.7 on every hit; Barbarian 22.0, 22.0, 36.6', () => {
+  assert.deepEqual(readings(holding('knight'), 5).map((r) => r.shown), ['26.7', '26.7', '26.7', '26.7', '26.7']);
+  assert.deepEqual(readings(holding('barbarian'), 3).map((r) => r.shown), ['22.0', '22.0', '36.6']);
 });
 
 test('8.1 a new Training game starts with an empty reading', () => {

@@ -835,7 +835,7 @@ test('2.3 with matching kits in a duel with damage, armor and remaining health e
     const eventsB = step(barbarians, JSON.parse(JSON.stringify(inputs)), matching);
     assert.deepStrictEqual(eventsB.map(withoutDamage), eventsK.map(withoutDamage), `events of tick ${tick}`);
     for (const e of eventsK.filter((x) => x.type === 'hit')) {
-      assert.equal(e.damage, 10, 'Knight → Knight');
+      assert.equal(e.damage, 12, 'Knight → Knight');
       hits += 1;
     }
     for (const e of eventsB.filter((x) => x.type === 'hit')) assert.equal(e.damage, 15, 'Barbarian → Barbarian');
@@ -865,7 +865,7 @@ test('2.3 with matching kits in training with an unbroken dummy, the same inputs
     const eventsB = step(barbarian, JSON.parse(JSON.stringify(inputs)), matching);
     assert.deepStrictEqual(eventsB.map(withoutDamage), eventsK.map(withoutDamage), `events of tick ${tick}`);
     for (const e of eventsK.filter((x) => x.type === 'hit')) {
-      assert.equal(e.damage, 10, 'Knight on armor 0');
+      assert.equal(e.damage, 12, 'Knight on armor 0');
       hits += 1;
     }
     for (const e of eventsB.filter((x) => x.type === 'hit')) assert.equal(e.damage, 15, 'Barbarian on armor 0');
@@ -873,10 +873,10 @@ test('2.3 with matching kits in training with an unbroken dummy, the same inputs
     const { health: healthK, ...dummyK } = knight.dummy;
     const { health: healthB, ...dummyB } = barbarian.dummy;
     assert.deepStrictEqual(dummyB, dummyK, `dummy record after tick ${tick}`);
-    assert.equal(100000 - healthK, 10 * hits);
+    assert.equal(100000 - healthK, 12 * hits);
     assert.equal(100000 - healthB, 15 * hits);
   }
   assert.ok(hits >= 10, `hits: ${hits}`);
-  assert.deepStrictEqual(knight.stats, { lastHit: 10, totalDamage: 10 * hits, hitCount: hits });
+  assert.deepStrictEqual(knight.stats, { lastHit: 12, totalDamage: 12 * hits, hitCount: hits });
   assert.deepStrictEqual(barbarian.stats, { lastHit: 15, totalDamage: 15 * hits, hitCount: hits });
 });

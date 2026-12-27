@@ -12,7 +12,7 @@ function deepFreeze(value) {
 }
 
 export const CONFIG = deepFreeze({
-  version: 5,
+  version: 6,
   tickRate: 60, // simulation ticks per second
 
   arena: {
@@ -23,7 +23,7 @@ export const CONFIG = deepFreeze({
   classes: {
     // LOCKED (swapped on the owner's word, 14 Dec 2026: the Knight has the armor, the Barbarian the damage;
     // on 16 Dec 2026 the owner made the armor 25 points on top of the health instead of 5 off every hit)
-    knight: { id: 'knight', name: 'Knight Capybara', weapon: 'Sword', maxHealth: 100, baseDamage: 10, armor: 25 },
+    knight: { id: 'knight', name: 'Knight Capybara', weapon: 'Sword', maxHealth: 100, baseDamage: 12, armor: 25 },
     barbarian: { id: 'barbarian', name: 'Barbarian Capybara', weapon: 'Mace', maxHealth: 100, baseDamage: 15, armor: 0 },
   },
 
@@ -38,7 +38,7 @@ export const CONFIG = deepFreeze({
       combo: null,
     },
     barbarian: {
-      swing: { windup: 0.2, active: 0.1, cooldown: 0.75, reach: 86, arcDegrees: 90, moveFactor: 1 },
+      swing: { windup: 0.2, active: 0.1, cooldown: 0.68, reach: 86, arcDegrees: 90, moveFactor: 1 },
       knockback: { distance: 55, time: 0.2 },
       roll: { distance: 120, time: 0.45, cooldown: 2.5 },
       combo: { hits: 3, damageFactor: 3, knockbackFactor: 1.5 }, // every third hit in a row
@@ -88,7 +88,7 @@ export const CONFIG = deepFreeze({
 
   computer: {
     // The computer opponent that Quick Match brings in when no player turns up (SPEC 8.4). Times in s, distances in wu.
-    wait: { min: 5, max: 8 }, // a search lasts this long, drawn evenly between the two, before the computer steps in
+    wait: { min: 5, max: 5 }, // a search lasts this long before the computer steps in (drawn evenly between the two)
     grace: 2, // s the page gives the server to answer once that wait is over: no search lasts longer than max + grace
     name: 'Computer',
     // How well it plays, from the easiest level to the hardest. reaction: how late it sees the other fighter;
