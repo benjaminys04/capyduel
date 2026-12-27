@@ -161,9 +161,9 @@ ${guideHead()}
 <p class="lead">Pick a Knight or a Barbarian for a free 1v1 capybara fight on a small island. Knock your opponent out or send them into the water: near the shore, one hit can end the duel.</p>
 <h2>Choose a mode</h2>
 <ul>
-<li><strong>Training Arena</strong> lets you swing at a wooden dummy. Give it armor and watch your hits use the armor up before they reach its health. The side panel shows your last hit, your damage per second, your total damage and your hit count. Practice how close you need to get before you swing.</li>
-<li><strong>Play a Friend</strong> opens an arena for two. Pick a class, press Open arena, then Copy link. Send the link to your friend so they can enter.</li>
 <li><strong>Quick Match</strong> pairs you with the next waiting player. Choose your class and press Find match. If nobody joins within 5 seconds, a computer opponent steps in, so there is always a fight.</li>
+<li><strong>Play a Friend</strong> opens an arena for two. Pick a class, press Open arena, then Copy link. Send the link to your friend so they can enter.</li>
+<li><strong>Training Arena</strong> lets you swing at a wooden dummy. Give it armor and watch your hits use the armor up before they reach its health. The side panel shows your last hit, your damage per second, your total damage and your hit count. Practice how close you need to get before you swing.</li>
 </ul>
 <h2>Pick your arena</h2>
 <p>Fight in the Open Field, under the Golden Gate Bridge, in the Shahzadeh Mahan Garden or at the Xi’an Walled City. Pick your arena on the title screen. It is the arena of every mode, the Training Arena included. The pick is yours alone: your opponent sees the arena they picked, and the island you fight on is the same in all four.</p>

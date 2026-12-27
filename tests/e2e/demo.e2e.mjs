@@ -388,7 +388,26 @@ await test('D2', 'Navigation with the mouse and Esc', async ({ open }) => {
   await g.expectScreen('title', 'screen-title');
   expect(await g.page.evaluate(() => window.__capy.version === '6'), 'expected version 6');
   const modes = await g.page.locator('[data-testid^="btn-mode-"]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-testid')));
-  expect(modes.join(',') === 'btn-mode-training,btn-mode-friend,btn-mode-quick', `the title must list Training Arena, Play a Friend and Quick Match, got [${modes.join(', ')}]`);
+  expect(modes.join(',') === 'btn-mode-quick,btn-mode-friend,btn-mode-training', `the title must list Quick Match, Play a Friend and Training Arena, in that order, got [${modes.join(', ')}]`);
+  // Where they stand, in stage px: the three buttons from top to bottom in that order, and the arena picker under them.
+  // The two arrive with a short slide (7.10): they are measured where they come to rest.
+  await g.page.evaluate(() => Promise.all([...document.querySelectorAll('.modes, [data-testid="arena-picker"]')]
+    .flatMap((node) => node.getAnimations()).map((animation) => animation.finished)));
+  const title = await g.page.evaluate(() => {
+    const ui = document.getElementById('ui').getBoundingClientRect();
+    const k = ui.width / 1280;
+    const box = (node) => { const b = node.getBoundingClientRect(); return { top: (b.top - ui.top) / k, bottom: (b.bottom - ui.top) / k }; };
+    return {
+      labels: [...document.querySelectorAll('[data-testid^="btn-mode-"] .mode-label')].map((n) => n.textContent),
+      buttons: [...document.querySelectorAll('[data-testid^="btn-mode-"]')].map(box),
+      picker: box(document.querySelector('[data-testid="arena-picker"]')),
+    };
+  });
+  expect(title.labels.join(' / ') === 'Quick Match / Play a Friend / Training Arena', `the mode buttons read [${title.labels.join(' / ')}]`);
+  expect(title.buttons.every((b, i) => i === 0 || b.top > title.buttons[i - 1].bottom), `the mode buttons must stand one under the other in the listed order: ${JSON.stringify(title.buttons)}`);
+  const under = title.picker.top - title.buttons[2].bottom;
+  const foot = 720 - title.picker.bottom;
+  expect(Math.abs(under - 23) <= 0.5 && Math.abs(foot - 33) <= 0.5, `the arena picker must stand 23 px under the last mode button and 33 px above the foot of the stage, got ${under.toFixed(1)} and ${foot.toFixed(1)}`);
   expect((await g.page.evaluate(() => window.__capy.net())) === null, 'net() must be null before an online mode is chosen');
   expect((await g.state()) === null, 'state() must be null outside an arena');
   await g.click('btn-mode-training');

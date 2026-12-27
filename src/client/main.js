@@ -10,12 +10,13 @@ import { createRenderer } from './renderer.js';
 import { sceneOf } from '../render/scenes.js';
 import { installDebug } from './debug.js';
 
+// In the order the title screen lists them (SPEC 4.1).
 const modes = [{
-  id: 'training', label: 'Training Arena', blurb: 'Practice on a wooden dummy and see your damage.',
+  id: 'quick', label: 'Quick Match', blurb: 'Duel a live player, or the computer if nobody joins.',
 }, {
   id: 'friend', label: 'Play a Friend', blurb: 'Open an arena and send your friend the link.',
 }, {
-  id: 'quick', label: 'Quick Match', blurb: 'Duel a live player, or the computer if nobody joins.',
+  id: 'training', label: 'Training Arena', blurb: 'Practice on a wooden dummy and see your damage.',
 }];
 const dt = 1 / CONFIG.tickRate;
 
